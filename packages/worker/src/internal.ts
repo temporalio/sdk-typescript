@@ -17,4 +17,5 @@ export { invokePatchActivationCallback } from './workflow/patch-activation-callb
 export { type ReusableVMWorkflow, ReusableVMWorkflowCreator } from './workflow/reusable-vm';
 export { ThreadedVMWorkflowCreator } from './workflow/threaded-vm';
 export { type VMWorkflow, VMWorkflowCreator } from './workflow/vm';
+export { GlobalHandlers } from './workflow/vm-shared';
 export type { WorkflowBundleWithSourceMapAndFilename } from './workflow/workflow-worker-thread/input';
