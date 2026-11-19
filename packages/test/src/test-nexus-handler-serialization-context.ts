@@ -11,7 +11,7 @@ import type { temporal } from '@temporalio/proto';
 import type { NexusInterceptorsFactory } from '@temporalio/worker';
 import { DefaultLogger } from '@temporalio/worker';
 import { NexusHandler } from '@temporalio/worker/internal';
-import { nexusCtx } from './payload-converters/serialization-context-converter';
+import { enc, makeContextTrace, nexusCtx } from './payload-converters/serialization-context-converter';
 
 const converterPath = require.resolve('./payload-converters/serialization-context-converter');
 
@@ -249,6 +249,7 @@ for (const method of ['start', 'cancel'] as const) {
 }
 
 test('concurrent Nexus handlers keep their own request ID and cancellation signal', async (t) => {
+  const output = { ...makeContextTrace('direct'), isAsync: true, token: 'just a payload field' };
   const invocations = [
     { requestId: 'opaque/request-1', abortController: new AbortController() },
     { requestId: 'opaque/request-2', abortController: new AbortController() },
@@ -262,9 +263,9 @@ test('concurrent Nexus handlers keep their own request ID and cancellation signa
     release = resolve;
   });
 
-  const service = nexus.service(SERVICE, { [OPERATION]: nexus.operation<number, void>() });
+  const service = nexus.service(SERVICE, { [OPERATION]: nexus.operation<number, typeof output>() });
   const handler = nexus.serviceHandler(service, {
-    [OPERATION]: new TemporalOperationHandler<number, void>({
+    [OPERATION]: new TemporalOperationHandler<number, typeof output>({
       async start(_client, input) {
         if (++arrivals === invocations.length) release();
         await bothRunning;
@@ -278,14 +279,14 @@ test('concurrent Nexus handlers keep their own request ID and cancellation signa
         } else {
           t.false(info.cancellationSignal.aborted);
         }
-        return TemporalOperationResult.sync(undefined);
+        return { ...output, trace: [] };
       },
     }),
   });
 
   await Promise.all(
     invocations.map(async ({ requestId, abortController }, input) => {
-      const worker = makeHandler(new Map([[SERVICE, handler]]), { abortController, dataConverter: {} });
+      const worker = makeHandler(new Map([[SERVICE, handler]]), { abortController });
       const completion = await worker.run({
         taskToken: worker.taskToken,
         request: {
@@ -298,7 +299,15 @@ test('concurrent Nexus handlers keep their own request ID and cancellation signa
           },
         },
       });
-      t.truthy(completion.completed?.startOperation?.syncSuccess);
+      const result = completion.completed?.startOperation;
+      t.is(result?.asyncSuccess, undefined);
+      const payload = result?.syncSuccess?.payload;
+      t.truthy(payload, 'the worker must encode the direct result in a synchronous response');
+      if (payload == null) return;
+      t.deepEqual(defaultPayloadConverter.fromPayload(payload), {
+        ...output,
+        trace: [enc(output.label, nexusCtx(ENDPOINT, SERVICE, OPERATION))],
+      });
     })
   );
 });
