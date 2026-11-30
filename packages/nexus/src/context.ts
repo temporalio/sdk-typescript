@@ -121,8 +121,9 @@ export class OperationInfo {
   }
 
   /**
-   * Observes cancellation of the current handler invocation. A request to cancel the Nexus
-   * Operation itself invokes the cancel handler separately.
+   * Observes Worker cancellation of the current handler invocation. A request to cancel the Nexus
+   * Operation itself invokes the cancel handler separately. A signal forwarded by an inbound
+   * interceptor does not replace this signal.
    * This live signal is not copied by object spread or included in JSON serialization.
    *
    * Cancellation listeners run inline and must return promptly. Check `aborted` and `reason`
