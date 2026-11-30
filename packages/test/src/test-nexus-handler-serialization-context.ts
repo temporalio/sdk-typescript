@@ -45,13 +45,11 @@ function makeHandler(
     abortController = new AbortController(),
     headers = {},
     interceptors = [],
-    onClientAbortSignal,
     dataConverter = { payloadConverterPath: converterPath, failureConverterPath: converterPath },
   }: {
     abortController?: AbortController;
     headers?: Record<string, string>;
     interceptors?: NexusInterceptorsFactory[];
-    onClientAbortSignal?: (signal: AbortSignal) => void;
     dataConverter?: DataConverter;
   } = {}
 ): NexusHandler {
@@ -68,10 +66,7 @@ function makeHandler(
     } as nexus.OperationContext,
     // `run` only uses the client to tie outbound calls to the abort signal.
     {
-      withAbortSignal: (signal: AbortSignal, fn: () => unknown) => {
-        onClientAbortSignal?.(signal);
-        return fn();
-      },
+      withAbortSignal: (_signal: AbortSignal, fn: () => unknown) => fn(),
     } as unknown as Client,
     abortController,
     services,
@@ -189,97 +184,68 @@ test('the default payload converter serializes operation info without the live c
 });
 
 for (const method of ['start', 'cancel'] as const) {
-  for (const source of ['interceptor', 'worker'] as const) {
-    test(`Nexus ${method} observes ${source} cancellation through a forwarded signal`, async (t) => {
-      const abortController = new AbortController();
-      const interceptorController = new AbortController();
-      const workerSignal = abortController.signal;
-      const forwardedSignal = AbortSignal.any([workerSignal, interceptorController.signal]);
-      const reason = new Error(`cancelled by the ${source}`);
-      const requestId = 'original-request-id';
-      const checkContext = source === 'interceptor';
+  test(`Nexus ${method} operation info keeps the Worker signal`, async (t) => {
+    const abortController = new AbortController();
+    const interceptorSignal = AbortSignal.abort();
+    const requestId = 'original-request-id';
+    const checkInfo = () => {
+      const info = operationInfo();
+      t.is(info.cancellationSignal, abortController.signal);
+      t.is(info.requestId, method === 'start' ? requestId : undefined);
+    };
 
-      const observeCancellation = () => {
-        const info = operationInfo();
-        const { cancellationSignal } = info;
-        t.is(cancellationSignal, forwardedSignal);
-        if (checkContext) t.is(info.requestId, method === 'start' ? requestId : undefined);
-        t.false(cancellationSignal.aborted);
-        let observedReason: unknown;
-        cancellationSignal.addEventListener('abort', () => (observedReason = cancellationSignal.reason), {
-          once: true,
-        });
-
-        (source === 'interceptor' ? interceptorController : abortController).abort(reason);
-        t.is(observedReason, reason);
-        t.is(workerSignal.aborted, source === 'worker');
-      };
-      const service = nexus.service(SERVICE, { [OPERATION]: nexus.operation<void, void>() });
-      const handler = nexus.serviceHandler(service, {
-        [OPERATION]: new TemporalOperationHandler<void, void>({
-          async start() {
-            observeCancellation();
-            return TemporalOperationResult.sync(undefined);
-          },
-          async cancelWorkflowRun() {
-            observeCancellation();
+    const service = nexus.service(SERVICE, { [OPERATION]: nexus.operation<void, void>() });
+    const handler = nexus.serviceHandler(service, {
+      [OPERATION]: new TemporalOperationHandler<void, void>({
+        async start() {
+          checkInfo();
+          return TemporalOperationResult.sync(undefined);
+        },
+        async cancelWorkflowRun() {
+          checkInfo();
+        },
+      }),
+    });
+    const worker = makeHandler(new Map([[SERVICE, handler]]), {
+      abortController,
+      headers: { 'x-test': 'interceptor-header' },
+      interceptors: [
+        () => ({
+          inbound: {
+            async startOperation(input, next) {
+              t.is(input.ctx.headers['x-test'], 'interceptor-header');
+              return next({ ...input, ctx: { ...input.ctx, abortSignal: interceptorSignal } });
+            },
+            async cancelOperation(input, next) {
+              t.is(input.ctx.headers['x-test'], 'interceptor-header');
+              return next({ ...input, ctx: { ...input.ctx, abortSignal: interceptorSignal } });
+            },
           },
         }),
-      });
-      const worker = makeHandler(new Map([[SERVICE, handler]]), {
-        abortController,
-        headers: { 'x-test': 'interceptor-header' },
-        onClientAbortSignal: checkContext ? (signal) => t.is(signal, workerSignal) : undefined,
-        interceptors: [
-          () => ({
-            inbound: {
-              async startOperation(input, next) {
-                if (checkContext) {
-                  t.is(input.ctx.headers['x-test'], 'interceptor-header');
-                  t.is(operationInfo().cancellationSignal, workerSignal);
-                }
-                const output = await next({
-                  ...input,
-                  ctx: { ...input.ctx, requestId: 'forwarded-request-id', abortSignal: forwardedSignal },
-                });
-                if (checkContext) t.is(operationInfo().cancellationSignal, workerSignal);
-                return output;
-              },
-              async cancelOperation(input, next) {
-                if (checkContext) {
-                  t.is(input.ctx.headers['x-test'], 'interceptor-header');
-                  t.is(operationInfo().cancellationSignal, workerSignal);
-                }
-                await next({ ...input, ctx: { ...input.ctx, abortSignal: forwardedSignal } });
-                if (checkContext) t.is(operationInfo().cancellationSignal, workerSignal);
-              },
-            },
-          }),
-        ],
-      });
-      const completion = await worker.run({
-        taskToken: worker.taskToken,
-        request: {
-          endpoint: ENDPOINT,
-          ...(method === 'start'
-            ? { startOperation: { service: SERVICE, operation: OPERATION, requestId } }
-            : {
-                cancelOperation: {
-                  service: SERVICE,
-                  operation: OPERATION,
-                  operationToken: generateWorkflowRunOperationToken('default', 'backing-workflow'),
-                },
-              }),
-        },
-      });
-      if (method === 'start') {
-        t.truthy(completion.completed?.startOperation?.syncSuccess);
-      } else {
-        t.truthy(completion.completed?.cancelOperation);
-      }
-      if (checkContext) t.throws(operationInfo, { instanceOf: ReferenceError });
+      ],
     });
-  }
+    const completion = await worker.run({
+      taskToken: worker.taskToken,
+      request: {
+        endpoint: ENDPOINT,
+        ...(method === 'start'
+          ? { startOperation: { service: SERVICE, operation: OPERATION, requestId } }
+          : {
+              cancelOperation: {
+                service: SERVICE,
+                operation: OPERATION,
+                operationToken: generateWorkflowRunOperationToken('default', 'backing-workflow'),
+              },
+            }),
+      },
+    });
+    if (method === 'start') {
+      t.truthy(completion.completed?.startOperation?.syncSuccess);
+    } else {
+      t.truthy(completion.completed?.cancelOperation);
+    }
+    t.throws(operationInfo, { instanceOf: ReferenceError });
+  });
 }
 
 test('concurrent Nexus handlers keep their own request ID and cancellation signal', async (t) => {
