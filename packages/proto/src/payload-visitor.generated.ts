@@ -2110,6 +2110,8 @@ export function walkPayloadsInMessage<Ctx>(root: object, env: WalkEnv<Ctx>, cont
       return [];
     case 'temporal.api.workflowservice.v1.PollWorkflowTaskQueueRequest':
       return [];
+    case 'temporal.api.workflowservice.v1.PollWorkflowTaskQueueRequest.Capabilities':
+      return [];
     case 'temporal.api.workflowservice.v1.RecordActivityTaskHeartbeatByIdResponse':
       return [];
     case 'temporal.api.workflowservice.v1.RecordActivityTaskHeartbeatResponse':
@@ -2191,6 +2193,8 @@ export function walkPayloadsInMessage<Ctx>(root: object, env: WalkEnv<Ctx>, cont
     case 'temporal.api.workflowservice.v1.StartBatchOperationResponse':
       return [];
     case 'temporal.api.workflowservice.v1.StartNexusOperationExecutionResponse':
+      return [];
+    case 'temporal.api.workflowservice.v1.StartWorkflowExecutionRequest.Capabilities':
       return [];
     case 'temporal.api.workflowservice.v1.StopBatchOperationRequest':
       return [];

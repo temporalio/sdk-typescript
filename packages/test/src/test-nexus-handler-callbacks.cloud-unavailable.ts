@@ -136,6 +136,7 @@ function makeHandlers() {
       }),
       nexus.serviceHandler(notificationService, {
         async onComplete(_ctx, input) {
+          if (input.sourceContext === undefined) throw new Error('expected callback source context');
           requests.set(input.sourceContext.label, input);
           return {};
         },
@@ -148,6 +149,7 @@ function makeRawHandler() {
   const requests = new Map<string, OnCompleteRequest<RawValue, CallbackContext>>();
   const handler = nexus.serviceHandler(rawNotificationService, {
     async onComplete(_ctx, input) {
+      if (input.sourceContext === undefined) throw new Error('expected callback source context');
       requests.set(input.sourceContext.label, input);
       return {};
     },
@@ -403,6 +405,7 @@ test('on-complete operation can start an activity', async (t) => {
     >({
       async start(_ctx, client, input) {
         if (input.result.tag !== 'success') throw new Error('expected a successful result');
+        if (input.sourceContext === undefined) throw new Error('expected callback source context');
         return await client.typedActivity<typeof activities>().startActivity('recordCompletionActivity', {
           id: `on-complete-${input.sourceContext.label}`,
           args: [input.sourceContext.label, input.result.value],
@@ -453,6 +456,7 @@ test('on-complete operation can start a workflow linked to the callback', async 
     >({
       async start(_ctx, client, input) {
         if (input.result.tag !== 'success') throw new Error('expected a successful result');
+        if (input.sourceContext === undefined) throw new Error('expected callback source context');
         return await client.startWorkflow(recordCompletion, {
           workflowId: `on-complete-${input.sourceContext.label}`,
           args: [input.result.value],
@@ -607,6 +611,7 @@ test('completion callback applies source context TypeInfo', async (t) => {
   const sourceContexts: number[] = [];
   const typedHandler = nexus.serviceHandler(typedNotificationService, {
     async onComplete(_ctx, input) {
+      if (input.sourceContext === undefined) throw new Error('expected callback source context');
       sourceContexts.push(input.sourceContext);
       return {};
     },
