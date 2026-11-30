@@ -148,7 +148,7 @@ test('a failing cancel carries the operation context', async (t) => {
   );
 });
 
-test('a synchronous Nexus handler can return operation info with the default converter', async (t) => {
+test('the default payload converter serializes operation info without the live cancellation signal', async (t) => {
   const requestId = 'serializable-request';
   const abortController = new AbortController();
   const signal = abortController.signal;
