@@ -98,7 +98,11 @@ export class WorkflowCodecRunner {
     take: boolean,
     systemResultContexts: Map<number, SerializationContext>
   ): ContextDeriver<SerializationContext | undefined> {
-    let previousRun: { outcome: Set<object>; context: NexusSerializationContext } | undefined;
+    let previousRun: {
+          continuedFailure: coresdk.workflow_activation.IInitializeWorkflow['continuedFailure'];
+          lastCompletionResult: coresdk.workflow_activation.IInitializeWorkflow['lastCompletionResult'];
+          context: NexusSerializationContext;
+        } | undefined;
     return (message, typeName, context) => {
       if (previousRun?.outcome.has(message)) return previousRun.context;
       switch (typeName) {
