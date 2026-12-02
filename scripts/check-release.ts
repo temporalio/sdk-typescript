@@ -1,8 +1,9 @@
 import { relative } from 'node:path';
 import { parseArgs } from 'node:util';
-import { changelogToolFor, repoRoot } from './changelog';
-import { packageJsonsWithVersion, parseVersion, releaseBranchFor } from './prepare-release';
-import { ChildProcessError, run } from './utils';
+import { pathToFileURL } from 'node:url';
+import { changelogToolFor, repoRoot } from './changelog.ts';
+import { packageJsonsWithVersion, parseVersion, releaseBranchFor } from './prepare-release.ts';
+import { ChildProcessError, run } from './utils.ts';
 
 const git = run({ cwd: repoRoot, command: 'git' });
 const gh = run({ cwd: repoRoot, command: 'gh' });
@@ -197,6 +198,6 @@ function hasUnexpiredTarballs(runId: string): boolean {
   return gh`api repos/{owner}/{repo}/actions/runs/${runId}/artifacts --jq ${jq}` !== '0';
 }
 
-if (require.main === module) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main();
 }

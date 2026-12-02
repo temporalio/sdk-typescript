@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { publishedReleaseProblem } from './check-publish';
+import { publishedReleaseProblem } from './check-publish.ts';
 
 test('publish check rejects a tag other than v plus the package version', () => {
   assert.equal(
