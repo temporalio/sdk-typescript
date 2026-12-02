@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to prepare, without a v prefix (e.g. 1.26.0 or 1.26.0-rc.1)'
+        description: 'Next minor or patch, or an rc of one, without a v prefix (e.g. 1.28.0 or 1.27.1-rc.1)'
         required: true
         type: string
 

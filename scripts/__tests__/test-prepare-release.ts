@@ -6,9 +6,12 @@ import { corePath, repoRoot } from '../release/changelog.ts';
 import {
   bumpPackageVersions,
   packageJsonsWithVersion,
+  parseVersion,
+  releaseProblems,
   rollChangelog,
   unexpectedReleasePaths,
   updateLockfile,
+  type ReleaseCheck,
 } from '../release/prepare-release.ts';
 
 function fixture(): string {
@@ -60,6 +63,112 @@ test('release preparation updates versions and lockfile, then consumes fragments
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+function check(overrides: Partial<ReleaseCheck> & Pick<ReleaseCheck, 'version'>): string[] {
+  return releaseProblems({
+    branch: 'main',
+    branchVersion: '1.27.5',
+    releaseBranchExists: false,
+    published: ['1.27.4', '1.27.5'],
+    tags: [],
+    ...overrides,
+  });
+}
+
+test('preparation accepts the next minor or the next patch, and an rc of either', (t) => {
+  t.deepEqual(check({ version: '1.28.0' }), []);
+  t.deepEqual(check({ version: '1.28.0-rc.1' }), []);
+  t.deepEqual(check({ version: '1.28.0-rc.2', published: ['1.27.5', '1.28.0-rc.1'] }), []);
+  t.deepEqual(check({ version: '1.27.6' }), []);
+  t.deepEqual(check({ version: '1.27.6-rc.1' }), []);
+  t.deepEqual(
+    check({
+      version: '1.27.6-rc.2',
+      published: ['1.27.5', '1.27.6-rc.1'],
+      branch: 'releases/1.27.x',
+      releaseBranchExists: true,
+    }),
+    []
+  );
+});
+
+test('preparation refuses a skipped number, another prerelease, and the wrong branch', (t) => {
+  t.deepEqual(check({ version: '1.29.0' }), ['1.29.0 is not the next minor (1.28.0)']);
+  t.deepEqual(check({ version: '1.27.7' }), [
+    '1.27.7 is not the next minor (1.28.0) or the next patch of 1.27 (1.27.6)',
+  ]);
+  t.deepEqual(check({ version: '1.28.0-rc.2' }), ['Expected 1.28.0-rc.1, not 1.28.0-rc.2']);
+  t.throws(() => parseVersion('1.28.0-beta.1'), { message: /next minor or patch/ });
+  t.throws(() => parseVersion('1.28.0-alpha.1'), { message: /next minor or patch/ });
+
+  t.deepEqual(check({ version: '1.28.0', releaseBranchExists: true }), [
+    'Prepare 1.28.0 from releases/1.28.x; that branch already exists',
+  ]);
+  t.deepEqual(
+    check({
+      version: '1.28.0',
+      branch: 'releases/1.28.x',
+      branchVersion: '1.28.0-rc.1',
+      releaseBranchExists: true,
+    }),
+    []
+  );
+  t.deepEqual(check({ version: '1.28.0', branch: 'releases/1.27.x' }), [
+    'Prepare 1.28.0 from main, not releases/1.27.x',
+  ]);
+  t.deepEqual(check({ version: '1.28.0', branch: 'main', branchVersion: '1.26.3' }), [
+    'Minor 1.28.0 does not continue the 1.27 line this branch carries (1.26)',
+  ]);
+});
+
+test('a patch stays on the minor its branch carries', (t) => {
+  t.deepEqual(check({ version: '1.27.6', releaseBranchExists: true }), [
+    'Prepare 1.27.6 from releases/1.27.x; that branch already exists',
+  ]);
+  t.deepEqual(check({ version: '1.27.6', branch: 'releases/1.27.x', releaseBranchExists: true }), []);
+  t.deepEqual(check({ version: '1.27.6', branchVersion: '1.28.0' }), [
+    'Patch 1.27.6 does not belong on a branch that carries 1.28',
+  ]);
+  t.deepEqual(
+    check({
+      version: '1.26.4',
+      branch: 'releases/1.26.x',
+      branchVersion: '1.26.3',
+      releaseBranchExists: true,
+      published: ['1.26.3', '1.27.5'],
+    }),
+    []
+  );
+  t.deepEqual(
+    check({
+      version: '1.26.4',
+      branch: 'main',
+      branchVersion: '1.27.5',
+      releaseBranchExists: true,
+      published: ['1.26.3', '1.27.5'],
+    }),
+    [
+      'Prepare 1.26.4 from releases/1.26.x; that branch already exists',
+      'Patch 1.26.4 does not belong on a branch that carries 1.27',
+    ]
+  );
+});
+
+test('force bypasses only an already published version and an existing tag', (t) => {
+  const published = ['1.27.5', '1.28.0'];
+  t.deepEqual(check({ version: '1.28.0', published, branchVersion: '1.28.0' }), ['1.28.0 is already published']);
+  t.deepEqual(check({ version: '1.28.0', published, branchVersion: '1.28.0', tags: ['v1.28.0'] }), [
+    '1.28.0 is already published',
+    'Tag v1.28.0 already exists',
+  ]);
+  t.deepEqual(check({ version: '1.28.0', published, branchVersion: '1.28.0', tags: ['v1.28.0'], force: true }), []);
+  t.deepEqual(check({ version: '1.29.0', force: true }), ['1.29.0 is not the next minor (1.28.0)']);
+  t.deepEqual(check({ version: '1.28.0-rc.2', force: true }), ['Expected 1.28.0-rc.1, not 1.28.0-rc.2']);
+  t.deepEqual(check({ version: '1.28.0-rc.1', published: ['1.27.5', '1.28.0-rc.1'] }), [
+    '1.28.0-rc.1 is already published',
+  ]);
+  t.deepEqual(check({ version: '1.28.0-rc.1', published: ['1.27.5', '1.28.0-rc.1'], force: true }), []);
 });
 
 test('changed paths guard accepts only release files', (t) => {

@@ -100,6 +100,8 @@ From a release preparation branch, run:
 pnpm release:prepare 1.25.0 --date 2026-10-08
 ```
 
+The version is the next minor (`1.28.0`), the next patch of one minor line (`1.27.1`), or an `-rc` of either (`1.28.0-rc.1`). A skipped number is refused. `main` is refused once `releases/X.Y.x` exists, and a patch has to be prepared from the minor that checkout already carries. `--force` continues only when that version is already published or its tag already exists.
+
 The TypeScript adapter updates versioned package manifests under `packages/`,
 `contrib/`, and `scripts/`, refreshes `pnpm-lock.yaml`, then invokes Core's shared
 `prepare` command to write the dated changelog and consume fragments. The date
