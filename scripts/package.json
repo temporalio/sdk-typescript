@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "description": "Internal scripts for TS SDK repository",
+  "bin": {
+    "ava-ci": "./ava-ci.ts"
+  },
   "scripts": {
     "build": "tsc --noEmit"
   },
