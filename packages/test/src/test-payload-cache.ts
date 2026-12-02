@@ -2,7 +2,14 @@ import test, { type ExecutionContext } from 'ava';
 import Long from 'long';
 import type { MetricCounter, MetricMeter, MetricTags, Payload, PayloadCache } from '@temporalio/common';
 import { ExternalStorage, METADATA_ENCODING_KEY, ValueError } from '@temporalio/common';
-import { Client, WorkflowClient } from '@temporalio/client';
+import {
+  Client,
+  Connection,
+  type ConnectionLike,
+  InternalConnectionLikeSymbol,
+  WorkflowClient,
+  type WorkflowClientOptions,
+} from '@temporalio/client';
 import {
   decodeReferencePayload,
   externalStorageClaimCacheKey,
@@ -407,4 +414,103 @@ test('Client disables the payload cache across subclients', (t) => {
   t.is(client.schedule.options.payloadCache, false);
   t.is(client.taskQueue.options.payloadCache, false);
   t.is(client.nexus.options.payloadCache, false);
+});
+
+/** A meter that records every counter update along with its composed tags. */
+function recordingMeter(records: { name: string; value: number; tags: MetricTags }[], baseTags: MetricTags = {}) {
+  const meter: MetricMeter = {
+    createCounter(name): MetricCounter {
+      const counter = (counterTags: MetricTags): MetricCounter => ({
+        name,
+        kind: 'counter',
+        valueType: 'int',
+        add(value, tags) {
+          records.push({ name, value, tags: { ...baseTags, ...counterTags, ...tags } });
+        },
+        withTags(tags) {
+          return counter({ ...counterTags, ...tags });
+        },
+      });
+      return counter({});
+    },
+    createHistogram() {
+      throw new Error('Not implemented');
+    },
+    createGauge() {
+      throw new Error('Not implemented');
+    },
+    withTags(tags) {
+      return recordingMeter(records, { ...baseTags, ...tags });
+    },
+  };
+  return meter;
+}
+
+function connectionWithMeter(metricMeter: MetricMeter): ConnectionLike {
+  const connection = Connection.lazy();
+  Object.defineProperty(connection, InternalConnectionLikeSymbol, { value: { metricMeter } });
+  return connection;
+}
+
+/** Exposes the payload cache a {@link WorkflowClient} uses for its operations. */
+class PayloadCacheProbeClient extends WorkflowClient {
+  constructor(options: WorkflowClientOptions) {
+    super(options);
+  }
+
+  get operationPayloadCache(): PayloadCache | false {
+    return this.payloadCache;
+  }
+}
+
+test("a client records payload cache metrics with its connection's meter, tagged with namespace", async (t) => {
+  const records: { name: string; value: number; tags: MetricTags }[] = [];
+  const payload = payloadOfSize(10);
+  const client = new PayloadCacheProbeClient({
+    connection: connectionWithMeter(recordingMeter(records)),
+    namespace: 'my-namespace',
+    payloadCache: new InMemoryPayloadCache({ maxTotalBytes: PayloadProto.encode(payload).pos }),
+  });
+  const cache = client.operationPayloadCache as PayloadCache;
+
+  await cache.set('hit', payload);
+  await cache.get('hit');
+  await cache.set('too-big', payloadOfSize(11));
+
+  t.deepEqual(records, [
+    { name: 'payload_cache_lookup_hit', value: 1, tags: { namespace: 'my-namespace' } },
+    {
+      name: 'payload_cache_lookup_hit_bytes',
+      value: PayloadProto.encode(payload).pos,
+      tags: { namespace: 'my-namespace' },
+    },
+    { name: 'payload_cache_rejection', value: 1, tags: { namespace: 'my-namespace', reason: 'declined' } },
+  ]);
+});
+
+test('a client on a connection without a meter still caches payloads', async (t) => {
+  const payloadCache = new InMemoryPayloadCache();
+  const client = new PayloadCacheProbeClient({ connection: Connection.lazy(), payloadCache });
+  const cache = client.operationPayloadCache as PayloadCache;
+  const payload = payloadOfSize(10);
+
+  t.is(client.options.payloadCache, payloadCache);
+  t.true(await cache.set('key', payload));
+  assertPayloadEqual(t, (await cache.get('key'))!, payload);
+});
+
+test("a client rebuilt from another client's options records each lookup once", async (t) => {
+  const records: { name: string; value: number; tags: MetricTags }[] = [];
+  const connection = connectionWithMeter(recordingMeter(records));
+  const client = new Client({ connection, payloadCache: new InMemoryPayloadCache() });
+  const rebuilt = new PayloadCacheProbeClient({ ...client.workflow.options, connection });
+  const cache = rebuilt.operationPayloadCache as PayloadCache;
+
+  await cache.set('hit', payloadOfSize(10));
+  await cache.get('hit');
+
+  t.deepEqual(
+    records.filter(({ name }) => name === 'payload_cache_lookup_hit'),
+    [{ name: 'payload_cache_lookup_hit', value: 1, tags: { namespace: 'default' } }]
+  );
 });

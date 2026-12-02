@@ -96,7 +96,7 @@ export class NativeConnection implements ConnectionLike {
 
     // Set internal capability flag - not part of public API
     Object.defineProperty(this, InternalConnectionLikeSymbol, {
-      value: { supportsEagerStart: true },
+      value: { supportsEagerStart: true, metricMeter: runtime.metricMeter },
       writable: false,
       enumerable: false,
       configurable: false,

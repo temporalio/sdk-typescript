@@ -184,7 +184,7 @@ export class ScheduleClient extends BaseClient {
       ...defaultScheduleClientOptions(),
       ...filterNullAndUndefined(options ?? {}),
       loadedDataConverter: this.dataConverter,
-      payloadCache: this.payloadCache,
+      payloadCache: options?.payloadCache ?? false,
     };
   }
 
