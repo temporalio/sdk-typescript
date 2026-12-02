@@ -148,7 +148,9 @@ export interface ExternalStorageReferenceDecodeVisitOptions {
  * Must run before {@link externalStorageRetrieveVisitOptions}, which can only read decoded references.
  * Skip this visit when there are no codecs, as {@link decodeExternalStorageReferences} does.
  *
- * References are decoded one at a time, as codecs are not run concurrently elsewhere.
+ * Each reference gets its own codec call, because a codec may return a different number of payloads
+ * than it was given, so batch results could not be matched to references. The calls run one at a
+ * time, including on activations, where other payloads are decoded concurrently.
  *
  * @internal
  * @experimental
