@@ -143,46 +143,6 @@ test('a failing cancel carries the operation context', async (t) => {
   );
 });
 
-test('the default payload converter serializes operation info without the live cancellation signal', async (t) => {
-  const requestId = 'serializable-request';
-  const abortController = new AbortController();
-  const signal = abortController.signal;
-  // A live signal can carry application state that cannot be serialized.
-  Object.assign(signal, { details: { signal } });
-
-  const service = nexus.service(SERVICE, {
-    [OPERATION]: nexus.operation<void, { info: ReturnType<typeof operationInfo> }>(),
-  });
-  const handler = nexus.serviceHandler(service, {
-    [OPERATION]: {
-      async start() {
-        const info = operationInfo();
-        t.is(info.cancellationSignal, signal);
-        return nexus.HandlerStartOperationResult.sync({ info });
-      },
-      async cancel() {},
-    },
-  });
-  const worker = makeHandler(new Map([[SERVICE, handler]]), { abortController, dataConverter: {} });
-  const completion = await worker.run({
-    taskToken: worker.taskToken,
-    request: { endpoint: ENDPOINT, startOperation: { service: SERVICE, operation: OPERATION, requestId } },
-  });
-  const payload = completion.completed?.startOperation?.syncSuccess?.payload;
-  t.truthy(payload, 'the worker must serialize operation info in a synchronous response');
-  if (payload == null) return;
-  t.deepEqual(defaultPayloadConverter.fromPayload(payload), {
-    info: {
-      namespace: 'default',
-      taskQueue: 'my-task-queue',
-      endpoint: ENDPOINT,
-      service: SERVICE,
-      operation: OPERATION,
-      requestId,
-    },
-  });
-});
-
 for (const method of ['start', 'cancel'] as const) {
   test(`Nexus ${method} operation info keeps the Worker signal`, async (t) => {
     const abortController = new AbortController();
@@ -191,6 +151,8 @@ for (const method of ['start', 'cancel'] as const) {
     const checkInfo = () => {
       const info = operationInfo();
       t.is(info.cancellationSignal, abortController.signal);
+      const copy: ReturnType<typeof operationInfo> = { ...info };
+      t.is(copy.cancellationSignal, abortController.signal);
       t.is(info.requestId, method === 'start' ? requestId : undefined);
     };
 

@@ -67,8 +67,7 @@ export function runWithNexusStartOperationContext<T>(ctx: nexus.StartOperationCo
  * @internal
  * @hidden
  */
-export interface HandlerContext extends Omit<OperationInfo, 'cancellationSignal'> {
-  readonly cancellationSignal: AbortSignal;
+export interface HandlerContext extends OperationInfo {
   log: Logger;
   metrics: MetricMeter;
   client: Client;
@@ -79,7 +78,7 @@ export interface HandlerContext extends Omit<OperationInfo, 'cancellationSignal'
  * Holds information about the current Nexus Operation Execution.
  *
  */
-export class OperationInfo {
+export interface OperationInfo {
   /**
    * Namespace this Nexus Operation is executing in
    */
@@ -108,30 +107,15 @@ export class OperationInfo {
    */
   readonly requestId: string | undefined;
 
-  readonly #cancellationSignal: AbortSignal;
-
-  constructor(ctx: HandlerContext) {
-    this.namespace = ctx.namespace;
-    this.taskQueue = ctx.taskQueue;
-    this.endpoint = ctx.endpoint;
-    this.service = ctx.service;
-    this.operation = ctx.operation;
-    this.requestId = ctx.requestId;
-    this.#cancellationSignal = ctx.cancellationSignal;
-  }
-
   /**
    * Observes Worker cancellation of the current handler invocation. A request to cancel the Nexus
    * Operation itself invokes the cancel handler separately. A signal forwarded by an inbound
    * interceptor does not replace this signal.
-   * This live signal is not copied by object spread or included in JSON serialization.
    *
    * Cancellation listeners run inline and must return promptly. Check `aborted` and `reason`
    * or use `throwIfAborted()` if the invocation may already have been canceled.
    */
-  get cancellationSignal(): AbortSignal {
-    return this.#cancellationSignal;
-  }
+  readonly cancellationSignal: AbortSignal;
 }
 
 // Basic APIs //////////////////////////////////////////////////////////////////////////////////////
@@ -207,6 +191,6 @@ export function getClient(): Client {
  *
  */
 export function operationInfo(): OperationInfo {
-  const ctx = getHandlerContext();
-  return new OperationInfo(ctx);
+  const { namespace, taskQueue, endpoint, service, operation, requestId, cancellationSignal } = getHandlerContext();
+  return { namespace, taskQueue, endpoint, service, operation, requestId, cancellationSignal };
 }
