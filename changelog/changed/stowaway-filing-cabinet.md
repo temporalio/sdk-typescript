@@ -1,0 +1,1 @@
+**Experimental**: Workflow and Activity tasks that fail because of an external storage error now report the `EXTERNAL_STORAGE_FAILURE` task failure cause and are counted with `failure_reason="ExternalStorageError"`, instead of `WorkflowError` or `ActivityError`.
