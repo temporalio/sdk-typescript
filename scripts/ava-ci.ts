@@ -197,14 +197,14 @@ const heartbeat = setInterval(() => {
 }, 30_000);
 heartbeat.unref?.();
 
-// Launch ava under the requested runtime. Default is Node (via npx). When
+// Launch ava under the requested runtime. Default is Node (via pnpm exec). When
 // AVA_RUNTIME=bun, run ava under Bun — mirroring `bun run -b ava` — so the Bun test
 // matrix still exercises the SDK under Bun while sharing this wrapper's quiet output.
 const forwarded = process.argv.slice(2);
 const [cmd, cmdArgs]: [string, string[]] =
   process.env.AVA_RUNTIME === 'bun'
     ? ['bun', ['run', '-b', 'ava', '--tap', ...forwarded]]
-    : [process.platform === 'win32' ? 'npx.cmd' : 'npx', ['ava', '--tap', ...forwarded]];
+    : ['pnpm', ['exec', 'ava', '--tap', ...forwarded]];
 const child = spawn(cmd, cmdArgs, {
   cwd,
   shell: process.platform === 'win32',
