@@ -444,6 +444,10 @@ export class NexusClient extends BaseClient {
           },
         }))
       ),
+      // Without this, USE_EXISTING silently drops the callbacks.
+      onConflictOptions: input.completionCallbacks?.length
+        ? { attachRequestId: true, attachCompletionCallbacks: true }
+        : undefined,
     };
     let res: temporal.api.workflowservice.v1.IStartNexusOperationExecutionResponse;
     try {
