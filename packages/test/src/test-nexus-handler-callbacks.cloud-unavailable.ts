@@ -4,6 +4,7 @@ import {
   Client,
   createCompletionCallback,
   NexusOperationFailureError,
+  NexusOperationIdConflictPolicy,
   type NexusClientInterceptor,
   type StartNexusOperationInput,
 } from '@temporalio/client';
@@ -278,6 +279,56 @@ for (const outcome of ['cancel', 'terminate'] as const) {
     });
   });
 }
+
+test('USE_EXISTING attaches completion callbacks to the running operation', async (t) => {
+  const { createWorker, registerNexusEndpoint } = helpers(t);
+  const { endpointName } = await registerNexusEndpoint();
+  const { requests, handlers } = makeHandlers();
+  const worker = await createWorker({ nexusServices: handlers });
+  const workflowId = `use-existing-${randomUUID()}`;
+  const id = 'op-' + randomUUID();
+
+  await worker.runUntil(async () => {
+    const client = t.context.env.client;
+    const svc = client.nexus.createServiceClient({ endpoint: endpointName, service: testService });
+    const start = (label: string) =>
+      svc.startOperation(testService.operations.blocking, workflowId, {
+        id,
+        idConflictPolicy: NexusOperationIdConflictPolicy.USE_EXISTING,
+        scheduleToCloseTimeout: '30s',
+        completionCallbacks: [
+          createCompletionCallback({
+            service: notificationService,
+            operation: notificationService.operations.onComplete,
+            taskQueue: worker.options.taskQueue,
+            sourceContext: { label },
+          }),
+        ],
+      });
+    const first = await start('first');
+    const second = await start('second');
+    t.is(second.runId, first.runId);
+
+    await waitUntil(
+      () =>
+        client.workflow
+          .getHandle(workflowId)
+          .describe()
+          .then(
+            () => true,
+            () => false
+          ),
+      10_000
+    );
+    await first.cancel('callback test cancel');
+    await t.throwsAsync(first.result(), { instanceOf: NexusOperationFailureError });
+
+    await waitUntil(async () => requests.size === 2, 10_000);
+    for (const label of ['first', 'second']) {
+      t.true(requests.get(label)?.result.value instanceof CancelledFailure);
+    }
+  });
+});
 
 test('multiple completion callbacks are passed to interceptors and delivered', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
