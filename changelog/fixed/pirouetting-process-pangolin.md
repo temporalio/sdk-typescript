@@ -1,0 +1,1 @@
+The Workflow bundler now reports uses of the Node.js `process` global, which fails at runtime in the Workflow sandbox. Add `'process'` to `bundlerOptions.ignoreModules` if the code never runs in a Workflow.
