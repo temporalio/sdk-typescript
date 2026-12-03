@@ -1143,7 +1143,6 @@ export class Worker {
                       dataConverter: loadedDataConverter,
                       context,
                       resultContext,
-                      skipHeaders: !this.options.codecHeaders,
                     });
                     await visit(
                       task,
@@ -1423,7 +1422,6 @@ export class Worker {
                       externalStorage,
                       codecs: payloadCodecs,
                       initialContext: nexusTaskSerializationContext(task),
-                      skipHeaders: !this.options.codecHeaders,
                     })
                   );
                 }
@@ -2697,16 +2695,14 @@ async function decodeActivityTaskReferences(
     dataConverter,
     context,
     resultContext,
-    skipHeaders,
   }: {
     dataConverter: LoadedDataConverter;
     context: ActivitySerializationContext;
     resultContext: ActivitySerializationContext | NexusSerializationContext;
-    skipHeaders: boolean;
   }
 ): Promise<void> {
   if (dataConverter.payloadCodecs.length === 0) return;
-  const options = { externalStorage: dataConverter.externalStorage, codecs: dataConverter.payloadCodecs, skipHeaders };
+  const options = { externalStorage: dataConverter.externalStorage, codecs: dataConverter.payloadCodecs };
   const start = task.start;
   const heartbeat: coresdk.activity_task.IActivityTask = { start: { heartbeatDetails: start?.heartbeatDetails } };
   if (start != null) start.heartbeatDetails = null;
