@@ -2451,6 +2451,7 @@ export class Worker {
       } finally {
         this.runtime.deregisterShutdownSignalCallback(shutdownCallback);
 
+        this.logger.debug('Finalizing native Worker shutdown');
         await this.nativeWorker.finalizeShutdown().catch((err) => {
           if (!hasWorkerError) throw err;
           this.logger.error('Failed to finalize shutdown', { error: err });
@@ -2464,10 +2465,13 @@ export class Worker {
           extractReferenceHolders(this._connection).delete(this.nativeWorker);
           // Only close if this worker is the creator of the connection
           if (this._connection instanceof InternalNativeConnection) {
+            this.logger.debug('Closing Worker-owned connection');
             await this._connection.close();
           }
         }
+        this.logger.debug('Destroying Workflow creator');
         await this.workflowCreator?.destroy();
+        this.logger.debug('Worker cleanup complete');
       } finally {
         this.nativeWorker.flushCoreLogs();
       }

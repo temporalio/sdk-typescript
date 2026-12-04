@@ -8,6 +8,7 @@
     "build-rust": "tsx ./scripts/build.ts --force",
     "build": "pnpm run build-rust",
     "build-rust-release": "pnpm run build-rust --release",
+    "test": "node --test index.test.cjs",
     "format": "cargo fmt",
     "lint": "cargo clippy --fix --allow-staged",
     "lint:check": "cargo clippy"

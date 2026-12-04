@@ -43,6 +43,16 @@ export class Runtime {
   /** Track the registered native objects to automatically shutdown when all have been deregistered */
   protected readonly backRefs = new Set<TrackedNativeObject>();
 
+  private static diagnosticSequence = 0;
+  private readonly diagnosticId = ++Runtime.diagnosticSequence;
+
+  private traceLifecycle(event: string): void {
+    if (process.env.TEMPORAL_TRACE_NATIVE_CALLS?.toLowerCase() !== 'true') return;
+    console.error(
+      `${new Date().toISOString()} [runtime-lifecycle pid=${process.pid}] runtime=${this.diagnosticId} ${event} pendingCreations=${this.pendingCreations} backRefs=${this.backRefs.size}`
+    );
+  }
+
   protected readonly shutdownSignalCallbacks = new Set<() => void>();
   protected state: 'RUNNING' | 'SHUTTING_DOWN' = 'RUNNING';
 
@@ -67,6 +77,7 @@ export class Runtime {
 
     this.checkHeapSizeLimit();
     this.setupShutdownHook();
+    this.traceLifecycle('created');
   }
 
   /**
@@ -156,8 +167,10 @@ export class Runtime {
    * @hidden
    */
   public async closeNativeClient(client: native.Client): Promise<void> {
+    this.traceLifecycle('client-close-start');
     native.clientClose(client);
     this.backRefs.delete(client);
+    this.traceLifecycle('client-deregistered');
     await this.shutdownIfIdle();
   }
 
@@ -178,6 +191,7 @@ export class Runtime {
       const buffer = await native.workerValidate(worker);
       const _namespaceInfo = coresdk.NamespaceInfo.decode(new Uint8Array(buffer));
       this.backRefs.add(worker);
+      this.traceLifecycle('worker-registered');
       return [worker, prepared];
     });
   }
@@ -194,6 +208,7 @@ export class Runtime {
       const prepared = await prepare();
       const [worker, pusher] = native.newReplayWorker(this.native, prepared.options);
       this.backRefs.add(worker);
+      this.traceLifecycle('replay-worker-registered');
       return [worker, pusher, prepared];
     });
   }
@@ -228,10 +243,16 @@ export class Runtime {
    * @hidden
    */
   public async deregisterWorker(worker: native.Worker): Promise<void> {
+    this.traceLifecycle('worker-finalize-start');
     try {
       await native.workerFinalizeShutdown(worker);
+      this.traceLifecycle('worker-finalize-complete');
+    } catch (err) {
+      this.traceLifecycle('worker-finalize-failed');
+      throw err;
     } finally {
       this.backRefs.delete(worker);
+      this.traceLifecycle('worker-deregistered');
       await this.shutdownIfIdle();
     }
   }
@@ -253,8 +274,10 @@ export class Runtime {
    * @hidden
    */
   public async shutdownEphemeralServer(server: native.EphemeralServer): Promise<void> {
+    this.traceLifecycle('ephemeral-server-shutdown-start');
     await native.ephemeralServerShutdown(server);
     this.backRefs.delete(server);
+    this.traceLifecycle('ephemeral-server-deregistered');
     await this.shutdownIfIdle();
   }
 
@@ -266,6 +289,7 @@ export class Runtime {
     return this.createNativeNoBackRef(async () => {
       const ref = await f(...args);
       this.backRefs.add(ref);
+      this.traceLifecycle('native-object-registered');
       return ref;
     });
   }
@@ -275,11 +299,13 @@ export class Runtime {
     ...args: Args
   ): Promise<R> {
     this.pendingCreations++;
+    this.traceLifecycle('creation-start');
     try {
       try {
         return await f(...args);
       } finally {
         this.pendingCreations--;
+        this.traceLifecycle('creation-end');
       }
     } catch (err) {
       // Attempt to shutdown the runtime in case there's an error creating the
@@ -294,6 +320,7 @@ export class Runtime {
   }
 
   protected async shutdownIfIdle(): Promise<void> {
+    this.traceLifecycle(`idle-check idle=${this.isIdle()}`);
     if (this.isIdle()) await this.shutdown();
   }
 
@@ -306,6 +333,7 @@ export class Runtime {
    * @internal
    */
   public async shutdown(): Promise<void> {
+    this.traceLifecycle('shutdown-requested');
     if (this.native === undefined) return;
     try {
       if (Runtime._instance === this) delete Runtime._instance;
@@ -321,6 +349,7 @@ export class Runtime {
       delete (this as any).native;
       this.options.logCollector?.close();
       this.flushLogs();
+      this.traceLifecycle('shutdown-complete');
     }
   }
 
