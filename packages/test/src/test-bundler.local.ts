@@ -92,6 +92,53 @@ test('An error is thrown when workflow depends on a node built-in module', async
   );
 });
 
+test('An error is thrown when workflow uses the process global', async (t) => {
+  await t.throwsAsync(
+    bundleWorkflowCode({
+      workflowsPath: require.resolve('./mocks/workflows-with-process-global'),
+    }),
+    {
+      instanceOf: Error,
+      message: /is importing the following disallowed modules.*'process'/s,
+    }
+  );
+});
+
+test('The process global can be ignored with ignoreModules', async (t) => {
+  await t.notThrowsAsync(
+    bundleWorkflowCode({
+      workflowsPath: require.resolve('./mocks/workflows-with-process-global'),
+      ignoreModules: ['process'],
+    })
+  );
+});
+
+test('A process global provided by webpack is not reported', async (t) => {
+  await t.notThrowsAsync(
+    bundleWorkflowCode({
+      workflowsPath: require.resolve('./mocks/workflows-with-process-global'),
+      webpackConfigHook: (config) => {
+        const provideProcess = {
+          apply: (compiler: any) =>
+            new compiler.webpack.ProvidePlugin({
+              process: require.resolve('./mocks/workflows-with-local-process'),
+            }).apply(compiler),
+        };
+        config.plugins = [...(config.plugins ?? []), provideProcess];
+        return config;
+      },
+    })
+  );
+});
+
+test('A local variable named process is not reported', async (t) => {
+  await t.notThrowsAsync(
+    bundleWorkflowCode({
+      workflowsPath: require.resolve('./mocks/workflows-with-local-process'),
+    })
+  );
+});
+
 test('WorkerOptions.bundlerOptions.webpackConfigHook works', async (t) => {
   const taskQueue = `${t.title}-${randomUUID()}`;
   await t.throwsAsync(
