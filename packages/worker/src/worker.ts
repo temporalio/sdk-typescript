@@ -33,6 +33,7 @@ import {
   CancelledFailure,
   ActivityCancellationDetails,
   convertDeploymentVersion,
+  ExternalStorageError,
   isActivityFunctionWithOptions,
 } from '@temporalio/common';
 import type { Decoded } from '@temporalio/common/internal/internal-non-workflow';
@@ -76,8 +77,7 @@ import { workflowLogAttributes } from '@temporalio/workflow/internal/logs';
 import { createUnsafeRandomSource } from '@temporalio/workflow/internal';
 import { native } from '@temporalio/core-bridge';
 import { Client } from '@temporalio/client';
-import type { temporal } from '@temporalio/proto';
-import { coresdk } from '@temporalio/proto';
+import { coresdk, temporal } from '@temporalio/proto';
 import { type SinkCall, type WorkflowInfo } from '@temporalio/workflow';
 import type { CancelReason } from './activity';
 import { Activity, activityLogAttributes } from './activity';
@@ -1252,6 +1252,7 @@ export class Worker {
                       result: {
                         failed: {
                           failure: await encodeErrorToFailure(loadedDataConverter, error, resultContext),
+                          cause: activityTaskFailedCause(e),
                         },
                       },
                     };
@@ -1377,6 +1378,7 @@ export class Worker {
                 completion.result = {
                   failed: {
                     failure: await encodeErrorToFailure(this.options.loadedDataConverter, error),
+                    cause: activityTaskFailedCause(e),
                   },
                 };
               }
@@ -1794,6 +1796,7 @@ export class Worker {
         runId: activation.runId,
         failed: {
           failure: await encodeErrorToFailure(this.options.loadedDataConverter, error),
+          forceCause: workflowTaskFailedCause(error),
         },
       }).finish();
 
@@ -2552,6 +2555,18 @@ function activityStorageTarget(info: ActivityInfo): StorageDriverTargetInfo {
         type: info.activityType,
         runId: info.activityRunId,
       };
+}
+
+function workflowTaskFailedCause(error: unknown): temporal.api.enums.v1.WorkflowTaskFailedCause | undefined {
+  return error instanceof ExternalStorageError
+    ? temporal.api.enums.v1.WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_EXTERNAL_STORAGE_FAILURE
+    : undefined;
+}
+
+function activityTaskFailedCause(error: unknown): temporal.api.enums.v1.ActivityTaskFailedCause | undefined {
+  return error instanceof ExternalStorageError
+    ? temporal.api.enums.v1.ActivityTaskFailedCause.ACTIVITY_TASK_FAILED_CAUSE_EXTERNAL_STORAGE_FAILURE
+    : undefined;
 }
 
 /**
