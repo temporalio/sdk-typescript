@@ -29,12 +29,13 @@ fn diagnostics_enabled() -> bool {
 // Write directly to stderr: the runtime's buffered log exporter may already be gone.
 pub(crate) fn trace_native(message: std::fmt::Arguments<'_>) {
     if diagnostics_enabled() {
-        let _ = writeln!(
-            std::io::stderr(),
-            "[native-lifecycle time={:?} pid={}] {message}",
+        // Format first so Node's concurrent stderr writes cannot split our fields.
+        let line = format!(
+            "[native-lifecycle time={:?} pid={}] {message}\n",
             std::time::SystemTime::now(),
             std::process::id()
         );
+        let _ = std::io::stderr().write_all(line.as_bytes());
     }
 }
 
