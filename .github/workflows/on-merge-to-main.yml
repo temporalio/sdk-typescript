@@ -198,14 +198,3 @@ jobs:
         with:
           name: end-to-end-tests-${{ matrix.platform }}-${{ matrix.node }}-logs
           path: ${{ runner.temp }}/e2e-results
-
-  docs:
-    name: Build Docs
-    uses: ./.github/workflows/docs.yml
-    with:
-      publish_target: prod
-    secrets:
-      ALGOLIA_API_KEY: ${{ secrets.ALGOLIA_API_KEY }}
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
