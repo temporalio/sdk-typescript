@@ -447,7 +447,7 @@ test('notification conversion uses the configured payload converter and serializ
   t.is(decoded, 2);
 });
 
-test('notification request rejects a missing result or missing source context', (t) => {
+test('notification request rejects a missing result', (t) => {
   const value = defaultPayloadConverter.toPayload('value');
   t.throws(
     () =>
@@ -456,14 +456,31 @@ test('notification request rejects a missing result or missing source context', 
       ),
     { message: 'missing required field OnCompleteRequest.result' }
   );
-  t.throws(
-    () =>
-      withSystemNexusPayloadConversion(defaultDataConverter, context, () =>
-        onCompleteRequestTransferTypeConverter.fromTransferType(Request.create({ success: value }))
-      ),
-    { message: 'missing required field OnCompleteRequest.sourceContext' }
-  );
 });
+
+for (const outcome of ['success', 'failure'] as const) {
+  test(`notification request round-trips ${outcome} without source context`, async (t) => {
+    const request: Notification = {
+      result:
+        outcome === 'success'
+          ? { tag: 'success', value: { value: 'finished' } }
+          : { tag: 'failure', value: ApplicationFailure.nonRetryable('failed', 'OperationError') },
+    };
+    const converter = { ...defaultDataConverter, payloadCodecs: [makeCodec()] };
+    const payload = await encodeNotification(converter, request, requestType, (wire) => Request.create(wire));
+    t.is(Request.decode(payload.data!).sourceContext, null);
+
+    const restored = await decodeNotification(converter, payload, requestType);
+    t.is(restored.sourceContext, undefined);
+    t.is(restored.result.tag, outcome);
+    if (restored.result.tag === 'success') {
+      t.deepEqual(restored.result.value, { value: 'finished' });
+    } else {
+      t.true(restored.result.value instanceof ApplicationFailure);
+      t.is(restored.result.value.message, 'failed');
+    }
+  });
+}
 
 test('notification request rejects a selected result with no payload', (t) => {
   const sourceContext = defaultPayloadConverter.toPayload('source');
