@@ -135,7 +135,7 @@ export class AsyncCompletionClient extends BaseClient {
       ...defaultAsyncCompletionClientOptions(),
       ...filterNullAndUndefined(options ?? {}),
       loadedDataConverter: this.dataConverter,
-      payloadCache: this.payloadCache,
+      payloadCache: options?.payloadCache ?? false,
     };
   }
 

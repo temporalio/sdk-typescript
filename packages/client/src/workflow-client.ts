@@ -613,7 +613,7 @@ export class WorkflowClient extends BaseClient {
       ...defaultWorkflowClientOptions(),
       ...filterNullAndUndefined(options ?? {}),
       loadedDataConverter: this.dataConverter,
-      payloadCache: this.payloadCache,
+      payloadCache: options?.payloadCache ?? false,
     };
   }
 

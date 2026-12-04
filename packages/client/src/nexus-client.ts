@@ -207,7 +207,7 @@ export class NexusClient extends BaseClient {
       ...defaultNexusClientOptions(),
       ...filterNullAndUndefined(options ?? {}),
       loadedDataConverter: this.dataConverter,
-      payloadCache: this.payloadCache,
+      payloadCache: options?.payloadCache ?? false,
     };
     this.interceptors = this.options.interceptors;
   }

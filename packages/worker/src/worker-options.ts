@@ -13,7 +13,7 @@ import type {
 } from '@temporalio/common';
 import type { Duration } from '@temporalio/common/lib/time';
 import { msOptionalToNumber, msToNumber } from '@temporalio/common/lib/time';
-import { loadDataConverter, withPayloadCacheMetrics } from '@temporalio/common/internal/internal-non-workflow';
+import { loadDataConverter } from '@temporalio/common/internal/internal-non-workflow';
 import type { LoggerSinks, WorkflowInfo } from '@temporalio/workflow';
 import type { Context } from '@temporalio/activity';
 import type { native } from '@temporalio/core-bridge';
@@ -967,7 +967,7 @@ export interface CompiledWorkerOptions extends Omit<
   WorkerOptionsWithDefaults,
   'interceptors' | 'activities' | 'nexusServices' | 'tuner' | 'payloadCache'
 > {
-  /** Shared payload cache for this Worker, or `false` when payload caching is disabled. */
+  /** Payload cache given in this Worker's options, or `false` when payload caching is disabled. */
   payloadCache: PayloadCache | false;
   interceptors: CompiledWorkerInterceptors;
   shutdownGraceTimeMs: number;
@@ -1182,7 +1182,7 @@ export function compileWorkerOptions(
 
   const tuner = asNativeTuner(opts.tuner, logger);
 
-  const payloadCache = opts.payloadCache ? withPayloadCacheMetrics(opts.payloadCache, metricMeter) : false;
+  const payloadCache = opts.payloadCache ?? false;
   const loadedDataConverter = loadDataConverter(opts.dataConverter);
 
   return {

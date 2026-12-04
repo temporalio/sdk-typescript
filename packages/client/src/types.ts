@@ -6,6 +6,7 @@ import type {
   Priority,
   RetryPolicy,
   WorkerDeploymentVersion,
+  MetricMeter,
 } from '@temporalio/common';
 import { makeProtoEnumConverters, type Replace } from '@temporalio/common/internal/internal-workflow';
 import * as proto from '@temporalio/proto';
@@ -178,6 +179,12 @@ export type InternalConnectionLike = ConnectionLike & {
      * This will only be true if the underlying connection is a {@link NativeConnection}.
      */
     readonly supportsEagerStart?: boolean;
+
+    /**
+     * Meter that clients on this connection record their metrics with.
+     * This will only be set if the underlying connection is a {@link NativeConnection}.
+     */
+    readonly metricMeter?: MetricMeter;
   };
 };
 

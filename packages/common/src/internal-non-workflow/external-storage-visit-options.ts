@@ -8,10 +8,9 @@ import type { SerializationContext } from '../converter/serialization-context';
 import { ExternalStorageNotConfiguredError } from '../errors';
 import type { Payload } from '../interfaces';
 import type { Logger } from '../logger';
-import type { PayloadCache } from '../payload-cache';
 import { decode } from './codec-helpers';
 import type { ExternalStorageMetricsAccumulator } from './external-storage-metrics';
-import { ExternalStorageRunner } from './external-storage-runner';
+import { ExternalStorageRunner, type NamespacedPayloadCache } from './external-storage-runner';
 import { hasReferenceMarker, isReferencePayload, undecodableReferenceError } from './extstore-helpers';
 import { visit, type ContextDeriver, type VisitOptions } from './payload-visitor';
 
@@ -37,7 +36,7 @@ export interface ExternalStorageStoreVisitOptions {
   /** Collects metrics for store operations performed during the walk. */
   metrics?: ExternalStorageMetricsAccumulator;
   /** Cache shared across visits, or `false` to disable caching. */
-  payloadCache: PayloadCache | false;
+  payloadCache: NamespacedPayloadCache | false;
   logger?: Logger;
 }
 
@@ -81,7 +80,7 @@ export interface ExternalStorageRetrieveVisitOptions {
   /** Collects metrics for retrieve operations performed during the walk. */
   metrics?: ExternalStorageMetricsAccumulator;
   /** Cache shared across visits, or `false` to disable caching. */
-  payloadCache: PayloadCache | false;
+  payloadCache: NamespacedPayloadCache | false;
   logger?: Logger;
 }
 

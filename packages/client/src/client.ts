@@ -92,7 +92,7 @@ export class Client extends BaseClient {
       ...(workflow ?? {}),
       connection: this.connection,
       dataConverter: this.dataConverter,
-      payloadCache: this.payloadCache,
+      payloadCache: options.payloadCache ?? false,
       interceptors: interceptors?.workflow,
       queryRejectCondition: workflow?.queryRejectCondition,
     });
@@ -101,7 +101,7 @@ export class Client extends BaseClient {
       ...commonOptions,
       connection: this.connection,
       dataConverter: this.dataConverter,
-      payloadCache: this.payloadCache,
+      payloadCache: options.payloadCache ?? false,
       interceptors: interceptors?.activity,
     });
 
@@ -109,7 +109,7 @@ export class Client extends BaseClient {
       ...commonOptions,
       connection: this.connection,
       dataConverter: this.dataConverter,
-      payloadCache: this.payloadCache,
+      payloadCache: options.payloadCache ?? false,
       interceptors: interceptors?.schedule,
     });
 
@@ -117,14 +117,14 @@ export class Client extends BaseClient {
       ...commonOptions,
       connection: this.connection,
       dataConverter: this.dataConverter,
-      payloadCache: this.payloadCache,
+      payloadCache: options.payloadCache ?? false,
     });
 
     this.nexus = new NexusClient({
       ...commonOptions,
       connection: this.connection,
       dataConverter: this.dataConverter,
-      payloadCache: this.payloadCache,
+      payloadCache: options.payloadCache ?? false,
       interceptors: interceptors?.nexus,
     });
 
@@ -132,7 +132,7 @@ export class Client extends BaseClient {
       ...defaultBaseClientOptions(),
       ...filterNullAndUndefined(commonOptions),
       loadedDataConverter: this.dataConverter,
-      payloadCache: this.payloadCache,
+      payloadCache: options.payloadCache ?? false,
       interceptors: {
         workflow: this.workflow.options.interceptors,
         schedule: this.schedule.options.interceptors,
