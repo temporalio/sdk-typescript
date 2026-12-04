@@ -122,6 +122,10 @@ jobs:
     continue-on-error: ${{ matrix.node == 'bun' }}
     name: Run Integration Tests (${{ matrix.platform }}, ${{ matrix.node == 'bun' && 'Bun' || format('Node {0}', matrix.node) }}, Reuse V8 Context ${{ matrix.reuse-v8-context }})
     env:
+      # Temporary worker/runtime lifecycle diagnostics; full output is archived below.
+      TEMPORAL_TRACE_NATIVE_CALLS: 'true'
+      TEST_LOG_LEVEL: DEBUG
+      RUST_BACKTRACE: '1'
       # Per-package result JSON + full logs are written here by scripts/ava-ci.ts,
       # archived as the test-logs-* artifact, and aggregated by the ci-summary job.
       TEST_RESULTS_DIR: ${{ github.workspace }}/.test-results

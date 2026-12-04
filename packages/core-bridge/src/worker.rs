@@ -343,6 +343,12 @@ pub fn worker_complete_nexus_task(
 #[js_function]
 pub fn worker_initiate_shutdown(worker: OpaqueInboundHandle<Worker>) -> BridgeResult<()> {
     let worker_ref = worker.borrow()?;
+    crate::helpers::future::trace_native(format_args!(
+        "worker-initiate-shutdown worker={:p} runtime={:p} worker_refs={}",
+        Arc::as_ptr(&worker_ref.core_worker),
+        Arc::as_ptr(&worker_ref.core_runtime),
+        Arc::strong_count(&worker_ref.core_worker)
+    ));
 
     // Core worker shutdown now spawns a Tokio task, so this sync Neon binding must
     // enter Core's Tokio runtime before initiating shutdown.
@@ -358,6 +364,12 @@ pub fn worker_finalize_shutdown(
     worker: OpaqueInboundHandle<Worker>,
 ) -> BridgeResult<BridgeFuture<()>> {
     let worker_ref = worker.take()?;
+    crate::helpers::future::trace_native(format_args!(
+        "worker-finalize-explicit worker={:p} runtime={:p} worker_refs={}",
+        Arc::as_ptr(&worker_ref.core_worker),
+        Arc::as_ptr(&worker_ref.core_runtime),
+        Arc::strong_count(&worker_ref.core_worker)
+    ));
 
     // We make supplementary copies of this arc in `worker_poll_*_task`, `worker_complete_*_task`, and
     // similar functions. Lang is responsible to ensure that there is no outstanding calls to these
@@ -380,6 +392,12 @@ pub fn worker_finalize_shutdown(
 
 impl MutableFinalize for Worker {
     fn finalize_mut(self) {
+        crate::helpers::future::trace_native(format_args!(
+            "worker-finalize-gc worker={:p} runtime={:p} worker_refs={}",
+            Arc::as_ptr(&self.core_worker),
+            Arc::as_ptr(&self.core_runtime),
+            Arc::strong_count(&self.core_worker)
+        ));
         self.core_runtime.spawn_and_forget(async move {
             // We make supplementary copies of this arc in `worker_poll_*_task`, `worker_complete_*_task`, and
             // similar functions. Lang is responsible to ensure that there is no outstanding calls to these

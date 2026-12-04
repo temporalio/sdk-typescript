@@ -160,6 +160,10 @@ pub fn runtime_new(
 /// runtimes at a high pace, e.g. during tests execution.
 #[js_function]
 pub fn runtime_shutdown(runtime: OpaqueInboundHandle<Runtime>) -> BridgeResult<()> {
+    crate::helpers::future::trace_native(format_args!(
+        "bridge-runtime-shutdown runtime={:p}",
+        Arc::as_ptr(&runtime.borrow()?.core_runtime)
+    ));
     std::mem::drop(runtime.take()?);
     Ok(())
 }
@@ -187,6 +191,11 @@ impl MutableFinalize for Runtime {}
 
 impl Drop for Runtime {
     fn drop(&mut self) {
+        crate::helpers::future::trace_native(format_args!(
+            "bridge-runtime-drop runtime={:p} core_refs={}",
+            Arc::as_ptr(&self.core_runtime),
+            Arc::strong_count(&self.core_runtime)
+        ));
         if let Some(handle) = self.log_exporter_task.take() {
             // FIXME: Flush logs before shutting down
             handle.abort();
@@ -223,9 +232,11 @@ impl RuntimeExt for CoreRuntime {
         R: TryIntoJs + Send + 'static,
     {
         enter_sync!(self);
-        Ok(BridgeFuture::new(Box::pin(
-            future.instrument(tracing::info_span!("future_to_promise")),
-        )))
+        Ok(BridgeFuture::new(
+            Box::pin(future.instrument(tracing::info_span!("future_to_promise"))),
+            std::ptr::from_ref(self) as usize,
+            std::any::type_name::<F>(),
+        ))
     }
 
     fn spawn_and_forget<F>(&self, future: F)

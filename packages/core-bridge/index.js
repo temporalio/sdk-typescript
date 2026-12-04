@@ -34,9 +34,19 @@ if (process.env.TEMPORAL_TRACE_NATIVE_CALLS?.toLowerCase() === 'true') {
   // Generate a random 5-character ID for the current "execution"
   let execId = Math.random().toString(36).slice(-5);
   let callSequence = 100000;
+  const objectIds = new WeakMap();
+  let objectSequence = 0;
+  const pending = new Map();
+
+  // Only describe object identities, never options, payloads, or credentials.
+  function identity(value) {
+    if (value === null || typeof value !== 'object') return undefined;
+    if (!objectIds.has(value)) objectIds.set(value, ++objectSequence);
+    return `object:${objectIds.get(value)}`;
+  }
 
   function log(callid, msg) {
-    console.log(`${new Date().toISOString()} [call-to-bridge] ${callid} ${msg}`);
+    console.error(`${new Date().toISOString()} [call-to-bridge pid=${process.pid}] ${callid} ${msg}`);
   }
 
   // Do not trace these functions, they are way too verbose
@@ -49,27 +59,44 @@ if (process.env.TEMPORAL_TRACE_NATIVE_CALLS?.toLowerCase() === 'true') {
     if (ignoreList.includes(fnname)) return fn;
 
     return (...args) => {
-      let callid = `${execId}:${String(callSequence++).slice(-5)}`;
+      let callid = `${execId}:${callSequence++}`;
+      const handles = args.map(identity).filter(Boolean).join(',');
+      const callSite = new Error(`Native call ${fnname} (${callid}; ${handles})`);
+
+      function rejection(e) {
+        const error = convertFromNamedError(e, false);
+        if (error?.name === 'NativePromiseDroppedError' || error?.constructor?.name === 'NativePromiseDroppedError') {
+          error.nativeCall = { callid, operation: fnname, handles, stack: callSite.stack };
+          log(callid, `dropped promise created at:\n${callSite.stack}`);
+        }
+        return error;
+      }
 
       try {
-        log(callid, `${fnname}() - calling in`);
+        log(callid, `${fnname}(${handles}) - calling in`);
+        if (fnname === 'runtime_shutdown') {
+          log(callid, `runtime shutdown; pending calls: ${JSON.stringify([...pending])}`);
+        }
 
         let res = fn(...args);
 
         if (isPromise(res)) {
+          pending.set(callid, { operation: fnname, handles });
           log(callid, `${fnname}() - received promise`);
           return res.then(
             (x) => {
-              log(callid, `${fnname}() - promise resolved`);
+              pending.delete(callid);
+              log(callid, `${fnname}() - promise resolved ${identity(x) ?? ''}`);
               return x;
             },
             (e) => {
+              pending.delete(callid);
               log(callid, `${fnname}() - promise rejected with ${e}`);
-              throw convertFromNamedError(e, false);
+              throw rejection(e);
             }
           );
         } else {
-          log(callid, `${fnname}() - returned`);
+          log(callid, `${fnname}() - returned ${identity(res) ?? ''}`);
         }
 
         return res;
