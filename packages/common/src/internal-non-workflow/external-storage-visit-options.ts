@@ -140,13 +140,14 @@ export interface ExternalStorageReferenceDecodeVisitOptions {
   initialContext?: SerializationContext;
   /** Derives the serialization context the SDK decodes each message's payloads with. */
   deriveContext?: ContextDeriver<SerializationContext | undefined>;
-  /** Matches the codec walk on this path: headers are skipped unless the codecs decode them. Defaults to `true`. */
-  skipHeaders?: boolean;
 }
 
 /**
  * Must run before {@link externalStorageRetrieveVisitOptions}, which can only read decoded references.
  * Skip this visit when there are no codecs, as {@link decodeExternalStorageReferences} does.
+ *
+ * Header references are decoded whether or not header values are, because a writer may encode the
+ * references in headers whose values it leaves unencoded.
  *
  * Each reference gets its own codec call, because a codec may return a different number of payloads
  * than it was given, so batch results could not be matched to references. The calls run one at a
@@ -160,7 +161,6 @@ export function externalStorageReferenceDecodeVisitOptions({
   codecs,
   initialContext,
   deriveContext,
-  skipHeaders = true,
 }: ExternalStorageReferenceDecodeVisitOptions): VisitOptions<SerializationContext | undefined> {
   const decodeReferences = (payloads: Payload[], context: SerializationContext | undefined) =>
     decodeReferencePayloads(payloads, codecs, context, externalStorage !== undefined);
@@ -169,7 +169,6 @@ export function externalStorageReferenceDecodeVisitOptions({
     transformPayload: (payload, context) => decodeReferences([payload], context).then((decoded) => decoded[0]!),
     deriveContext,
     initialContext,
-    skipHeaders,
     skipSearchAttributes: true,
   };
 }
@@ -190,7 +189,7 @@ export async function decodeExternalStorageReferences<Root>(
     context: SerializationContext | undefined
   ) => Promise<unknown>[],
   dataConverter: Pick<LoadedDataConverter, 'externalStorage' | 'payloadCodecs'>,
-  options: Pick<ExternalStorageReferenceDecodeVisitOptions, 'initialContext' | 'deriveContext' | 'skipHeaders'> = {}
+  options: Pick<ExternalStorageReferenceDecodeVisitOptions, 'initialContext' | 'deriveContext'> = {}
 ): Promise<void> {
   if (dataConverter.payloadCodecs.length === 0) return;
   await visit(
