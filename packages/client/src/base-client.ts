@@ -4,6 +4,7 @@ import { type DataConverter, type LoadedDataConverter, type PayloadCache, noopMe
 import {
   isLoadedDataConverter,
   loadDataConverter,
+  type NamespacedPayloadCache,
   withPayloadCacheMetrics,
 } from '@temporalio/common/internal/internal-non-workflow';
 import { Connection } from './connection';
@@ -76,8 +77,11 @@ export class BaseClient {
 
   private readonly loadedDataConverter: LoadedDataConverter;
 
-  /** Payload cache from this client's options wrapped with its metrics, or `false` when payload caching is disabled. */
-  protected readonly payloadCache: PayloadCache | false;
+  /**
+   * Payload cache from this client's options wrapped with its metrics and paired with its namespace, or `false` when
+   * payload caching is disabled.
+   */
+  protected readonly payloadCache: NamespacedPayloadCache | false;
 
   protected constructor(options?: BaseClientOptions) {
     this.connection = options?.connection ?? Connection.lazy();
@@ -85,11 +89,12 @@ export class BaseClient {
     this.loadedDataConverter = isLoadedDataConverter(dataConverter) ? dataConverter : loadDataConverter(dataConverter);
     const metricMeter =
       (this.connection as InternalConnectionLike)[InternalConnectionLikeSymbol]?.metricMeter ?? noopMetricMeter;
+    const namespace = options?.namespace ?? 'default';
     this.payloadCache = options?.payloadCache
-      ? withPayloadCacheMetrics(
-          options.payloadCache,
-          metricMeter.withTags({ namespace: options.namespace ?? 'default' })
-        )
+      ? {
+          cache: withPayloadCacheMetrics(options.payloadCache, metricMeter.withTags({ namespace })),
+          namespace,
+        }
       : false;
   }
 

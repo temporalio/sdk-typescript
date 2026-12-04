@@ -76,7 +76,6 @@ interface RetrieveItem {
   index: number;
   driver: StorageDriver;
   claim: StorageDriverClaim;
-  cacheKey: string;
   size: number;
 }
 
@@ -85,8 +84,20 @@ interface CachedRetrieveItem {
   payload: Payload;
 }
 
+/**
+ * A {@link PayloadCache} paired with the namespace of the client or Worker that attached it.
+ *
+ * @internal
+ * @experimental
+ */
+export interface NamespacedPayloadCache {
+  cache: PayloadCache;
+  /** Namespace included in every cache key. */
+  namespace: string;
+}
+
 export interface ExternalStorageRunnerOptions {
-  payloadCache: PayloadCache | false;
+  payloadCache: NamespacedPayloadCache | false;
   logger?: Logger;
 }
 
@@ -99,7 +110,7 @@ export interface ExternalStorageRunnerOptions {
 export class ExternalStorageRunner {
   private readonly messageLimit: ConcurrencyLimit;
   private readonly driverOperationLimit: ConcurrencyLimit;
-  private readonly payloadCache: PayloadCache | false;
+  private readonly payloadCache: NamespacedPayloadCache | false;
   private readonly logger?: Logger;
 
   constructor(
@@ -146,19 +157,21 @@ export class ExternalStorageRunner {
     );
   }
 
-  private async cacheGet(key: string): Promise<Payload | undefined> {
+  private async cacheGet(driverName: string, claimData: Record<string, string>): Promise<Payload | undefined> {
     if (this.payloadCache === false) return undefined;
+    const { cache, namespace } = this.payloadCache;
     try {
-      return await this.payloadCache.get(key);
+      return await cache.get(externalStorageClaimCacheKey(namespace, driverName, claimData));
     } catch {
       return undefined;
     }
   }
 
-  private cacheSet(key: string, payload: Payload): void {
+  private cacheSet(driverName: string, claimData: Record<string, string>, payload: Payload): void {
     if (this.payloadCache === false) return;
+    const { cache, namespace } = this.payloadCache;
     try {
-      void this.payloadCache.set(key, payload).catch(() => {});
+      void cache.set(externalStorageClaimCacheKey(namespace, driverName, claimData), payload).catch(() => {});
     } catch {
       // cache is best effort and shouldn't throw
     }
@@ -167,7 +180,9 @@ export class ExternalStorageRunner {
   private async retrieveFromCache(
     items: RetrieveItem[]
   ): Promise<{ retrieved: CachedRetrieveItem[]; missing: RetrieveItem[] }> {
-    const cachedPayloads = await Promise.all(items.map((item) => this.cacheGet(item.cacheKey)));
+    const cachedPayloads = await Promise.all(
+      items.map((item) => this.cacheGet(item.driver.name, item.claim.claimData))
+    );
     const retrieved: CachedRetrieveItem[] = [];
     const missing: RetrieveItem[] = [];
 
@@ -264,7 +279,7 @@ export class ExternalStorageRunner {
           sizeBytes: item.size,
         });
         result[item.index] = referencePayload;
-        this.cacheSet(externalStorageClaimCacheKey(group.driver.name, claim.claimData), item.payload);
+        this.cacheSet(group.driver.name, claim.claimData, item.payload);
       }
       if (metrics) {
         const sizeBytes = group.items.reduce((sum, it) => sum + it.size, 0);
@@ -301,7 +316,6 @@ export class ExternalStorageRunner {
         index: i,
         driver,
         claim: new StorageDriverClaim(decoded.claimData),
-        cacheKey: externalStorageClaimCacheKey(decoded.driverName, decoded.claimData),
         size: decoded.sizeBytes,
       });
     }
@@ -353,7 +367,7 @@ export class ExternalStorageRunner {
       for (const [j, retrievedPayload] of retrieved.entries()) {
         const item = group.items[j]!;
         result[item.index] = retrievedPayload;
-        this.cacheSet(item.cacheKey, retrievedPayload);
+        this.cacheSet(item.driver.name, item.claim.claimData, retrievedPayload);
       }
       if (metrics) {
         const sizeBytes = group.items.reduce((sum, it) => sum + it.size, 0);

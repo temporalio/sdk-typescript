@@ -17,6 +17,7 @@ import {
   externalStorageStoreVisitOptions,
   ExternalStorageRunner,
   InMemoryPayloadCache,
+  type NamespacedPayloadCache,
   withPayloadCacheMetrics,
 } from '@temporalio/common/internal/internal-non-workflow';
 import { encode } from '@temporalio/common/encoding';
@@ -195,19 +196,26 @@ for (const [name, value] of [
 }
 
 test('externalStorageClaimCacheKey is independent of claim key insertion order', (t) => {
-  const first = externalStorageClaimCacheKey('s3', { bucket: 'abc', key: '1' });
-  const reordered = externalStorageClaimCacheKey('s3', { key: '1', bucket: 'abc' });
+  const first = externalStorageClaimCacheKey('ns', 's3', { bucket: 'abc', key: '1' });
+  const reordered = externalStorageClaimCacheKey('ns', 's3', { key: '1', bucket: 'abc' });
 
   t.is(
-    externalStorageClaimCacheKey('aws-s3', { bucket: 'abc', key: '1' }),
-    'v0/temporal/extstore/6:aws-s36:bucket3:abc3:key1:1'
+    externalStorageClaimCacheKey('my-ns', 'aws-s3', { bucket: 'abc', key: '1' }),
+    'v0/temporal/extstore/5:my-ns6:aws-s36:bucket3:abc3:key1:1'
   );
   t.is(reordered, first);
-  t.not(externalStorageClaimCacheKey('gcs', { bucket: 'abc', key: '1' }), first);
-  t.not(externalStorageClaimCacheKey('s3', { bucket: 'abc', key: '2' }), first);
-  t.not(externalStorageClaimCacheKey('s3', { a: '1:b1:2' }), externalStorageClaimCacheKey('s3', { a: '1', b: '2' }));
-  t.is(externalStorageClaimCacheKey('d', { k: 'é' }), 'v0/temporal/extstore/1:d1:k2:é');
-  t.is(externalStorageClaimCacheKey('d', { '\uFF01': 'a', '\u{1D11E}': 'b' }), 'v0/temporal/extstore/1:d3:！1:a4:𝄞1:b');
+  t.not(externalStorageClaimCacheKey('other-ns', 's3', { bucket: 'abc', key: '1' }), first);
+  t.not(externalStorageClaimCacheKey('ns', 'gcs', { bucket: 'abc', key: '1' }), first);
+  t.not(externalStorageClaimCacheKey('ns', 's3', { bucket: 'abc', key: '2' }), first);
+  t.not(
+    externalStorageClaimCacheKey('ns', 's3', { a: '1:b1:2' }),
+    externalStorageClaimCacheKey('ns', 's3', { a: '1', b: '2' })
+  );
+  t.is(externalStorageClaimCacheKey('ns', 'd', { k: 'é' }), 'v0/temporal/extstore/2:ns1:d1:k2:é');
+  t.is(
+    externalStorageClaimCacheKey('ns', 'd', { '\uFF01': 'a', '\u{1D11E}': 'b' }),
+    'v0/temporal/extstore/2:ns1:d3:！1:a4:𝄞1:b'
+  );
 });
 
 // ExternalStorageRunner integration ///////////////////////////////////////////////////////////////
@@ -215,7 +223,7 @@ test('externalStorageClaimCacheKey is independent of claim key insertion order',
 test('separate visits share a payload cache without sharing a runner', async (t) => {
   const driver = makeFakeDriver({ name: 's3' });
   const externalStorage = new ExternalStorage({ drivers: [driver], payloadSizeThreshold: 96 });
-  const payloadCache = new InMemoryPayloadCache();
+  const payloadCache = { cache: new InMemoryPayloadCache(), namespace: 'ns' };
   const original = makePayload(256, 7);
 
   const reference = await externalStorageStoreVisitOptions({
@@ -232,9 +240,10 @@ test('separate visits share a payload cache without sharing a runner', async (t)
   t.is(driver.retrieveCalls.length, 0);
 });
 
-function runnerWith(payloadCache: PayloadCache | false) {
+function runnerWith(cache: PayloadCache | false) {
   const driver = makeFakeDriver({ name: 's3' });
   const externalStorage = new ExternalStorage({ drivers: [driver], payloadSizeThreshold: 96 });
+  const payloadCache = cache && { cache, namespace: 'ns' };
   return { driver, externalStorage, runner: new ExternalStorageRunner(externalStorage, { payloadCache }) };
 }
 
@@ -254,7 +263,7 @@ test('a cold-cache retrieve falls back to the driver, then warms the cache', asy
 
   // Fresh runner with an empty cache: the store-side population did not reach it.
   const cold = new ExternalStorageRunner(new ExternalStorage({ drivers: [driver], payloadSizeThreshold: 96 }), {
-    payloadCache: new InMemoryPayloadCache(),
+    payloadCache: { cache: new InMemoryPayloadCache(), namespace: 'ns' },
   });
   await cold.retrieve([reference]);
   t.is(driver.retrieveCalls.length, 1); // miss -> one driver fetch
@@ -272,11 +281,11 @@ test('a mixed-cache retrieve only sends misses to the driver', async (t) => {
   const cache = new InMemoryPayloadCache();
   const cachedReference = decodeReferencePayload(references[0]!);
   await cache.set(
-    externalStorageClaimCacheKey(cachedReference.driverName, cachedReference.claimData),
+    externalStorageClaimCacheKey('ns', cachedReference.driverName, cachedReference.claimData),
     originalPayloads[0]!
   );
 
-  const reader = new ExternalStorageRunner(externalStorage, { payloadCache: cache });
+  const reader = new ExternalStorageRunner(externalStorage, { payloadCache: { cache, namespace: 'ns' } });
   const restoredPayloads = await reader.retrieve(references);
 
   for (const [index, payload] of restoredPayloads.entries()) {
@@ -284,6 +293,20 @@ test('a mixed-cache retrieve only sends misses to the driver', async (t) => {
   }
   t.is(driver.retrieveCalls.length, 1);
   t.is(driver.retrieveCalls[0]!.claims.length, 1);
+});
+
+test('a payload cached under one namespace is not found by a runner for another namespace', async (t) => {
+  const driver = makeFakeDriver({ name: 's3' });
+  const externalStorage = new ExternalStorage({ drivers: [driver], payloadSizeThreshold: 96 });
+  const cache = new InMemoryPayloadCache();
+  const writer = new ExternalStorageRunner(externalStorage, { payloadCache: { cache, namespace: 'ns-a' } });
+  const reader = new ExternalStorageRunner(externalStorage, { payloadCache: { cache, namespace: 'ns-b' } });
+  const original = makePayload(256, 7);
+  const [reference] = await writer.store([original], { namespace: 'ns-a' });
+
+  const [restored] = await reader.retrieve([reference]);
+  assertPayloadEqual(t, restored, original);
+  t.is(driver.retrieveCalls.length, 1);
 });
 
 test('with no cache, every retrieve queries the driver', async (t) => {
@@ -458,7 +481,7 @@ class PayloadCacheProbeClient extends WorkflowClient {
     super(options);
   }
 
-  get operationPayloadCache(): PayloadCache | false {
+  get operationPayloadCache(): NamespacedPayloadCache | false {
     return this.payloadCache;
   }
 }
@@ -471,8 +494,9 @@ test("a client records payload cache metrics with its connection's meter, tagged
     namespace: 'my-namespace',
     payloadCache: new InMemoryPayloadCache({ maxTotalBytes: PayloadProto.encode(payload).pos }),
   });
-  const cache = client.operationPayloadCache as PayloadCache;
+  const { cache, namespace } = client.operationPayloadCache as NamespacedPayloadCache;
 
+  t.is(namespace, 'my-namespace');
   await cache.set('hit', payload);
   await cache.get('hit');
   await cache.set('too-big', payloadOfSize(11));
@@ -491,7 +515,7 @@ test("a client records payload cache metrics with its connection's meter, tagged
 test('a client on a connection without a meter still caches payloads', async (t) => {
   const payloadCache = new InMemoryPayloadCache();
   const client = new PayloadCacheProbeClient({ connection: Connection.lazy(), payloadCache });
-  const cache = client.operationPayloadCache as PayloadCache;
+  const { cache } = client.operationPayloadCache as NamespacedPayloadCache;
   const payload = payloadOfSize(10);
 
   t.is(client.options.payloadCache, payloadCache);
@@ -504,7 +528,7 @@ test("a client rebuilt from another client's options records each lookup once", 
   const connection = connectionWithMeter(recordingMeter(records));
   const client = new Client({ connection, payloadCache: new InMemoryPayloadCache() });
   const rebuilt = new PayloadCacheProbeClient({ ...client.workflow.options, connection });
-  const cache = rebuilt.operationPayloadCache as PayloadCache;
+  const { cache } = rebuilt.operationPayloadCache as NamespacedPayloadCache;
 
   await cache.set('hit', payloadOfSize(10));
   await cache.get('hit');

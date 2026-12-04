@@ -91,7 +91,7 @@ export function encodeReferencePayload({
 }
 
 /**
- * Deterministic cache key for an External Storage claim.
+ * Deterministic cache key for an External Storage claim within a namespace.
  *
  * Claim entries are ordered by the UTF-8 bytes of their keys, so the result does not depend on the
  * property order of `claimData`.
@@ -99,12 +99,16 @@ export function encodeReferencePayload({
  * @internal
  * @experimental
  */
-export function externalStorageClaimCacheKey(driverName: string, claimData: Record<string, string>): string {
+export function externalStorageClaimCacheKey(
+  namespace: string,
+  driverName: string,
+  claimData: Record<string, string>
+): string {
   const keys = Object.keys(claimData)
     .map((key) => ({ key, bytes: encode(key) }))
     .sort((left, right) => compareBytesLexicographically(left.bytes, right.bytes));
 
-  let result = EXTSTORE_CACHE_KEY_PREFIX + lengthPrefixed(driverName);
+  let result = EXTSTORE_CACHE_KEY_PREFIX + lengthPrefixed(namespace) + lengthPrefixed(driverName);
   for (const { key } of keys) {
     result += lengthPrefixed(key) + lengthPrefixed(claimData[key] ?? '');
   }

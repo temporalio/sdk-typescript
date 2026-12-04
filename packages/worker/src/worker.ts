@@ -13,7 +13,6 @@ import type { Info as ActivityInfo } from '@temporalio/activity';
 import type {
   LoadedDataConverter,
   Payload,
-  PayloadCache,
   MetricMeter,
   ActivitySerializationContext,
   NexusSerializationContext,
@@ -36,7 +35,7 @@ import {
   convertDeploymentVersion,
   isActivityFunctionWithOptions,
 } from '@temporalio/common';
-import type { Decoded } from '@temporalio/common/internal/internal-non-workflow';
+import type { Decoded, NamespacedPayloadCache } from '@temporalio/common/internal/internal-non-workflow';
 import { historyFromJSON } from '@temporalio/common/lib/proto-utils';
 import {
   decodeArrayFromPayloads,
@@ -511,8 +510,11 @@ export class Worker {
 
   protected _client?: Client;
 
-  /** Payload cache from {@link options} wrapped with this Worker's metrics, or `false` when payload caching is disabled. */
-  protected readonly payloadCache: PayloadCache | false;
+  /**
+   * Payload cache from {@link options} wrapped with this Worker's metrics and paired with its namespace, or `false`
+   * when payload caching is disabled.
+   */
+  protected readonly payloadCache: NamespacedPayloadCache | false;
 
   protected readonly numInFlightActivationsSubject = new BehaviorSubject<number>(0);
   protected readonly numInFlightActivitiesSubject = new BehaviorSubject<number>(0);
@@ -888,7 +890,9 @@ export class Worker {
     protected _connection?: NativeConnection,
     protected readonly isReplayWorker: boolean = false
   ) {
-    this.payloadCache = options.payloadCache ? withPayloadCacheMetrics(options.payloadCache, metricMeter) : false;
+    this.payloadCache = options.payloadCache
+      ? { cache: withPayloadCacheMetrics(options.payloadCache, metricMeter), namespace: options.namespace }
+      : false;
   }
 
   /**

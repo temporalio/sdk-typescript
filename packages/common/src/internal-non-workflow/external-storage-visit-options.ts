@@ -4,9 +4,8 @@ import type { ExternalStorage, StorageDriverTargetInfo } from '../converter/exts
 import { ExternalStorageNotConfiguredError } from '../errors';
 import type { Payload } from '../interfaces';
 import type { Logger } from '../logger';
-import type { PayloadCache } from '../payload-cache';
 import type { ExternalStorageMetricsAccumulator } from './external-storage-metrics';
-import { ExternalStorageRunner } from './external-storage-runner';
+import { ExternalStorageRunner, type NamespacedPayloadCache } from './external-storage-runner';
 import { isReferencePayload } from './extstore-helpers';
 import type { ContextDeriver, VisitOptions } from './payload-visitor';
 
@@ -32,7 +31,7 @@ export interface ExternalStorageStoreVisitOptions {
   /** Collects metrics for store operations performed during the walk. */
   metrics?: ExternalStorageMetricsAccumulator;
   /** Cache shared across visits, or `false` to disable caching. */
-  payloadCache: PayloadCache | false;
+  payloadCache: NamespacedPayloadCache | false;
   logger?: Logger;
 }
 
@@ -76,7 +75,7 @@ export interface ExternalStorageRetrieveVisitOptions {
   /** Collects metrics for retrieve operations performed during the walk. */
   metrics?: ExternalStorageMetricsAccumulator;
   /** Cache shared across visits, or `false` to disable caching. */
-  payloadCache: PayloadCache | false;
+  payloadCache: NamespacedPayloadCache | false;
   logger?: Logger;
 }
 
