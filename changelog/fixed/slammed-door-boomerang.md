@@ -1,0 +1,1 @@
+Fixed the client gRPC retry interceptor throwing `Channel has been shut down` from a timer, which crashed the process, when a connection was closed while a retry was pending. The call now fails with `UNAVAILABLE` instead.

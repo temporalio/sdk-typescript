@@ -351,6 +351,39 @@ test('grpc retry passes request and headers on retry, propagates responses', asy
   t.is(attempt, 10);
 });
 
+test('grpc retry fails the call instead of throwing when the connection closes before a retry', async (t) => {
+  let attempts = 0;
+  let firstAttempt!: () => void;
+  const firstAttemptReceived = new Promise<void>((resolve) => (firstAttempt = resolve));
+  const server = new grpc.Server();
+  server.addService(workflowServiceProtoDescriptor.temporal.api.workflowservice.v1.WorkflowService.service, {
+    describeWorkflowExecution(_call: grpc.ServerUnaryCall<any, any>, callback: grpc.sendUnaryData<any>) {
+      attempts++;
+      callback({ code: grpc.status.UNAVAILABLE });
+      firstAttempt();
+    },
+  });
+  const port = await bindLocalhost(server);
+  try {
+    const conn = await Connection.connect({
+      address: `127.0.0.1:${port}`,
+      interceptors: [
+        makeGrpcRetryInterceptor({
+          retryableDecider: (_attempt, status) => status.code === grpc.status.UNAVAILABLE,
+          delayFunction: () => 200,
+        }),
+      ],
+    });
+    const call = conn.workflowService.describeWorkflowExecution({ namespace: 'a' });
+    await firstAttemptReceived;
+    await conn.close();
+    await t.throwsAsync(call, { message: /Channel has been shut down/ });
+    t.is(attempts, 1);
+  } finally {
+    server.forceShutdown();
+  }
+});
+
 test('grpc retry backoff respects status-dependent maximum intervals', (t) => {
   const retryOptions = defaultGrpcRetryOptions({
     factor: 2,
