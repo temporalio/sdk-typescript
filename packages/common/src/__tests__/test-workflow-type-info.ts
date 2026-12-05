@@ -45,3 +45,24 @@ test('ignores explicitly undefined static options', (t) => {
     typeInfo: undefined,
   });
 });
+
+test('uses the original name of a bound Workflow function', (t) => {
+  class Workflows {
+    async example(): Promise<void> {}
+  }
+  const instance = new Workflows();
+  const example = instance.example.bind(instance);
+
+  t.is(example.name, 'bound example');
+  t.is(extractWorkflowType(example), 'example');
+  t.is(extractWorkflowType(example.bind(undefined)), 'example');
+});
+
+test('rejects a bound anonymous Workflow function', (t) => {
+  const workflow = (() => async (): Promise<void> => {})().bind(undefined);
+
+  t.throws(() => extractWorkflowType(workflow), {
+    instanceOf: TypeError,
+    message: /the workflow function is anonymous/,
+  });
+});
