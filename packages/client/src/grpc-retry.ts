@@ -17,7 +17,7 @@ export interface GrpcRetryOptions {
 
 /**
  * Options for the backoff formula:
- * `min(maxIntervalMs(status), factor ^ attempt * initialIntervalMs(status) * jitter(maxJitter))`
+ * `min(maxIntervalMs(status), min(maxIntervalMs(status), factor ^ attempt * initialIntervalMs(status)) * jitter(maxJitter))`
  */
 export interface BackoffOptions {
   /**
@@ -80,7 +80,8 @@ export function defaultGrpcRetryOptions(options: Partial<BackoffOptions> = {}): 
   const { maxAttempts, factor, maxJitter, initialIntervalMs, maxIntervalMs } = withDefaultBackoffOptions(options);
   return {
     delayFunction(attempt, status) {
-      return Math.min(maxIntervalMs(status), factor ** attempt * initialIntervalMs(status) * jitter(maxJitter));
+      const max = maxIntervalMs(status);
+      return Math.min(max, Math.min(max, factor ** attempt * initialIntervalMs(status)) * jitter(maxJitter));
     },
     retryableDecider(attempt, status) {
       return attempt < maxAttempts && isRetryableError(status);

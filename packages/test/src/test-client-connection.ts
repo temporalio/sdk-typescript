@@ -375,7 +375,7 @@ test('grpc retry backoff respects status-dependent maximum intervals', (t) => {
   t.is(retryOptions.delayFunction(3, resourceExhaustedStatus), 250);
 });
 
-test('grpc retry backoff does not exceed the maximum interval after applying jitter', (t) => {
+test('grpc retry backoff never exceeds the maximum interval and preserves jitter', (t) => {
   const retryOptions = defaultGrpcRetryOptions({
     factor: 2,
     maxJitter: 0.2,
@@ -388,10 +388,16 @@ test('grpc retry backoff does not exceed the maximum interval after applying jit
     metadata: new grpc.Metadata(),
   };
 
-  // 100 * 2 ^ 3 is well above the maximum, even with the lowest possible jitter
+  // 100 * 2 ^ 3 is well above the maximum: the delay is capped before jitter is applied,
+  // so it never exceeds the maximum but still varies between clients
+  const delays = new Set<number>();
   for (let i = 0; i < 100; i++) {
-    t.is(retryOptions.delayFunction(3, status), 150);
+    const delay = retryOptions.delayFunction(3, status);
+    t.true(delay <= 150);
+    t.true(delay >= 150 * 0.8);
+    delays.add(delay);
   }
+  t.true(delays.size > 1);
 });
 
 test('Default keepalive settings are set while maintaining user provided channelArgs', async (t) => {
