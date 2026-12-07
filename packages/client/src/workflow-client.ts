@@ -1000,6 +1000,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageRetrieveVisitOptions({
             externalStorage: this.dataConverter.externalStorage,
             payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
           })
         );
       } catch (err) {
@@ -1167,6 +1168,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
@@ -1186,6 +1188,7 @@ export class WorkflowClient extends BaseClient {
         externalStorageRetrieveVisitOptions({
           externalStorage: this.dataConverter.externalStorage,
           payloadCache: this.payloadCache,
+          driverOperationLimit: this.driverOperationLimit,
         })
       );
     } catch (err) {
@@ -1289,6 +1292,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
@@ -1314,6 +1318,7 @@ export class WorkflowClient extends BaseClient {
         externalStorageRetrieveVisitOptions({
           externalStorage: this.dataConverter.externalStorage,
           payloadCache: this.payloadCache,
+          driverOperationLimit: this.driverOperationLimit,
         })
       );
     } catch (err) {
@@ -1397,6 +1402,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
@@ -1421,6 +1427,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageRetrieveVisitOptions({
             externalStorage: this.dataConverter.externalStorage,
             payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
           })
         );
         startResp = multiOpResp.responses?.[0]
@@ -1550,6 +1557,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageRetrieveVisitOptions({
             externalStorage: this.dataConverter.externalStorage,
             payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
           })
         );
         if (response.outcome) {
@@ -1593,6 +1601,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
@@ -1671,6 +1680,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
@@ -1719,6 +1729,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: req.namespace ?? this.options.namespace,
@@ -1831,6 +1842,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
@@ -1885,6 +1897,7 @@ export class WorkflowClient extends BaseClient {
         externalStorageRetrieveVisitOptions({
           externalStorage: this.dataConverter.externalStorage,
           payloadCache: this.payloadCache,
+          driverOperationLimit: this.driverOperationLimit,
         })
       );
       return response;
@@ -2193,6 +2206,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageRetrieveVisitOptions({
             externalStorage: this.dataConverter.externalStorage,
             payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
           })
         );
       } catch (e) {

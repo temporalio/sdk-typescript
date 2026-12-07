@@ -22,7 +22,7 @@ import { decode, encode } from '@temporalio/common/encoding';
 import { temporal } from '@temporalio/proto';
 import type { coresdk } from '@temporalio/proto';
 import { WorkflowCodecRunner } from '@temporalio/worker/internal';
-import { makeFakeDriver, type FakeDriver } from './extstore-fake-driver';
+import { makeFakeDriver, testDriverOperationLimit, type FakeDriver } from './extstore-fake-driver';
 
 const MARKER_KEY = '__temporal_external_storage_reference';
 const RECORDED_ENCODING = 'binary/recorded';
@@ -71,7 +71,10 @@ function makeExternalStorage(driver: FakeDriver = makeFakeDriver({ name: 's3' })
 }
 
 async function toReference(externalStorage: ExternalStorage, payload: Payload): Promise<Payload> {
-  const [reference] = await new ExternalStorageRunner(externalStorage, { payloadCache: false }).store([payload], {
+  const [reference] = await new ExternalStorageRunner(externalStorage, {
+    payloadCache: false,
+    driverOperationLimit: testDriverOperationLimit(),
+  }).store([payload], {
     namespace: 'ns',
   });
   return reference!;
@@ -88,7 +91,11 @@ async function toEncodedReference(codec: PayloadCodec, reference: Payload): Prom
 }
 
 function retrieveOptions(externalStorage: ExternalStorage) {
-  return externalStorageRetrieveVisitOptions({ externalStorage, payloadCache: false });
+  return externalStorageRetrieveVisitOptions({
+    externalStorage,
+    payloadCache: false,
+    driverOperationLimit: testDriverOperationLimit(),
+  });
 }
 
 const workflowContext: SerializationContext = { type: 'workflow', namespace: 'ns', workflowId: 'wf-1' };
@@ -240,7 +247,11 @@ test('with no codecs and no storage, an encoded reference raises TMPRL1105', asy
       visit(
         task,
         walkActivityTask,
-        externalStorageRetrieveVisitOptions({ externalStorage: undefined, payloadCache: false })
+        externalStorageRetrieveVisitOptions({
+          externalStorage: undefined,
+          payloadCache: false,
+          driverOperationLimit: testDriverOperationLimit(),
+        })
       ),
     { instanceOf: ExternalStorageNotConfiguredError }
   );
@@ -285,7 +296,15 @@ test('a decoded reference is retrieved through the payload cache', async (t) => 
       walkActivityTask,
       externalStorageReferenceDecodeVisitOptions({ externalStorage, codecs: [codec] })
     );
-    await visit(task, walkActivityTask, externalStorageRetrieveVisitOptions({ externalStorage, payloadCache }));
+    await visit(
+      task,
+      walkActivityTask,
+      externalStorageRetrieveVisitOptions({
+        externalStorage,
+        payloadCache,
+        driverOperationLimit: testDriverOperationLimit(),
+      })
+    );
   }
 
   // The cache is keyed by the decoded reference, so the second read is served from it.
