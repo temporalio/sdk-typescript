@@ -45,8 +45,10 @@ import {
   encodeErrorToFailure,
   encodeToPayload,
   ExternalStorageMetricsAccumulator,
+  externalStorageReferenceDecodeVisitOptions,
   externalStorageRetrieveVisitOptions,
   externalStorageStoreVisitOptions,
+  newDriverOperationLimit,
   suggestContinueAsNewReasonsFromProto,
   visit,
   walkActivityHeartbeat,
@@ -55,6 +57,7 @@ import {
   walkNexusTaskCompletion,
   walkWorkflowActivation,
   walkWorkflowActivationCompletion,
+  type ConcurrencyLimit,
 } from '@temporalio/common/internal/internal-non-workflow';
 import type { Duration } from '@temporalio/common/lib/time';
 import {
@@ -882,7 +885,13 @@ export class Worker {
     protected readonly plugins: WorkerPlugin[],
     protected _connection?: NativeConnection,
     protected readonly isReplayWorker: boolean = false
-  ) {}
+  ) {
+    // A worker does not share its client's limit, even when built from that client.
+    this.driverOperationLimit = newDriverOperationLimit(options.loadedDataConverter?.externalStorage);
+  }
+
+  /** Limits the external storage operations this worker's drivers run at once. */
+  protected readonly driverOperationLimit: ConcurrencyLimit;
 
   /**
    * An Observable which emits each time the number of in flight activations changes
@@ -1138,12 +1147,18 @@ export class Worker {
                         `Got start event for an already running activity: ${base64TaskToken}`
                       );
                     }
+                    await decodeActivityTaskReferences(task, {
+                      dataConverter: loadedDataConverter,
+                      context,
+                      resultContext,
+                    });
                     await visit(
                       task,
                       walkActivityTask,
                       externalStorageRetrieveVisitOptions({
                         externalStorage: loadedDataConverter.externalStorage,
                         payloadCache: this.options.payloadCache,
+                        driverOperationLimit: this.driverOperationLimit,
                         logger: this.logger,
                       })
                     );
@@ -1355,6 +1370,7 @@ export class Worker {
                     initialTarget,
                     payloadCache: this.options.payloadCache,
                     logger: this.logger,
+                    driverOperationLimit: this.driverOperationLimit,
                   })
                 );
               } catch (e) {
@@ -1410,11 +1426,23 @@ export class Worker {
                 throw new IllegalStateError(`Got empty task for task variant with token: ${base64TaskToken}`);
               }
               try {
+                const { externalStorage, payloadCodecs } = this.options.loadedDataConverter;
+                if (payloadCodecs.length > 0) {
+                  await visitNexusTask(
+                    task,
+                    externalStorageReferenceDecodeVisitOptions({
+                      externalStorage,
+                      codecs: payloadCodecs,
+                      initialContext: nexusTaskSerializationContext(task),
+                    })
+                  );
+                }
                 await visitNexusTask(
                   task,
                   externalStorageRetrieveVisitOptions({
                     externalStorage: this.options.loadedDataConverter.externalStorage,
                     payloadCache: this.options.payloadCache,
+                    driverOperationLimit: this.driverOperationLimit,
                     logger: this.logger,
                   })
                 );
@@ -1468,6 +1496,7 @@ export class Worker {
                 namespace: this.options.namespace,
                 payloadCache: this.options.payloadCache,
                 logger: this.logger,
+                driverOperationLimit: this.driverOperationLimit,
               })
             );
           } catch (e) {
@@ -1648,6 +1677,7 @@ export class Worker {
       // Core measures the duration itself.
       const downloadMetrics = externalStorage ? new ExternalStorageMetricsAccumulator() : undefined;
       let uploadMetrics: ExternalStorageMetricsAccumulator | undefined;
+      await workflowCodecRunner.decodeActivationReferences(activation, externalStorage);
       await visit(
         activation,
         walkWorkflowActivation,
@@ -1655,6 +1685,7 @@ export class Worker {
           externalStorage,
           metrics: downloadMetrics,
           payloadCache: this.options.payloadCache,
+          driverOperationLimit: this.driverOperationLimit,
           logger: this.logger,
         })
       );
@@ -1703,6 +1734,7 @@ export class Worker {
             metrics: uploadMetrics,
             payloadCache: this.options.payloadCache,
             logger: this.logger,
+            driverOperationLimit: this.driverOperationLimit,
           });
           await visit(encodedCompletion, walkWorkflowActivationCompletion, visitorOptions);
           for (const { command, payload } of systemNexusInputs) {
@@ -2071,6 +2103,7 @@ export class Worker {
                       initialTarget: activityStorageTarget(info),
                       payloadCache: this.options.payloadCache,
                       logger: this.logger,
+                      driverOperationLimit: this.driverOperationLimit,
                     })
                   );
                 }
@@ -2679,6 +2712,59 @@ function activitySerializationContextFromTaskStart(
     activityId: start.activityId || undefined,
     workflowId: start.workflowExecution?.workflowId ?? undefined,
     isLocal: start.isLocal,
+  };
+}
+
+/**
+ * Decodes an activity task's marked External Storage references. Heartbeat details are decoded with
+ * the context the previous attempt encoded them with, the rest of the task with the activity context.
+ */
+async function decodeActivityTaskReferences(
+  task: coresdk.activity_task.IActivityTask,
+  {
+    dataConverter,
+    context,
+    resultContext,
+  }: {
+    dataConverter: LoadedDataConverter;
+    context: ActivitySerializationContext;
+    resultContext: ActivitySerializationContext | NexusSerializationContext;
+  }
+): Promise<void> {
+  if (dataConverter.payloadCodecs.length === 0) return;
+  const options = { externalStorage: dataConverter.externalStorage, codecs: dataConverter.payloadCodecs };
+  const start = task.start;
+  const heartbeat: coresdk.activity_task.IActivityTask = { start: { heartbeatDetails: start?.heartbeatDetails } };
+  if (start != null) start.heartbeatDetails = null;
+  try {
+    await visit(
+      task,
+      walkActivityTask,
+      externalStorageReferenceDecodeVisitOptions({ ...options, initialContext: context })
+    );
+    await visit(
+      heartbeat,
+      walkActivityTask,
+      externalStorageReferenceDecodeVisitOptions({ ...options, initialContext: resultContext })
+    );
+  } finally {
+    if (start != null) start.heartbeatDetails = heartbeat.start!.heartbeatDetails;
+  }
+}
+
+/**
+ * The serialization context the Nexus handler decodes a task's operation input with. Payloads inside
+ * a System Nexus envelope are decoded without one.
+ */
+function nexusTaskSerializationContext(task: coresdk.nexus.INexusTask): NexusSerializationContext | undefined {
+  const request = task.task?.request;
+  const start = request?.startOperation;
+  if (start == null || (start.payload != null && isSystemNexusEnvelope(start.payload))) return undefined;
+  return {
+    type: 'nexus',
+    endpoint: request?.endpoint ?? '',
+    service: start.service ?? '',
+    operation: start.operation ?? '',
   };
 }
 

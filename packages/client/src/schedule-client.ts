@@ -10,6 +10,7 @@ import {
   SymbolBasedInstanceOfError,
 } from '@temporalio/common/internal/internal-workflow';
 import {
+  decodeExternalStorageReferences,
   encodeMapToPayloads,
   externalStorageRetrieveVisitOptions,
   externalStorageStoreVisitOptions,
@@ -56,7 +57,7 @@ import {
 } from './schedule-helpers';
 import type { BaseClientOptions, LoadedWithDefaults, WithDefaults } from './base-client';
 import { BaseClient, defaultBaseClientOptions } from './base-client';
-import { rethrowKnownErrorTypes } from './helpers';
+import { rethrowKnownErrorTypes, workflowContextDeriver } from './helpers';
 
 /**
  * Handle to a single Schedule
@@ -272,6 +273,7 @@ export class ScheduleClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
@@ -303,12 +305,17 @@ export class ScheduleClient extends BaseClient {
         namespace: this.options.namespace,
         scheduleId,
       });
+      await decodeExternalStorageReferences(response, walkDescribeScheduleResponse, this.dataConverter, {
+        // The schedule's workflow action is decoded with that workflow's context.
+        deriveContext: workflowContextDeriver(this.options.namespace),
+      });
       await visit(
         response,
         walkDescribeScheduleResponse,
         externalStorageRetrieveVisitOptions({
           externalStorage: this.dataConverter.externalStorage,
           payloadCache: this.payloadCache,
+          driverOperationLimit: this.driverOperationLimit,
         })
       );
       return response;
@@ -353,6 +360,7 @@ export class ScheduleClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
@@ -433,12 +441,14 @@ export class ScheduleClient extends BaseClient {
           maximumPageSize: options?.pageSize,
           query: options?.query,
         });
+        await decodeExternalStorageReferences(response, walkListSchedulesResponse, this.dataConverter);
         await visit(
           response,
           walkListSchedulesResponse,
           externalStorageRetrieveVisitOptions({
             externalStorage: this.dataConverter.externalStorage,
             payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
           })
         );
       } catch (e) {
