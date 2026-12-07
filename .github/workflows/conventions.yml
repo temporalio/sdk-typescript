@@ -73,6 +73,6 @@ jobs:
           fi
 
       - run: pnpm run lint:check
-      - name: Test release preparation
+      - name: Test scripts
         run: pnpm release:test
       - run: pnpm run lint:prune

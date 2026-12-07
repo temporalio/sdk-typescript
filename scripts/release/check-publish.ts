@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { repoRoot } from './changelog.ts';
 import { isOnRemoteBranch } from './check-release.ts';
 import { parseVersion, releaseBranchFor } from './prepare-release.ts';
-import { run } from './utils.ts';
+import { run } from '../utils.ts';
 
 const git = run({ cwd: repoRoot, command: 'git' });
 

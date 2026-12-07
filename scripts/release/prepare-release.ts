@@ -5,9 +5,9 @@ import { pathToFileURL } from 'node:url';
 import { globSync } from 'glob';
 import semver from 'semver';
 import { changelogToolFor } from './changelog.ts';
-import { pnpm, run } from './utils.ts';
+import { pnpm, run } from '../utils.ts';
 
-const repoRoot = resolve(import.meta.dirname, '..');
+const repoRoot = resolve(import.meta.dirname, '../..');
 const git = run({ cwd: repoRoot, command: 'git' });
 const gh = run({ cwd: repoRoot, command: 'gh' });
 

@@ -1,9 +1,9 @@
-import { relative } from 'node:path';
+import { relative, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { changelogToolFor, repoRoot } from './changelog.ts';
 import { packageJsonsWithVersion, parseVersion, releaseBranchFor } from './prepare-release.ts';
-import { ChildProcessError, run } from './utils.ts';
+import { ChildProcessError, run } from '../utils.ts';
 
 const git = run({ cwd: repoRoot, command: 'git' });
 const gh = run({ cwd: repoRoot, command: 'gh' });
@@ -135,11 +135,11 @@ export function releaseBranchProblem(version: string, branch: string): string | 
   }
 }
 
-/** Returns `<path> <version>` for each versioned package that is not at `version`. */
+/** Returns `<path> <version>` for each versioned package that is not at `version`, with `/` in the path on every OS. */
 export function mismatchedPackageVersions(version: string, root = repoRoot): string[] {
   return packageJsonsWithVersion(root)
     .filter(({ json }) => json.version !== version)
-    .map(({ path, json }) => `${relative(root, path)} ${json.version}`)
+    .map(({ path, json }) => `${relative(root, path).split(sep).join('/')} ${json.version}`)
     .sort();
 }
 

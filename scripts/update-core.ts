@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { changelogTool, corePath, repoRoot } from './changelog.ts';
+import { changelogTool, corePath, repoRoot } from './release/changelog.ts';
 import { ChildProcessError, run } from './utils.ts';
 
 const args = process.argv.slice(2);

@@ -7,7 +7,16 @@
     "ava-ci": "./ava-ci.ts"
   },
   "scripts": {
-    "build": "tsc --noEmit"
+    "build": "tsc --noEmit",
+    "test": "ava-ci __tests__/test-*.ts"
+  },
+  "ava": {
+    "timeout": "60s",
+    "concurrency": 1,
+    "workerThreads": false,
+    "extensions": {
+      "ts": "module"
+    }
   },
   "keywords": [
     "temporal",
@@ -21,5 +30,8 @@
     "@temporalio/cloud": "workspace:*",
     "@temporalio/proto": "workspace:*",
     "glob": "^14.0.2"
+  },
+  "devDependencies": {
+    "ava": "^5.3.1"
   }
 }
