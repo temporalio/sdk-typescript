@@ -172,7 +172,7 @@ test('store wraps driver selector errors in ExternalStorageDriverSelectorError',
         throw boom;
       },
     }),
-    { payloadCache: false }
+    { payloadCache: false, driverOperationLimit: testDriverOperationLimit() }
   );
 
   const err = await t.throwsAsync(() => runner.store([makePayload(1)], { namespace: 'ns' }), {
