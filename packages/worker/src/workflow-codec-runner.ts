@@ -198,7 +198,6 @@ export class WorkflowCodecRunner {
       externalStorageReferenceDecodeVisitOptions({
         externalStorage,
         codecs: this.codecs,
-        skipHeaders: !this.codecHeaders,
         deriveContext: this.activationContextDeriver(false, new Map()),
         initialContext: this.workflowContext,
       })

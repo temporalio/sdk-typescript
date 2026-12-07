@@ -261,28 +261,14 @@ test('externalPayloads is restored when the codec drops it', async (t) => {
   t.deepEqual(task.start!.input![0]!.externalPayloads, reference.externalPayloads);
 });
 
-test('header references follow the codec header setting', async (t) => {
+test('header references are decoded whether or not header values are', async (t) => {
   const externalStorage = makeExternalStorage();
   const codec = new RecordingCodec();
   const encoded = await toEncodedReference(codec, await toReference(externalStorage, makePayload(256, 3)));
 
-  const skipped: coresdk.activity_task.IActivityTask = { start: { headerFields: { header: encoded } } };
-  await visit(
-    skipped,
-    walkActivityTask,
-    externalStorageReferenceDecodeVisitOptions({ externalStorage, codecs: [codec] })
-  );
-  t.deepEqual(skipped.start!.headerFields!.header, encoded);
-  t.is(codec.decodedInputs.length, 0);
-
-  // With header codecs enabled, header references are decoded too.
-  const decoded: coresdk.activity_task.IActivityTask = { start: { headerFields: { header: encoded } } };
-  await visit(
-    decoded,
-    walkActivityTask,
-    externalStorageReferenceDecodeVisitOptions({ externalStorage, codecs: [codec], skipHeaders: false })
-  );
-  t.true(isReferencePayload(decoded.start!.headerFields!.header!));
+  const task: coresdk.activity_task.IActivityTask = { start: { headerFields: { header: encoded } } };
+  await visit(task, walkActivityTask, externalStorageReferenceDecodeVisitOptions({ externalStorage, codecs: [codec] }));
+  t.true(isReferencePayload(task.start!.headerFields!.header!));
 });
 
 test('a decoded reference is retrieved through the payload cache', async (t) => {
@@ -345,6 +331,31 @@ test('activation references use the activity context, and decodeActivation still
   t.deepEqual(contextSet(codec.decodedContexts.slice(2)), contextSet([activityContext, workflowContext]));
   t.deepEqual(decoded.jobs![0]!.resolveActivity!.result!.completed!.result, result);
   t.deepEqual(decoded.jobs![1]!.signalWorkflow!.input![0], result);
+});
+
+test('activation header references are decoded when header values are not', async (t) => {
+  const externalStorage = makeExternalStorage();
+  const codec = new RecordingCodec();
+  const runner = new WorkflowCodecRunner([codec], { type: 'workflow', namespace: 'ns', workflowId: 'wf-1' });
+  const header = makePayload(256, 3);
+  const activation: coresdk.workflow_activation.IWorkflowActivation = {
+    jobs: [
+      {
+        signalWorkflow: {
+          signalName: 's',
+          headers: { header: await toEncodedReference(codec, await toReference(externalStorage, header)) },
+        },
+      },
+    ],
+  };
+
+  await runner.decodeActivationReferences(activation, externalStorage);
+  await visit(activation, walkWorkflowActivation, retrieveOptions(externalStorage));
+  const decoded = await runner.decodeActivation(activation);
+
+  t.deepEqual(codec.decodedContexts, [workflowContext]);
+  const decodedHeader = decoded.jobs![0]!.signalWorkflow!.headers!.header!;
+  t.deepEqual({ data: decodedHeader.data, metadata: decodedHeader.metadata }, header);
 });
 
 test('a Nexus operation result reference uses the operation context', async (t) => {
