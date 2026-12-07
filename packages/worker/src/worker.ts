@@ -35,7 +35,7 @@ import {
   convertDeploymentVersion,
   isActivityFunctionWithOptions,
 } from '@temporalio/common';
-import type { Decoded } from '@temporalio/common/internal/internal-non-workflow';
+import type { Decoded, NamespacedPayloadCache } from '@temporalio/common/internal/internal-non-workflow';
 import { historyFromJSON } from '@temporalio/common/lib/proto-utils';
 import {
   decodeArrayFromPayloads,
@@ -55,6 +55,7 @@ import {
   walkNexusTaskCompletion,
   walkWorkflowActivation,
   walkWorkflowActivationCompletion,
+  withPayloadCacheMetrics,
 } from '@temporalio/common/internal/internal-non-workflow';
 import type { Duration } from '@temporalio/common/lib/time';
 import {
@@ -510,6 +511,12 @@ export class Worker {
 
   protected _client?: Client;
 
+  /**
+   * Payload cache from {@link options} wrapped with this Worker's metrics and paired with its namespace, or `false`
+   * when payload caching is disabled.
+   */
+  protected readonly payloadCache: NamespacedPayloadCache | false;
+
   protected readonly numInFlightActivationsSubject = new BehaviorSubject<number>(0);
   protected readonly numInFlightActivitiesSubject = new BehaviorSubject<number>(0);
   protected readonly numInFlightNonLocalActivitiesSubject = new BehaviorSubject<number>(0);
@@ -883,7 +890,11 @@ export class Worker {
     protected readonly plugins: WorkerPlugin[],
     protected _connection?: NativeConnection,
     protected readonly isReplayWorker: boolean = false
-  ) {}
+  ) {
+    this.payloadCache = options.payloadCache
+      ? { cache: withPayloadCacheMetrics(options.payloadCache, metricMeter), namespace: options.namespace }
+      : false;
+  }
 
   /**
    * An Observable which emits each time the number of in flight activations changes
@@ -1149,7 +1160,7 @@ export class Worker {
                       walkActivityTask,
                       externalStorageRetrieveVisitOptions({
                         externalStorage: loadedDataConverter.externalStorage,
-                        payloadCache: this.options.payloadCache,
+                        payloadCache: this.payloadCache,
                         logger: this.logger,
                       })
                     );
@@ -1358,7 +1369,7 @@ export class Worker {
                     externalStorage,
                     namespace: this.options.namespace,
                     initialTarget,
-                    payloadCache: this.options.payloadCache,
+                    payloadCache: this.payloadCache,
                     logger: this.logger,
                   })
                 );
@@ -1429,7 +1440,7 @@ export class Worker {
                   task,
                   externalStorageRetrieveVisitOptions({
                     externalStorage: this.options.loadedDataConverter.externalStorage,
-                    payloadCache: this.options.payloadCache,
+                    payloadCache: this.payloadCache,
                     logger: this.logger,
                   })
                 );
@@ -1481,7 +1492,7 @@ export class Worker {
               externalStorageStoreVisitOptions({
                 externalStorage,
                 namespace: this.options.namespace,
-                payloadCache: this.options.payloadCache,
+                payloadCache: this.payloadCache,
                 logger: this.logger,
               })
             );
@@ -1670,7 +1681,7 @@ export class Worker {
         externalStorageRetrieveVisitOptions({
           externalStorage,
           metrics: downloadMetrics,
-          payloadCache: this.options.payloadCache,
+          payloadCache: this.payloadCache,
           logger: this.logger,
         })
       );
@@ -1717,7 +1728,7 @@ export class Worker {
             },
             deriveContext: workflowCommandStoreTarget(namespace, workflow.info),
             metrics: uploadMetrics,
-            payloadCache: this.options.payloadCache,
+            payloadCache: this.payloadCache,
             logger: this.logger,
           });
           await visit(encodedCompletion, walkWorkflowActivationCompletion, visitorOptions);
@@ -2084,7 +2095,7 @@ export class Worker {
                       externalStorage,
                       namespace: this.options.namespace,
                       initialTarget: activityStorageTarget(info),
-                      payloadCache: this.options.payloadCache,
+                      payloadCache: this.payloadCache,
                       logger: this.logger,
                     })
                   );

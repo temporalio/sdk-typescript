@@ -276,7 +276,7 @@ test('a decoded reference is retrieved through the payload cache', async (t) => 
   const externalStorage = makeExternalStorage(driver);
   const codec = new RecordingCodec();
   const encoded = await toEncodedReference(codec, await toReference(externalStorage, makePayload(256, 3)));
-  const payloadCache = new InMemoryPayloadCache({ maxTotalBytes: 1 << 20 });
+  const payloadCache = { cache: new InMemoryPayloadCache({ maxTotalBytes: 1 << 20 }), namespace: 'ns' };
 
   for (let i = 0; i < 2; i++) {
     const task: coresdk.activity_task.IActivityTask = { start: { input: [encoded] } };
