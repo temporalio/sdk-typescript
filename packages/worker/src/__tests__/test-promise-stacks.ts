@@ -215,7 +215,63 @@ for (const Creator of [VMWorkflowCreator, ReusableVMWorkflowCreator]) {
     const pending = sandbox.evaluate<Promise<void>>('return __TEMPORAL__.importWorkflows().waiting()');
     t.regex(sandbox.store.promiseToStack.get(pending)!.formatted, mappedWaiting);
   });
+
+  testWithPromiseHooks(
+    `${name}: opting out does not capture, even while another creator enables the hook`,
+    async (t) => {
+      const enabled = await createSandbox(t, Creator);
+
+      // Use a distinct filename so each creator owns its own source-map registration.
+      const disabled = await createSandbox(t, Creator, false, { ...bundle, filename: `${bundle.filename}-disabled` });
+
+      const pending = enabled.evaluate<Promise<void>>('return __TEMPORAL__.importWorkflows().waiting()');
+      disabled.evaluate('__TEMPORAL__.importWorkflows().waiting()');
+
+      t.true(globalHandlers.promiseHookInstalled);
+      t.true(enabled.store.promiseToStack.has(pending));
+      t.is(disabled.store.promiseToStack.size, 0);
+      t.is(disabled.store.childToParent.size, 0);
+    }
+  );
 }
+
+testWithPromiseHooks('creator lifecycle owns the shared hook and allows reinstalling it', async (t) => {
+  // No fake Activator or direct registerPromiseHook calls: ownership is exercised through real creators.
+  const first = await VMWorkflowCreator.create(bundle, 1000, new Set(), undefined, true);
+  const secondBundle = { ...bundle, filename: `${bundle.filename}-second` };
+  let firstDestroyed = false;
+
+  try {
+    const second = await ReusableVMWorkflowCreator.create(secondBundle, 1000, new Set(), undefined, true);
+
+    try {
+      t.true(globalHandlers.promiseHookInstalled);
+
+      await first.destroy();
+      firstDestroyed = true;
+
+      t.true(globalHandlers.promiseHookInstalled);
+    } finally {
+      await second.destroy();
+    }
+  } finally {
+    if (!firstDestroyed) await first.destroy();
+  }
+  t.false(globalHandlers.promiseHookInstalled);
+
+  const disabled = await createSandbox(t, VMWorkflowCreator, false);
+  disabled.evaluate('__TEMPORAL__.importWorkflows().waiting()');
+
+  t.false(globalHandlers.promiseHookInstalled);
+  t.is(disabled.store.promiseToStack.size, 0);
+  t.regex(disabled.evaluate<string>('return __TEMPORAL__.importWorkflows().errorStack("Error")'), mappedError);
+
+  const enabled = await createSandbox(t, ReusableVMWorkflowCreator, true, secondBundle);
+  t.true(globalHandlers.promiseHookInstalled);
+
+  const pending = enabled.evaluate<Promise<void>>('return __TEMPORAL__.importWorkflows().waiting()');
+  t.true(enabled.store.promiseToStack.has(pending));
+});
 
 testWithPromiseHooks('reusable VM alternates real Activators without mixing Promise ownership', async (t) => {
   const first = await createSandbox(t, ReusableVMWorkflowCreator);
@@ -247,7 +303,9 @@ interface Creator {
   create(
     bundle: WorkflowBundleWithSourceMapAndFilename,
     timeout: number,
-    activityNames: Set<string>
+    activityNames: Set<string>,
+    patchActivationCallback?: undefined,
+    enabled?: boolean
   ): Promise<VMWorkflowCreator | ReusableVMWorkflowCreator>;
 }
 
@@ -288,8 +346,13 @@ function makeWorkflowInfo(runId: string): WorkflowInfo {
 
 let nextRunId = 0;
 
-async function createSandbox(t: ExecutionContext, Creator: Creator): Promise<TestSandbox> {
-  const creator = await Creator.create(bundle, 1000, new Set());
+async function createSandbox(
+  t: ExecutionContext,
+  Creator: Creator,
+  enabled = true,
+  workflowBundle = bundle
+): Promise<TestSandbox> {
+  const creator = await Creator.create(workflowBundle, 1000, new Set(), undefined, enabled);
   t.teardown(() => creator.destroy());
 
   const workflow = (await creator.createWorkflow({

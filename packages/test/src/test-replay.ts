@@ -81,6 +81,17 @@ test.serial('Replay keeps its runtime alive while another replay finishes during
   await replay;
 });
 
+for (const enableStackTraceQueries of [false, true]) {
+  test.serial(`replay with stack capture ${enableStackTraceQueries}`, async (t) => {
+    const history = await loadHistory('cancel_fake_progress_history.bin');
+    const options = { workflowBundle: t.context.bundle, enableStackTraceQueries };
+    await t.notThrowsAsync(Worker.runReplayHistory(options, history));
+    const results = await gen2array(Worker.runReplayHistories(options, historator([history, history])));
+    t.is(results.length, 2);
+    t.true(results.every(({ error }) => error === undefined));
+  });
+}
+
 test.serial('Replay releases its runtime when preparation fails', async (t) => {
   const history = await loadHistory('cancel_fake_progress_history.bin');
   await t.throwsAsync(

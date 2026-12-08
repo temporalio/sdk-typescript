@@ -620,7 +620,25 @@ export interface WorkerOptions {
   enableSDKTracing?: boolean;
 
   /**
-   * Whether or not to send the sources in enhanced stack trace query responses
+   * Collect creation stacks for pending Workflow Promises to support the `__stack_trace` and
+   * `__enhanced_stack_trace` queries and the Temporal UI's Workflow stack-trace view.
+   *
+   * Collection adds overhead to every Workflow Promise, even when no stack is queried. When
+   * disabled, both queries fail with "Workflow stack traces are not enabled on this worker".
+   * Ordinary source-mapped error stacks and unhandled rejection reporting are unaffected.
+   *
+   * The V8 hook is shared by Workers executing in the same thread (for example, in `debugMode`).
+   * Only opted-in Workers capture stacks, but hook dispatch overhead remains on that thread
+   * while any opted-in Workflow creator is alive.
+   *
+   * @experimental
+   * @default false
+   */
+  enableStackTraceQueries?: boolean;
+
+  /**
+   * Whether or not to send the sources in enhanced stack trace query responses.
+   * Requires {@link enableStackTraceQueries}; this option does not enable stack collection.
    *
    * @default false
    */
@@ -936,6 +954,7 @@ export type WorkerOptionsWithDefaults = WorkerOptions &
       | 'workflowThreadPoolSize'
       | 'maxHeartbeatThrottleInterval'
       | 'defaultHeartbeatThrottleInterval'
+      | 'enableStackTraceQueries'
       | 'showStackTraceSources'
       | 'debugMode'
       | 'reuseV8Context'
@@ -995,6 +1014,7 @@ function addDefaultWorkerOptions(
     buildId,
     useVersioning,
     maxCachedWorkflows,
+    enableStackTraceQueries,
     showStackTraceSources,
     namespace,
     sinks,
@@ -1108,6 +1128,7 @@ function addDefaultWorkerOptions(
     isolateExecutionTimeout: debugMode ? '4294967295ms' : '5s',
     workflowThreadPoolSize: reuseV8Context ? 1 : 2,
     maxCachedWorkflows: maxCachedWorkflows ?? defaultMaxCachedWorkflows,
+    enableStackTraceQueries: enableStackTraceQueries ?? false,
     showStackTraceSources: showStackTraceSources ?? false,
     debugMode: debugMode ?? false,
     interceptors: {

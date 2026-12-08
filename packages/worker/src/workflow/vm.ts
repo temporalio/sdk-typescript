@@ -27,7 +27,8 @@ export class VMWorkflowCreator implements WorkflowCreator {
     protected readonly workflowBundle: WorkflowBundleWithSourceMapAndFilename,
     protected readonly isolateExecutionTimeoutMs: number,
     protected readonly registeredActivityNames: Set<string>,
-    protected readonly patchActivationCallback?: WorkflowPatchActivationCallback
+    protected readonly patchActivationCallback?: WorkflowPatchActivationCallback,
+    protected readonly enableStackTraceQueries = false
   ) {
     if (!VMWorkflowCreator.unhandledRejectionHandlerHasBeenSet) {
       setUnhandledRejectionHandler((runId) => VMWorkflowCreator.workflowByRunId.get(runId));
@@ -35,7 +36,10 @@ export class VMWorkflowCreator implements WorkflowCreator {
     }
 
     this.script = script;
+    this.releasePromiseHook = enableStackTraceQueries ? globalHandlers.registerPromiseHook() : () => {};
   }
+
+  private readonly releasePromiseHook: () => void;
 
   /**
    * Create a workflow with given options
@@ -69,7 +73,7 @@ export class VMWorkflowCreator implements WorkflowCreator {
       sourceMap: this.workflowBundle.sourceMap,
       getTimeOfDay: native.getTimeOfDay,
       registeredActivityNames: this.registeredActivityNames,
-      stackTracesEnabled: globalHandlers.promiseHookInstalled,
+      stackTracesEnabled: this.enableStackTraceQueries && globalHandlers.promiseHookInstalled,
       patchActivationCallback: this.patchActivationCallback,
     });
     const activator = context.__TEMPORAL_ACTIVATOR__!;
@@ -114,7 +118,8 @@ export class VMWorkflowCreator implements WorkflowCreator {
     workflowBundle: WorkflowBundleWithSourceMapAndFilename,
     isolateExecutionTimeoutMs: number,
     registeredActivityNames: Set<string>,
-    patchActivationCallback?: WorkflowPatchActivationCallback
+    patchActivationCallback?: WorkflowPatchActivationCallback,
+    enableStackTraceQueries = false
   ): Promise<InstanceType<T>> {
     globalHandlers.install();
     await globalHandlers.addWorkflowBundle(workflowBundle);
@@ -124,7 +129,8 @@ export class VMWorkflowCreator implements WorkflowCreator {
       workflowBundle,
       isolateExecutionTimeoutMs,
       registeredActivityNames,
-      patchActivationCallback
+      patchActivationCallback,
+      enableStackTraceQueries
     ) as InstanceType<T>;
   }
 
@@ -134,6 +140,7 @@ export class VMWorkflowCreator implements WorkflowCreator {
   public async destroy(): Promise<void> {
     globalHandlers.removeWorkflowBundle(this.workflowBundle);
     delete this.script;
+    this.releasePromiseHook();
   }
 }
 

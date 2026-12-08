@@ -125,7 +125,8 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
     protected readonly isolateExecutionTimeoutMs: number,
     /** Known activity names registered on the executing worker */
     protected readonly registeredActivityNames: Set<string>,
-    protected readonly patchActivationCallback?: WorkflowPatchActivationCallback
+    protected readonly patchActivationCallback?: WorkflowPatchActivationCallback,
+    protected readonly enableStackTraceQueries = false
   ) {
     if (!ReusableVMWorkflowCreator.unhandledRejectionHandlerHasBeenSet) {
       setUnhandledRejectionHandler((runId) => ReusableVMWorkflowCreator.workflowByRunId.get(runId));
@@ -202,7 +203,10 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
     }
 
     for (const v of sharedModules.values()) deepFreeze(v);
+    this.releasePromiseHook = enableStackTraceQueries ? globalHandlers.registerPromiseHook() : () => {};
   }
+
+  private readonly releasePromiseHook: () => void;
 
   protected get context(): vm.Context & typeof globalThis {
     const { _context } = this;
@@ -254,7 +258,7 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
       sourceMap: this.workflowBundle.sourceMap,
       getTimeOfDay: native.getTimeOfDay,
       registeredActivityNames: this.registeredActivityNames,
-      stackTracesEnabled: globalHandlers.promiseHookInstalled,
+      stackTracesEnabled: this.enableStackTraceQueries && globalHandlers.promiseHookInstalled,
       patchActivationCallback: this.patchActivationCallback,
     });
     const activator = context.__TEMPORAL_ACTIVATOR__!;
@@ -273,7 +277,8 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
     workflowBundle: WorkflowBundleWithSourceMapAndFilename,
     isolateExecutionTimeoutMs: number,
     registeredActivityNames: Set<string>,
-    patchActivationCallback?: WorkflowPatchActivationCallback
+    patchActivationCallback?: WorkflowPatchActivationCallback,
+    enableStackTraceQueries = false
   ): Promise<InstanceType<T>> {
     const script = new vm.Script(workflowBundle.code, { filename: workflowBundle.filename });
     globalHandlers.install(); // Call is idempotent
@@ -283,7 +288,8 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
       workflowBundle,
       isolateExecutionTimeoutMs,
       registeredActivityNames,
-      patchActivationCallback
+      patchActivationCallback,
+      enableStackTraceQueries
     ) as InstanceType<T>;
   }
 
@@ -296,6 +302,7 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
     } finally {
       globalHandlers.removeWorkflowBundle(this.workflowBundle);
       delete this._context;
+      this.releasePromiseHook();
     }
   }
 }
