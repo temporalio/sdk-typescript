@@ -2,11 +2,12 @@ import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { SpawnSyncOptions } from 'node:child_process';
 import semver from 'semver';
-import { tarballsIn } from './pack-packages';
-import { parseVersion } from './prepare-release';
-import { run } from './utils';
+import { pathToFileURL } from 'node:url';
+import { tarballsIn } from './pack-packages.ts';
+import { parseVersion } from './prepare-release.ts';
+import { run } from './utils.ts';
 
-const repoRoot = resolve(__dirname, '..');
+const repoRoot = resolve(import.meta.dirname, '..');
 const attempts = 3;
 
 function main(): void {
@@ -94,6 +95,6 @@ function npmVersions(name: string): string[] {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-if (require.main === module) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main();
 }

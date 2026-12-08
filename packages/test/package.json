@@ -6,8 +6,8 @@
   "scripts": {
     "build": "pnpm run build:protos && pnpm run build:ts",
     "build:ts": "tsc --build",
-    "build:protos": "tsx ./scripts/compile-proto.ts",
-    "test": "tsx ../../scripts/ava-ci.ts ./lib/test-*.js",
+    "build:protos": "node ./scripts/compile-proto.ts",
+    "test": "ava-ci ./lib/test-*.js",
     "test:watch": "ava --watch ./lib/test-*.js",
     "test:bun": "bun run -b ava ./lib/test-*.js"
   },
@@ -63,10 +63,8 @@
   },
   "devDependencies": {
     "@types/async-retry": "^1.4.8",
-    "@types/fs-extra": "^11.0.4",
     "@types/istanbul-lib-coverage": "^2.0.6",
-    "@types/pidusage": "^2.0.5",
-    "fs-extra": "^11.2.0"
+    "@types/pidusage": "^2.0.5"
   },
   "bugs": {
     "url": "https://github.com/temporalio/sdk-typescript/issues"

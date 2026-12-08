@@ -1,7 +1,11 @@
 {
   "name": "scripts",
   "private": true,
+  "type": "module",
   "description": "Internal scripts for TS SDK repository",
+  "bin": {
+    "ava-ci": "./ava-ci.ts"
+  },
   "scripts": {
     "build": "tsc --noEmit"
   },
@@ -14,6 +18,8 @@
   "author": "Temporal Technologies Inc. <sdk@temporal.io>",
   "license": "MIT",
   "dependencies": {
+    "@temporalio/cloud": "workspace:*",
+    "@temporalio/proto": "workspace:*",
     "glob": "^14.0.2"
   }
 }

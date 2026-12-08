@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { repoRoot } from './changelog';
-import { isOnRemoteBranch } from './check-release';
-import { parseVersion, releaseBranchFor } from './prepare-release';
-import { run } from './utils';
+import { pathToFileURL } from 'node:url';
+import { repoRoot } from './changelog.ts';
+import { isOnRemoteBranch } from './check-release.ts';
+import { parseVersion, releaseBranchFor } from './prepare-release.ts';
+import { run } from './utils.ts';
 
 const git = run({ cwd: repoRoot, command: 'git' });
 
@@ -75,6 +76,6 @@ function commonPackageVersion(): string {
   return parseVersion(version).version;
 }
 
-if (require.main === module) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main();
 }

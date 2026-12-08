@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import test from 'node:test';
-import { corePath, repoRoot } from './changelog';
-import { changelogSectionProblem, mismatchedPackageVersions, releaseBranchProblem } from './check-release';
+import { corePath, repoRoot } from './changelog.ts';
+import { changelogSectionProblem, mismatchedPackageVersions, releaseBranchProblem } from './check-release.ts';
 
 function fixture(files: Record<string, string>): string {
   const root = mkdtempSync(resolve(tmpdir(), 'sdk-typescript-check-release-'));
