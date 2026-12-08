@@ -4,9 +4,9 @@ import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { globSync } from 'glob';
 import { parseVersion } from './prepare-release.ts';
-import { pnpm } from './utils.ts';
+import { pnpm } from '../utils.ts';
 
-const repoRoot = resolve(import.meta.dirname, '..');
+const repoRoot = resolve(import.meta.dirname, '../..');
 
 function main(): void {
   const { tarballDir, version } = parseArguments();

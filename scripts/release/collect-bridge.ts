@@ -3,9 +3,9 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { globSync } from 'glob';
-import { targets } from '../packages/core-bridge/common.js';
+import { targets } from '../../packages/core-bridge/common.js';
 
-const repoRoot = resolve(import.meta.dirname, '..');
+const repoRoot = resolve(import.meta.dirname, '../..');
 const releasesDir = resolve(repoRoot, 'packages/core-bridge/releases');
 
 // Releases don't ship x86_64-pc-windows-gnu

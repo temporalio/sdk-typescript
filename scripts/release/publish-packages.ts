@@ -5,9 +5,9 @@ import semver from 'semver';
 import { pathToFileURL } from 'node:url';
 import { tarballsIn } from './pack-packages.ts';
 import { parseVersion } from './prepare-release.ts';
-import { run } from './utils.ts';
+import { run } from '../utils.ts';
 
-const repoRoot = resolve(import.meta.dirname, '..');
+const repoRoot = resolve(import.meta.dirname, '../..');
 const attempts = 3;
 
 function main(): void {

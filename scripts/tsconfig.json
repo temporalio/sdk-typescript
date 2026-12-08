@@ -11,5 +11,5 @@
     "noEmit": true,
     "resolveJsonModule": true
   },
-  "include": ["./*.ts", "../packages/*/scripts/*.ts", "../packages/*/scripts/*.mts", "../contrib/*/scripts/*.ts"]
+  "include": ["./**/*.ts", "../packages/*/scripts/*.ts", "../packages/*/scripts/*.mts", "../contrib/*/scripts/*.ts"]
 }

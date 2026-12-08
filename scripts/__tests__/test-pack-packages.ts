@@ -1,9 +1,8 @@
-import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
-import test from 'node:test';
-import { checkVersions, publishablePackages } from './pack-packages.ts';
+import test from 'ava';
+import { checkVersions, publishablePackages } from '../release/pack-packages.ts';
 
 function fixture(): string {
   const root = mkdtempSync(resolve(tmpdir(), 'sdk-typescript-pack-'));
@@ -21,17 +20,17 @@ function fixture(): string {
   return root;
 }
 
-test('publishable packages are the named, non-private ones, all at the same version', () => {
+test('publishable packages are the named, non-private ones, all at the same version', (t) => {
   const root = fixture();
   try {
     const packages = publishablePackages(root);
-    assert.deepEqual(packages.map(({ name }) => name).sort(), ['@temporalio/common', '@temporalio/example']);
+    t.deepEqual(packages.map(({ name }) => name).sort(), ['@temporalio/common', '@temporalio/example']);
     checkVersions(packages);
     checkVersions(packages, '1.25.0');
-    assert.throws(() => checkVersions(packages, '1.25.1'), /@temporalio\/common is at 1\.25\.0/);
+    t.throws(() => checkVersions(packages, '1.25.1'), { message: /@temporalio\/common is at 1\.25\.0/ });
 
     writeFileSync(resolve(root, 'contrib/example/package.json'), '{"name":"@temporalio/example"}\n');
-    assert.throws(() => checkVersions(publishablePackages(root)), /@temporalio\/example is at no version/);
+    t.throws(() => checkVersions(publishablePackages(root)), { message: /@temporalio\/example is at no version/ });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

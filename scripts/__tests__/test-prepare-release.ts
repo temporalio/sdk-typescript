@@ -1,16 +1,15 @@
-import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
-import test from 'node:test';
-import { corePath, repoRoot } from './changelog.ts';
+import test from 'ava';
+import { corePath, repoRoot } from '../release/changelog.ts';
 import {
   bumpPackageVersions,
   packageJsonsWithVersion,
   rollChangelog,
   unexpectedReleasePaths,
   updateLockfile,
-} from './prepare-release.ts';
+} from '../release/prepare-release.ts';
 
 function fixture(): string {
   const root = mkdtempSync(resolve(tmpdir(), 'sdk-typescript-release-'));
@@ -33,37 +32,37 @@ function fixture(): string {
   return root;
 }
 
-test('release preparation updates versions and lockfile, then consumes fragments', () => {
+test('release preparation updates versions and lockfile, then consumes fragments', (t) => {
   const root = fixture();
   try {
     const history = readFileSync(resolve(root, 'CHANGELOG.md'), 'utf8');
     bumpPackageVersions('1.25.0', packageJsonsWithVersion(root));
     updateLockfile(root);
     const notes = rollChangelog('1.25.0', '2026-10-08', root);
-    assert.equal(notes, '## Notable Changes\n\n### Stabilized\n\n- Feature is stable.\n- Another feature is stable.');
+    t.is(notes, '## Notable Changes\n\n### Stabilized\n\n- Feature is stable.\n- Another feature is stable.');
     for (const path of ['packages/common', 'contrib/example']) {
-      assert.equal(JSON.parse(readFileSync(resolve(root, path, 'package.json'), 'utf8')).version, '1.25.0');
+      t.is(JSON.parse(readFileSync(resolve(root, path, 'package.json'), 'utf8')).version, '1.25.0');
     }
-    assert.equal(JSON.parse(readFileSync(resolve(root, 'scripts/package.json'), 'utf8')).version, '1.24.0');
-    assert.equal(JSON.parse(readFileSync(resolve(root, 'packages/docs/package.json'), 'utf8')).version, undefined);
-    assert.ok(existsSync(resolve(root, 'pnpm-lock.yaml')));
+    t.is(JSON.parse(readFileSync(resolve(root, 'scripts/package.json'), 'utf8')).version, '1.24.0');
+    t.is(JSON.parse(readFileSync(resolve(root, 'packages/docs/package.json'), 'utf8')).version, undefined);
+    t.true(existsSync(resolve(root, 'pnpm-lock.yaml')));
     const changelog = readFileSync(resolve(root, 'CHANGELOG.md'), 'utf8');
-    assert.ok(changelog.endsWith(history.slice('# Changelog\n\n'.length)));
-    assert.match(
+    t.true(changelog.endsWith(history.slice('# Changelog\n\n'.length)));
+    t.regex(
       changelog,
       /## \[1\.25\.0\] - 2026-10-08\n\n### Stabilized\n\n- Feature is stable\.\n- Another feature is stable\./
     );
-    assert.ok(!existsSync(resolve(root, 'changelog/stabilized/dancing-teapot.md')));
+    t.false(existsSync(resolve(root, 'changelog/stabilized/dancing-teapot.md')));
     writeFileSync(resolve(root, 'changelog/stabilized/late-marshmallow.md'), 'Keep for the next release.\n');
-    assert.throws(() => rollChangelog('1.25.0', '2026-10-08', root));
-    assert.equal(readFileSync(resolve(root, 'CHANGELOG.md'), 'utf8'), changelog);
-    assert.ok(existsSync(resolve(root, 'changelog/stabilized/late-marshmallow.md')));
+    t.throws(() => rollChangelog('1.25.0', '2026-10-08', root));
+    t.is(readFileSync(resolve(root, 'CHANGELOG.md'), 'utf8'), changelog);
+    t.true(existsSync(resolve(root, 'changelog/stabilized/late-marshmallow.md')));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('changed paths guard accepts only release files', () => {
+test('changed paths guard accepts only release files', (t) => {
   const allowed = [
     ' M CHANGELOG.md',
     ' M pnpm-lock.yaml',
@@ -72,7 +71,7 @@ test('changed paths guard accepts only release files', () => {
     ' D changelog/added/tap-dancing-teapot.md',
     '',
   ];
-  assert.deepEqual(unexpectedReleasePaths(allowed.join('\n')), []);
+  t.deepEqual(unexpectedReleasePaths(allowed.join('\n')), []);
   const rejected = [
     ' M README.md',
     '?? packages/common/notes.md',
@@ -84,5 +83,5 @@ test('changed paths guard accepts only release files', () => {
     ' M scripts/package.json',
     'R  CHANGELOG.md -> HISTORY.md',
   ];
-  assert.deepEqual(unexpectedReleasePaths(rejected.join('\n')), rejected);
+  t.deepEqual(unexpectedReleasePaths(rejected.join('\n')), rejected);
 });

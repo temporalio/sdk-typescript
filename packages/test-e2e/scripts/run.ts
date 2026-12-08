@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { publishablePackages, tarballsIn } from '../../../scripts/pack-packages.ts';
+import { publishablePackages, tarballsIn } from '../../../scripts/release/pack-packages.ts';
 import { withRegistry } from './registry.ts';
 import { ciLogPath, shell, sleep, spawnLogged, waitOnChild } from './utils.ts';
 
