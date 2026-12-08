@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import test from 'ava';
+import { repoRoot } from '../release/changelog.ts';
 import { checkVersions, publishablePackages } from '../release/pack-packages.ts';
 
 function fixture(): string {
@@ -34,4 +35,14 @@ test('publishable packages are the named, non-private ones, all at the same vers
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// A new scoped package that omits this publishes as restricted, and nobody can install it.
+test('every publishable package in the repository publishes as public', (t) => {
+  const restricted = publishablePackages(repoRoot)
+    .filter(
+      ({ dir }) => JSON.parse(readFileSync(resolve(dir, 'package.json'), 'utf8')).publishConfig?.access !== 'public'
+    )
+    .map(({ name }) => name);
+  t.deepEqual(restricted, []);
 });
