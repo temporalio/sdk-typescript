@@ -964,7 +964,8 @@ export class TemporalOperationHandler<I, O> implements nexus.OperationHandler<I,
 
   async start(ctx: nexus.StartOperationContext, input: I): Promise<nexus.HandlerStartOperationResult<O>> {
     const result = await this.startHandler(new TemporalNexusClientImpl(ctx), input);
-    if (typeof result === 'object' && result !== null && operationResult in result) {
+    const isWrapped = typeof result === 'object' && result !== null && operationResult in result;
+    if (isWrapped) {
       return result[operationResult];
     }
     return nexus.HandlerStartOperationResult.sync(result);
