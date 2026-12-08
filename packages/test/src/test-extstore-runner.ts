@@ -1,6 +1,7 @@
 import test from 'ava';
 import {
   ExternalStorageDriverError,
+  ExternalStorageDriverSelectorError,
   ExternalStorageReferenceError,
   ExternalStorageUnregisteredDriverError,
   ExternalStorage,
@@ -156,6 +157,26 @@ test('store wraps driver errors in ExternalStorageDriverError', async (t) => {
 
   const err = await t.throwsAsync(() => runner.store([makePayload(1)], { namespace: 'ns' }), {
     instanceOf: ExternalStorageDriverError,
+  });
+  t.is(err?.cause, boom);
+});
+
+test('store wraps driver selector errors in ExternalStorageDriverSelectorError', async (t) => {
+  const boom = new Error('no bucket for this payload');
+  const driver = makeFakeDriver({ name: 's3' });
+  const runner = new ExternalStorageRunner(
+    new ExternalStorage({
+      drivers: [driver],
+      payloadSizeThreshold: 0,
+      driverSelector: () => {
+        throw boom;
+      },
+    }),
+    { payloadCache: false, driverOperationLimit: testDriverOperationLimit() }
+  );
+
+  const err = await t.throwsAsync(() => runner.store([makePayload(1)], { namespace: 'ns' }), {
+    instanceOf: ExternalStorageDriverSelectorError,
   });
   t.is(err?.cause, boom);
 });

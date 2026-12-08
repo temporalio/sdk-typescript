@@ -20,6 +20,7 @@ import type {
 } from '../converter/extstore';
 import {
   ExternalStorageDriverError,
+  ExternalStorageDriverSelectorError,
   ExternalStorageReferenceError,
   ExternalStorageUnregisteredDriverError,
 } from '../errors';
@@ -209,7 +210,12 @@ export class ExternalStorageRunner {
       const size = payloadProtoSize(payload);
       if (size < payloadSizeThreshold) continue;
 
-      const selected = driverSelector(selectCtx, payload);
+      let selected: StorageDriver | null;
+      try {
+        selected = driverSelector(selectCtx, payload);
+      } catch (cause) {
+        throw new ExternalStorageDriverSelectorError('Storage driver selector failed', { cause });
+      }
       if (selected === null) continue;
       if (this.externalStorage.getDriver(selected.name) !== selected) {
         throw new ExternalStorageUnregisteredDriverError(
