@@ -12,7 +12,10 @@ const git = run({ cwd: repoRoot, command: 'git' });
 const gh = run({ cwd: repoRoot, command: 'gh' });
 
 function main(): void {
-  const { version, date, openPr } = parseArguments();
+  const { version, date, openPr, force } = parseArguments();
+  const failure = assessCurrentCheckout(version, force);
+  if (failure) throw new Error(failure);
+
   const packageJsons = packageJsonsWithVersion(repoRoot);
 
   const pullRequest = openPr ? planPullRequest(version) : undefined;
@@ -41,11 +44,18 @@ const help = `Usage: pnpm release:prepare <version> [options]
 
 Update package versions, the lockfile, and the changelog for a release.
 
+The version is the next minor (1.28.0), the next patch of one minor line (1.27.1), or an -rc of either
+(1.28.0-rc.1, 1.27.1-rc.2). The kind is deduced from that number. A skipped number is refused.
+main is refused once releases/X.Y.x exists. A patch must be prepared from the minor line the
+checkout already carries.
+
 Options:
   --date <YYYY-MM-DD>  Release date (default: today, UTC)
   --open-pr            Also commit the changes on release-<version>-bump, push that branch,
                        open or update a pull request, then check out the original branch.
                        Must run from a clean main or releases/X.Y.x checkout that matches its upstream.
+  --force              Continue when this version is already published or its tag already exists.
+                       Does not bypass a skipped number or a branch that cannot carry this release.
   -h, --help           Show this help
 `;
 
@@ -57,6 +67,7 @@ function parseArguments(args = process.argv.slice(2)) {
       options: {
         date: { type: 'string' },
         'open-pr': { type: 'boolean' },
+        force: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -72,6 +83,7 @@ function parseArguments(args = process.argv.slice(2)) {
       version,
       date: parseDate(values.date ?? new Date().toISOString().slice(0, 10)),
       openPr: values['open-pr'] ?? false,
+      force: values.force ?? false,
     };
   } catch (e) {
     console.error(`Error: ${(e as Error).message}`);
@@ -81,8 +93,14 @@ function parseArguments(args = process.argv.slice(2)) {
 
 export function parseVersion(version: string): semver.SemVer {
   const parsed = semver.parse(version);
-  if (!parsed || parsed.version !== version) {
-    throw new Error('Expected a release version such as 1.25.0 or 1.25.0-rc.1');
+  const [id, n] = parsed?.prerelease ?? [];
+  const release =
+    parsed !== null &&
+    parsed.version === version &&
+    parsed.build.length === 0 &&
+    (parsed.prerelease.length === 0 || (parsed.prerelease.length === 2 && id === 'rc' && typeof n === 'number'));
+  if (!parsed || !release) {
+    throw new Error('Expected the next minor or patch, or an rc of one, such as 1.28.0 or 1.27.1-rc.1');
   }
   return parsed;
 }
@@ -92,6 +110,167 @@ function parseDate(date: string): string {
     throw new Error('Expected a release date in YYYY-MM-DD format');
   }
   return date;
+}
+
+////////////////////////////////////////////////////////////////////////////////////////////////////
+// Which versions this branch may prepare
+////////////////////////////////////////////////////////////////////////////////////////////////////
+
+export interface ReleaseCheck {
+  /** Target version. A minor, a patch, or an `-rc` of either. */
+  readonly version: string;
+  /** Branch the checkout is on. Empty when HEAD is detached. */
+  readonly branch: string;
+  /** Version declared by packages/common on that branch. */
+  readonly branchVersion: string;
+  /** True when `releases/X.Y.x` for the target version already exists on the remote. */
+  readonly releaseBranchExists: boolean;
+  /** Versions already on npm, as `npm view` reports them. */
+  readonly published: readonly string[];
+  /** Tag names that already exist, including the `v` prefix. */
+  readonly tags: readonly string[];
+  /** Bypass only the already-published and tag-exists checks. */
+  readonly force?: boolean;
+}
+
+/**
+ * Reasons `version` cannot be prepared from this branch. Empty when it can.
+ *
+ * The previous release is the latest stable version on npm, ignoring `version` itself so that a
+ * rerun of the version that was just published is still the next number. `--force` skips only an
+ * already published version and an existing tag. A skipped minor, patch, or rc number is refused
+ * either way.
+ */
+export function releaseProblems(check: ReleaseCheck): string[] {
+  const parsed = parseVersion(check.version);
+  const base = semver.parse(`${parsed.major}.${parsed.minor}.${parsed.patch}`);
+  if (!base) throw new Error(`Expected a release version, not ${check.version}`);
+
+  const stables = check.published
+    .map((version) => semver.parse(version))
+    .filter((version): version is semver.SemVer => version !== null && version.prerelease.length === 0)
+    .filter((version) => version.version !== base.version);
+  const latest = maxVersion(stables);
+  if (!latest) return ['No published release to continue from'];
+
+  const nextMinor = semver.parse(`${latest.major}.${latest.minor + 1}.0`);
+  const onLine = stables.filter((version) => version.major === base.major && version.minor === base.minor);
+  const latestOnLine = maxVersion(onLine);
+  const nextPatch = latestOnLine
+    ? semver.parse(`${latestOnLine.major}.${latestOnLine.minor}.${latestOnLine.patch + 1}`)
+    : undefined;
+  if (!nextMinor) throw new Error(`Cannot number the minor after ${latest.version}`);
+
+  const kind = semver.eq(base, nextMinor) ? 'minor' : nextPatch && semver.eq(base, nextPatch) ? 'patch' : undefined;
+  if (!kind) {
+    const patch = nextPatch ? ` or the next patch of ${base.major}.${base.minor} (${nextPatch.version})` : '';
+    return [`${base.version} is not the next minor (${nextMinor.version})${patch}`];
+  }
+
+  const problems: string[] = [];
+  if (parsed.prerelease.length > 0) {
+    const rc = parsed.prerelease[1];
+    const publishedRcs = check.published
+      .map((version) => semver.parse(version))
+      .filter(
+        (version): version is semver.SemVer =>
+          version !== null &&
+          version.version !== parsed.version &&
+          version.major === base.major &&
+          version.minor === base.minor &&
+          version.patch === base.patch &&
+          version.prerelease[0] === 'rc' &&
+          typeof version.prerelease[1] === 'number'
+      );
+    const nextRc = publishedRcs.reduce((max, version) => Math.max(max, version.prerelease[1] as number), 0) + 1;
+    if (rc !== nextRc) problems.push(`Expected ${base.version}-rc.${nextRc}, not ${parsed.version}`);
+  }
+
+  const carried = semver.parse(check.branchVersion);
+  if (!carried) {
+    problems.push(`This branch carries ${check.branchVersion}, which is not a version`);
+    return problems;
+  }
+
+  const line = releaseBranchFor(check.version);
+  const where = check.branch || 'a detached HEAD';
+  if (check.releaseBranchExists && check.branch === 'main') {
+    problems.push(`Prepare ${check.version} from ${line}; that branch already exists`);
+  } else if (kind === 'minor' && check.releaseBranchExists && check.branch !== line) {
+    problems.push(`Prepare ${check.version} from ${line}, not ${where}`);
+  } else if (kind === 'minor' && !check.releaseBranchExists && check.branch !== 'main') {
+    problems.push(`Prepare ${check.version} from main, not ${where}`);
+  } else if (kind === 'patch' && check.branch !== 'main' && check.branch !== line) {
+    problems.push(`Prepare ${check.version} from main or ${line}, not ${where}`);
+  }
+
+  if (kind === 'patch' && (carried.major !== parsed.major || carried.minor !== parsed.minor)) {
+    problems.push(`Patch ${check.version} does not belong on a branch that carries ${carried.major}.${carried.minor}`);
+  }
+  if (kind === 'minor') {
+    const continuesPrevious = carried.major === latest.major && carried.minor === latest.minor;
+    const continuesTarget = carried.major === parsed.major && carried.minor === parsed.minor;
+    if (!continuesPrevious && !continuesTarget) {
+      problems.push(
+        `Minor ${check.version} does not continue the ${latest.major}.${latest.minor} line this branch carries (${carried.major}.${carried.minor})`
+      );
+    }
+  }
+
+  if (!check.force && check.published.includes(check.version)) problems.push(`${check.version} is already published`);
+  if (!check.force && check.tags.includes(`v${check.version}`)) problems.push(`Tag v${check.version} already exists`);
+  return problems;
+}
+
+function maxVersion(versions: semver.SemVer[]): semver.SemVer | undefined {
+  return versions.reduce<semver.SemVer | undefined>(
+    (max, version) => (!max || semver.gt(version, max) ? version : max),
+    undefined
+  );
+}
+
+/** Asks npm and the remote whether `version` may be prepared from this checkout. */
+function assessCurrentCheckout(version: string, force: boolean): string | undefined {
+  const branch = git`branch --show-current`;
+  const remote = branch ? trackingRemote(branch) : 'origin';
+  const problems = releaseProblems({
+    version,
+    branch,
+    branchVersion: commonPackageVersion(),
+    releaseBranchExists: remoteRefExists(remote, `refs/heads/${releaseBranchFor(version)}`),
+    published: npmVersions('@temporalio/common'),
+    tags: remoteTagNames(remote, version),
+    force,
+  });
+  return problems.length > 0 ? problems.join('\n') : undefined;
+}
+
+function commonPackageVersion(): string {
+  const path = resolve(repoRoot, 'packages/common/package.json');
+  const { version } = JSON.parse(readFileSync(path, 'utf8')) as { version?: unknown };
+  if (typeof version !== 'string') throw new Error('packages/common/package.json has no version');
+  return version;
+}
+
+function trackingRemote(branch: string): string {
+  return git`for-each-ref --format=%(upstream:remotename) refs/heads/${branch}` || 'origin';
+}
+
+function remoteRefExists(remote: string, ref: string): boolean {
+  return git`ls-remote ${remote} ${ref}` !== '';
+}
+
+function remoteTagNames(remote: string, version: string): string[] {
+  const tag = `v${version}`;
+  return git`ls-remote --tags ${remote} refs/tags/${tag}` ? [tag] : [];
+}
+
+function npmVersions(name: string): string[] {
+  const npm = run({ cwd: repoRoot, command: 'npm' });
+  const versions = JSON.parse(npm`view ${name} versions --json`) as unknown;
+  if (typeof versions === 'string') return [versions];
+  if (Array.isArray(versions) && versions.every((version) => typeof version === 'string')) return versions;
+  throw new Error(`Unexpected npm view output for ${name}`);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -164,24 +343,15 @@ interface PullRequest {
  * before we start making any changes.
  */
 function planPullRequest(version: string): Omit<PullRequest, 'body'> {
-  const expectedReleaseBranch = releaseBranchFor(version);
-
-  // 1) Working tree is clean
+  // Working tree is clean
   if (git`status --porcelain`) {
     throw new Error('Working tree is not clean');
   }
 
-  // 2) Current branch is either the 'main' branch or the correct release branch for version
-  // FIXME: ATM, we allow any version from the main branch which is not necessarily correct.
-  //        We'll narrow this down in the future.
+  // The version and branch were checked before any file was changed.
   const currentBranch = git`branch --show-current`;
-  if (currentBranch !== 'main' && currentBranch !== expectedReleaseBranch) {
-    throw new Error(
-      `Prepare ${version} from main or ${expectedReleaseBranch}, not ${currentBranch || 'a detached HEAD'}`
-    );
-  }
 
-  // 3) Current branch is in sync with the remote it tracks
+  // Current branch is in sync with the remote it tracks
   const remote = gitUpstreamRemote(currentBranch);
   if (gitRemoteSha(remote, currentBranch) !== git`rev-parse HEAD`) {
     throw new Error(`${currentBranch} is not in sync with ${remote}/${currentBranch}`);
