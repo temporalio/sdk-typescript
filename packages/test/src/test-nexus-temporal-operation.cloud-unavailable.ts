@@ -614,7 +614,46 @@ test.serial('TemporalOperationHandler activity conflict failure is non-retryable
   });
 });
 
-test('TemporalOperationHandler default cancelWorkflowRun cancels backing workflow', async (t) => {
+test('Temporal service handler accepts functions alongside explicit handlers', async (t) => {
+  const { createWorker, registerNexusEndpoint } = helpers(t);
+  const { endpointName } = await registerNexusEndpoint();
+  const service = nexus.service('greetingService', {
+    greet: nexus.operation<string, string>(),
+    greetExplicitly: nexus.operation<string, string>(),
+  });
+  const worker = await createWorker({
+    nexusServices: [
+      temporalnexus.serviceHandler(service, {
+        async greet(client, name) {
+          t.is(typeof client.startWorkflow, 'function');
+          const result = `Hello, ${name}`;
+          return name === 'wrapped' ? temporalnexus.TemporalOperationResult.sync(result) : result;
+        },
+        greetExplicitly: new temporalnexus.TemporalOperationHandler({
+          async start(_client, name: string) {
+            return `Welcome, ${name}`;
+          },
+        }),
+      }),
+    ],
+  });
+
+  await worker.runUntil(async () => {
+    const client = t.context.env.client.nexus.createServiceClient({ endpoint: endpointName, service });
+    for (const name of ['direct', 'wrapped']) {
+      t.is(
+        await client.executeOperation('greet', name, { id: randomUUID(), scheduleToCloseTimeout: '10s' }),
+        `Hello, ${name}`
+      );
+    }
+    t.is(
+      await client.executeOperation('greetExplicitly', 'guest', { id: randomUUID(), scheduleToCloseTimeout: '10s' }),
+      'Welcome, guest'
+    );
+  });
+});
+
+test('Temporal service handler functions cancel the backing workflow by default', async (t) => {
   const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const targetWorkflowId = randomUUID();
@@ -622,16 +661,12 @@ test('TemporalOperationHandler default cancelWorkflowRun cancels backing workflo
 
   const worker = await createWorker({
     nexusServices: [
-      makeTemporalCancelOpServiceHandler({
-        blockingOp: new temporalnexus.TemporalOperationHandler<string, void>({
-          async start(client, workflowId) {
-            const handle = await client.startWorkflow(blockingTargetWorkflow, {
-              workflowId,
-            });
-            markTargetWorkflowStarted();
-            return handle;
-          },
-        }),
+      temporalnexus.serviceHandler(temporalCancelOpService, {
+        async blockingOp(client, workflowId) {
+          const handle = await client.startWorkflow(blockingTargetWorkflow, { workflowId });
+          markTargetWorkflowStarted();
+          return handle;
+        },
       }),
     ],
   });

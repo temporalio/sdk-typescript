@@ -14,6 +14,8 @@ export {
   type OperationInfo,
 } from './context';
 
+export { serviceHandler } from './service-handler';
+
 export {
   startWorkflow,
   signalWithStartWorkflow,
