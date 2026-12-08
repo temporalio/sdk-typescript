@@ -140,7 +140,14 @@ from that run. It releases the branch head unless `-f commit=<sha>` selects an
 earlier commit on the branch. To recover from a failed attempt, merge the fix, wait
 for its merge-to-main build to pass, and dispatch again; the draft is replaced
 until it is published. Publishing that release runs **Release Publish**, which
-publishes the tarballs to npm.
+stages every tarball with `npm stage publish`. A maintainer approves each version
+on npm with 2FA before it can be installed. The trusted publisher for this
+workflow allows stage publish only. A package that has never been published is
+created with the stage-only `NPM_STAGE_TOKEN`, because a trusted publisher can be
+attached only after the package exists; after the first approval, attach it for
+`release-publish.yml` and the `npm-release` environment. The smoke test installs
+from npm, so it runs when the workflow is re-run after approval. `npm view` does
+not list a staged version; a rerun checks `npm stage list`.
 
 ## Things to Avoid
 

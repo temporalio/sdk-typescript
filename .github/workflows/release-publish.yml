@@ -6,6 +6,8 @@ on:
 
 permissions:
   contents: read
+  # The trusted publisher for this workflow must allow `npm stage publish` only.
+  # A short-lived token cannot create a package that does not exist yet, and it cannot run `npm stage list`.
   id-token: write
 
 jobs:
@@ -40,13 +42,20 @@ jobs:
           mkdir -p tarballs
           gh release download "$GITHUB_REF_NAME" --pattern '*.tgz' --dir tarballs
 
-      - name: Publish missing packages
+      - name: Stage missing packages
+        id: publish
+        env:
+          # Stage-only granular token. Lists staged versions, and creates a package that has never been published.
+          # Existing packages are staged with the trusted publisher, so this token is not their publish credential.
+          NPM_STAGE_TOKEN: ${{ secrets.NPM_STAGE_TOKEN }}
         run: pnpm release:publish --tarball-dir tarballs
 
       - name: Install Temporal CLI
+        if: steps.publish.outputs.staged != 'true'
         uses: temporalio/setup-temporal@1059a504f87e7fa2f385e3fa40d1aa7e62f1c6ca # v0
 
       - name: Run Temporal CLI
+        if: steps.publish.outputs.staged != 'true'
         working-directory: ${{ runner.temp }}
         run: |
           temporal server start-dev \
@@ -65,9 +74,11 @@ jobs:
             --dynamic-config-value frontend.enableCancelWorkerPollsOnShutdown=false &
 
       - name: Build the end-to-end tests
+        if: steps.publish.outputs.staged != 'true'
         run: pnpm --filter @temporalio/test-e2e run build
 
       - name: Smoke test the published packages
+        if: steps.publish.outputs.staged != 'true'
         run: |
           version=$(node -p 'require("./packages/common/package.json").version')
           pnpm --filter @temporalio/test-e2e run test:e2e --sdk-version "$version"

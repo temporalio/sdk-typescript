@@ -3,12 +3,14 @@ import { spawnSync, type SpawnSyncOptions } from 'node:child_process';
 export class ChildProcessError extends Error {
   public readonly code: number | null;
   public readonly signal: NodeJS.Signals | null;
+  public readonly stderr: string;
 
-  constructor(message: string, code: number | null, signal: NodeJS.Signals | null) {
+  constructor(message: string, code: number | null, signal: NodeJS.Signals | null, stderr = '') {
     super(message);
     this.name = 'ChildProcessError';
     this.code = code;
     this.signal = signal;
+    this.stderr = stderr;
   }
 }
 
@@ -74,7 +76,8 @@ function execute(strings: TemplateStringsArray, values: CommandValue[], options:
     throw new ChildProcessError(
       `${[command, ...parts].join(' ')} failed (${result.status ?? result.signal})`,
       result.status,
-      result.signal
+      result.signal,
+      typeof result.stderr === 'string' ? result.stderr : ''
     );
   }
   return typeof result.stdout === 'string' ? result.stdout.trimEnd() : '';
