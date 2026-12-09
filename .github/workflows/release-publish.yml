@@ -58,6 +58,8 @@ jobs:
         uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
         with:
           node-version: '24'
+          # This job holds the publish credentials, so it must not restore a cache that another run could have poisoned.
+          package-manager-cache: false
 
       - name: Download the release tarballs
         env:
