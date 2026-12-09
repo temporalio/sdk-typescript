@@ -162,25 +162,25 @@ export async function visitNexusTask<Ctx>(task: coresdk.nexus.INexusTask, option
   start.payload = encodeSystemNexusEnvelope(envelope, message);
 }
 
+function isStorageDriverTargetInfo(value: unknown): value is StorageDriverTargetInfo {
+  if (value == null || typeof value !== 'object') return false;
+  const target = value as Record<string, unknown>;
+  return (
+    (target.kind === 'workflow' || target.kind === 'activity') &&
+    typeof target.namespace === 'string' &&
+    ['id', 'runId', 'type'].every((key) => !(key in target) || typeof target[key] === 'string')
+  );
+}
+
 function storageTargetFromMetadata(payload: Payload): StorageDriverTargetInfo | undefined {
   const value = payload.metadata?.[SYSTEM_NEXUS_STORAGE_TARGET_METADATA_KEY];
   if (value == null) return undefined;
   try {
     const target: unknown = JSON.parse(new TextDecoder().decode(value));
-    if (
-      target == null ||
-      typeof target !== 'object' ||
-      !('kind' in target) ||
-      (target.kind !== 'workflow' && target.kind !== 'activity') ||
-      !('namespace' in target) ||
-      typeof target.namespace !== 'string' ||
-      ['id', 'runId', 'type'].some(
-        (key) => key in target && typeof (target as Record<string, unknown>)[key] !== 'string'
-      )
-    ) {
+    if (!isStorageDriverTargetInfo(target)) {
       throw new TypeError('invalid System Nexus storage target metadata');
     }
-    return target as StorageDriverTargetInfo;
+    return target;
   } catch {
     throw new TypeError('invalid System Nexus storage target metadata');
   }

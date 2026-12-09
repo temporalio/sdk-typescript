@@ -396,8 +396,8 @@ function serializeNexusOperation(
   if (definition == null || inputType == null) {
     throw new TypeError(`unsupported System Nexus operation: ${service}/${operation}`);
   }
-  const context = definition.serializationContext?.(input as any);
-  const storageTarget = definition.storageTarget?.(input as any);
+  const context = definition.serializationContext?.(input);
+  const storageTarget = definition.storageTarget?.(input);
   const outerPayloadConverter = systemNexusOuterPayloadConverter(context, storageTarget);
   return {
     input: withSystemNexusPayloadConversion(dataConverter, context, () =>
