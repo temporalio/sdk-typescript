@@ -624,20 +624,26 @@ test('Worker registers Temporal service handlers alongside Nexus RPC service han
   const rpcService = nexus.service('farewellService', {
     farewell: nexus.operation<string, string>(),
   });
+
+  class GreetingHandlers {
+    constructor(private readonly prefix: string) {}
+
+    async greet(client: temporalnexus.TemporalNexusClient, name: string) {
+      t.is(typeof client.startWorkflow, 'function');
+      const result = `${this.prefix}, ${name}`;
+      return name === 'wrapped' ? temporalnexus.TemporalOperationResult.sync(result) : result;
+    }
+
+    greetExplicitly = new temporalnexus.TemporalOperationHandler({
+      async start(_client, name: string) {
+        return `Welcome, ${name}`;
+      },
+    });
+  }
+
   const worker = await createWorker({
     nexusServices: [
-      temporalnexus.serviceHandler(service, {
-        async greet(client, name) {
-          t.is(typeof client.startWorkflow, 'function');
-          const result = `Hello, ${name}`;
-          return name === 'wrapped' ? temporalnexus.TemporalOperationResult.sync(result) : result;
-        },
-        greetExplicitly: new temporalnexus.TemporalOperationHandler({
-          async start(_client, name: string) {
-            return `Welcome, ${name}`;
-          },
-        }),
-      }),
+      temporalnexus.serviceHandler(service, new GreetingHandlers('Hello')),
       nexus.serviceHandler(rpcService, {
         farewell: async (_context, name) => `Goodbye, ${name}`,
       }),

@@ -44,7 +44,7 @@ export function compileTemporalServiceHandler<Ops extends nexus.OperationMap>({
   definition,
   handlers,
 }: TemporalServiceHandler<Ops>): nexus.ServiceHandler<Ops> {
-  const names = Object.keys(handlers) as (keyof Ops & string)[];
+  const names = Object.keys(definition.operations) as (keyof Ops & string)[];
   type Operation = Ops[keyof Ops & string];
   const wrapped = Object.fromEntries(
     names.map((name) => {
@@ -52,7 +52,7 @@ export function compileTemporalServiceHandler<Ops extends nexus.OperationMap>({
       const operationHandler: nexus.OperationHandler<
         nexus.OperationInput<Operation>,
         nexus.OperationOutput<Operation>
-      > = typeof handler === 'function' ? new TemporalOperationHandler({ start: handler }) : handler;
+      > = typeof handler === 'function' ? new TemporalOperationHandler({ start: handler.bind(handlers) }) : handler;
       return [name, operationHandler] as const;
     })
   ) as nexus.ServiceHandlerFor<Ops>;
