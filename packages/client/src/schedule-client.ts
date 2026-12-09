@@ -11,6 +11,7 @@ import {
 } from '@temporalio/common/internal/internal-workflow';
 import {
   decodeExternalStorageReferences,
+  encodeExternalStorageReferences,
   encodeMapToPayloads,
   externalStorageRetrieveVisitOptions,
   externalStorageStoreVisitOptions,
@@ -283,6 +284,9 @@ export class ScheduleClient extends BaseClient {
             payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(req, walkCreateScheduleRequest, this.dataConverter, {
+          deriveContext: workflowContextDeriver(this.options.namespace),
+        });
       }
       const res = await this.workflowService.createSchedule(req);
       return { conflictToken: res.conflictToken };
@@ -370,6 +374,9 @@ export class ScheduleClient extends BaseClient {
             payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(req, walkUpdateScheduleRequest, this.dataConverter, {
+          deriveContext: workflowContextDeriver(this.options.namespace),
+        });
       }
       return await this.workflowService.updateSchedule(req);
     } catch (err: any) {

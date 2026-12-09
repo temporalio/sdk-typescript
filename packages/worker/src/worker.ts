@@ -43,6 +43,7 @@ import {
   decodeFromPayloadsAtIndex,
   decode,
   encodeErrorToFailure,
+  encodeExternalStorageReferences,
   encodeToPayload,
   ExternalStorageMetricsAccumulator,
   externalStorageReferenceDecodeVisitOptions,
@@ -1123,6 +1124,7 @@ export class Worker {
                 | {
                     type: 'result';
                     result: coresdk.activity_result.IActivityExecutionResult;
+                    context: ActivitySerializationContext | NexusSerializationContext;
                   }
                 | {
                     type: 'run';
@@ -1263,6 +1265,7 @@ export class Worker {
                           cause: activityTaskFailedCause(e),
                         },
                       },
+                      context: resultContext,
                     };
                     break;
                   }
@@ -1300,7 +1303,7 @@ export class Worker {
               return undefined;
             }
             if (output.type === 'result') {
-              return { taskToken, result: output.result, info: undefined };
+              return { taskToken, result: output.result, info: undefined, context: output.context };
             }
             const { base64TaskToken } = output.activity.info;
 
@@ -1352,10 +1355,10 @@ export class Worker {
               ...activityLogAttributes(output.activity.info),
               status,
             });
-            return { taskToken, result, info: output.activity.info };
+            return { taskToken, result, info: output.activity.info, context: output.activity.serializationContext };
           }),
           filter(<T>(result: T): result is Exclude<T, undefined> => result !== undefined),
-          mergeMap(async ({ taskToken, result, info }) => {
+          mergeMap(async ({ taskToken, result, info, context }) => {
             const { externalStorage } = this.options.loadedDataConverter;
             const completion = { taskToken, result };
             if (externalStorage) {
@@ -1372,6 +1375,12 @@ export class Worker {
                     logger: this.logger,
                     driverOperationLimit: this.driverOperationLimit,
                   })
+                );
+                await encodeExternalStorageReferences(
+                  completion,
+                  walkActivityTaskCompletion,
+                  this.options.loadedDataConverter,
+                  { initialContext: context }
                 );
               } catch (e) {
                 const error = ensureApplicationFailure(e);
@@ -1410,11 +1419,7 @@ export class Worker {
   protected nexusOperator(): OperatorFunction<NexusTaskWithBase64Token, Uint8Array> {
     return pipe(
       mergeMap(
-        async ({
-          task,
-          base64TaskToken,
-          protobufEncodedTask,
-        }): Promise<coresdk.nexus.INexusTaskCompletion | undefined> => {
+        async ({ task, base64TaskToken, protobufEncodedTask }): Promise<NexusTaskCompletionWithContext | undefined> => {
           const { variant } = task;
           if (!variant) {
             throw new TypeError('Got a nexus task without a "variant" attribute');
@@ -1452,11 +1457,14 @@ export class Worker {
                   { taskToken: base64TaskToken, error: e }
                 );
                 return {
-                  taskToken: task.task.taskToken,
-                  failure: await handlerErrorToProto(
-                    this.options.loadedDataConverter,
-                    new nexus.HandlerError('INTERNAL', errorMessage(e), { cause: e, retryableOverride: true })
-                  ),
+                  completion: {
+                    taskToken: task.task.taskToken,
+                    failure: await handlerErrorToProto(
+                      this.options.loadedDataConverter,
+                      new nexus.HandlerError('INTERNAL', errorMessage(e), { cause: e, retryableOverride: true })
+                    ),
+                  },
+                  context: undefined,
                 };
               }
               const requestDeadline = task.requestDeadline != null ? tsToDate(task.requestDeadline) : undefined;
@@ -1483,7 +1491,7 @@ export class Worker {
         }
       ),
       filter(<T>(result: T): result is Exclude<T, undefined> => result !== undefined),
-      mergeMap(async (result) => {
+      mergeMap(async ({ completion: result, context }) => {
         const { externalStorage } = this.options.loadedDataConverter;
         let completion = result;
         if (externalStorage) {
@@ -1498,6 +1506,12 @@ export class Worker {
                 logger: this.logger,
                 driverOperationLimit: this.driverOperationLimit,
               })
+            );
+            await encodeExternalStorageReferences(
+              completion,
+              walkNexusTaskCompletion,
+              this.options.loadedDataConverter,
+              { initialContext: context }
             );
           } catch (e) {
             this.logger.error(`Error while offloading Nexus task result to external storage: ${errorMessage(e)}`, {
@@ -1525,7 +1539,7 @@ export class Worker {
     base64TaskToken: string,
     protobufEncodedTask: Uint8Array,
     requestDeadline: Date | undefined
-  ) {
+  ): Promise<NexusTaskCompletionWithContext> {
     const { taskToken } = task;
     if (taskToken == null) {
       throw new nexus.HandlerError('INTERNAL', 'Task missing request task token');
@@ -1552,7 +1566,7 @@ export class Worker {
       this.taskTokenToNexusHandler.set(base64TaskToken, nexusHandler);
       this.numInFlightNexusOperationsSubject.next(this.numInFlightNexusOperationsSubject.value + 1);
       try {
-        return await nexusHandler.run(task);
+        return { completion: await nexusHandler.run(task), context: nexusHandler.serializationContext(task) };
       } finally {
         this.numInFlightNexusOperationsSubject.next(this.numInFlightNexusOperationsSubject.value - 1);
         this.taskTokenToNexusHandler.delete(base64TaskToken);
@@ -1566,8 +1580,11 @@ export class Worker {
       const handlerError =
         e instanceof nexus.HandlerError ? e : new nexus.HandlerError('INTERNAL', undefined, { cause: e });
       return {
-        taskToken,
-        failure: await handlerErrorToProto(this.options.loadedDataConverter, handlerError),
+        completion: {
+          taskToken,
+          failure: await handlerErrorToProto(this.options.loadedDataConverter, handlerError),
+        },
+        context: undefined,
       };
     }
   }
@@ -1737,6 +1754,7 @@ export class Worker {
             driverOperationLimit: this.driverOperationLimit,
           });
           await visit(encodedCompletion, walkWorkflowActivationCompletion, visitorOptions);
+          await workflowCodecRunner.encodeCompletionReferences(encodedCompletion, this.options.loadedDataConverter);
           for (const { command, payload } of systemNexusInputs) {
             const context =
               workflowCodecRunner.systemNexusOperationContext(command.seq) ?? workflowCodecRunner.workflowContext;
@@ -1752,6 +1770,7 @@ export class Worker {
               ...visitorOptions,
               initialContext: initialTarget,
             });
+            await workflowCodecRunner.encodeSystemNexusInputReferences(command, this.options.loadedDataConverter);
           }
         }
         encodedCompletion.payloadDownloadMetrics = downloadMetrics?.toProto();
@@ -2105,6 +2124,12 @@ export class Worker {
                       logger: this.logger,
                       driverOperationLimit: this.driverOperationLimit,
                     })
+                  );
+                  await encodeExternalStorageReferences(
+                    heartbeat,
+                    walkActivityHeartbeat,
+                    this.options.loadedDataConverter,
+                    { initialContext: context }
                   );
                 }
               } catch (error: any) {
@@ -2574,6 +2599,12 @@ function workflowTaskFailedCause(error: unknown): temporal.api.enums.v1.Workflow
   return error instanceof ExternalStorageError
     ? temporal.api.enums.v1.WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_EXTERNAL_STORAGE_FAILURE
     : undefined;
+}
+
+interface NexusTaskCompletionWithContext {
+  completion: coresdk.nexus.INexusTaskCompletion;
+  /** The serialization context that the payloads of `completion` are encoded with. */
+  context: NexusSerializationContext | undefined;
 }
 
 function activityTaskFailedCause(error: unknown): temporal.api.enums.v1.ActivityTaskFailedCause | undefined {

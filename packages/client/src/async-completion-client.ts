@@ -8,6 +8,7 @@ import type {
 import { ensureTemporalFailure, ExternalStorageError } from '@temporalio/common';
 import {
   encodeErrorToFailure,
+  encodeExternalStorageReferences,
   encodeToPayloadsWithContext,
   externalStorageStoreVisitOptions,
   visit,
@@ -216,9 +217,10 @@ export class AsyncCompletionClient extends BaseClient {
     options?: AsyncCompletionCompleteOptions & AsyncCompletionOperationOptions
   ): Promise<void> {
     const outputType = options?.typeInfo?.outputType;
+    const context = this.serializationContextFor(taskTokenOrFullActivityId, options);
     const payloads = await encodeToPayloadsWithContext(
       this.dataConverter,
-      this.serializationContextFor(taskTokenOrFullActivityId, options),
+      context,
       [result],
       outputType === undefined ? undefined : [outputType]
     );
@@ -243,6 +245,9 @@ export class AsyncCompletionClient extends BaseClient {
               driverOperationLimit: this.driverOperationLimit,
             })
           );
+          await encodeExternalStorageReferences(req, walkRespondActivityTaskCompletedRequest, this.dataConverter, {
+            initialContext: context,
+          });
         }
         await this.workflowService.respondActivityTaskCompleted(req);
       } else {
@@ -264,6 +269,9 @@ export class AsyncCompletionClient extends BaseClient {
               driverOperationLimit: this.driverOperationLimit,
             })
           );
+          await encodeExternalStorageReferences(req, walkRespondActivityTaskCompletedByIdRequest, this.dataConverter, {
+            initialContext: context,
+          });
         }
         await this.workflowService.respondActivityTaskCompletedById(req);
       }
@@ -286,11 +294,8 @@ export class AsyncCompletionClient extends BaseClient {
     err: unknown,
     options?: AsyncCompletionOperationOptions
   ): Promise<void> {
-    const failure = await encodeErrorToFailure(
-      this.dataConverter,
-      ensureTemporalFailure(err),
-      this.serializationContextFor(taskTokenOrFullActivityId, options)
-    );
+    const context = this.serializationContextFor(taskTokenOrFullActivityId, options);
+    const failure = await encodeErrorToFailure(this.dataConverter, ensureTemporalFailure(err), context);
     try {
       const externalStorage = this.dataConverter.externalStorage;
       if (taskTokenOrFullActivityId instanceof Uint8Array) {
@@ -312,6 +317,9 @@ export class AsyncCompletionClient extends BaseClient {
               driverOperationLimit: this.driverOperationLimit,
             })
           );
+          await encodeExternalStorageReferences(req, walkRespondActivityTaskFailedRequest, this.dataConverter, {
+            initialContext: context,
+          });
         }
         await this.workflowService.respondActivityTaskFailed(req);
       } else {
@@ -333,6 +341,9 @@ export class AsyncCompletionClient extends BaseClient {
               driverOperationLimit: this.driverOperationLimit,
             })
           );
+          await encodeExternalStorageReferences(req, walkRespondActivityTaskFailedByIdRequest, this.dataConverter, {
+            initialContext: context,
+          });
         }
         await this.workflowService.respondActivityTaskFailedById(req);
       }
@@ -359,11 +370,8 @@ export class AsyncCompletionClient extends BaseClient {
     details?: unknown,
     options?: AsyncCompletionOperationOptions
   ): Promise<void> {
-    const payloads = await encodeToPayloadsWithContext(
-      this.dataConverter,
-      this.serializationContextFor(taskTokenOrFullActivityId, options),
-      [details]
-    );
+    const context = this.serializationContextFor(taskTokenOrFullActivityId, options);
+    const payloads = await encodeToPayloadsWithContext(this.dataConverter, context, [details]);
     try {
       const externalStorage = this.dataConverter.externalStorage;
       if (taskTokenOrFullActivityId instanceof Uint8Array) {
@@ -385,6 +393,9 @@ export class AsyncCompletionClient extends BaseClient {
               driverOperationLimit: this.driverOperationLimit,
             })
           );
+          await encodeExternalStorageReferences(req, walkRespondActivityTaskCanceledRequest, this.dataConverter, {
+            initialContext: context,
+          });
         }
         await this.workflowService.respondActivityTaskCanceled(req);
       } else {
@@ -406,6 +417,9 @@ export class AsyncCompletionClient extends BaseClient {
               driverOperationLimit: this.driverOperationLimit,
             })
           );
+          await encodeExternalStorageReferences(req, walkRespondActivityTaskCanceledByIdRequest, this.dataConverter, {
+            initialContext: context,
+          });
         }
         await this.workflowService.respondActivityTaskCanceledById(req);
       }
@@ -428,11 +442,8 @@ export class AsyncCompletionClient extends BaseClient {
     details?: unknown,
     options?: AsyncCompletionOperationOptions
   ): Promise<void> {
-    const payloads = await encodeToPayloadsWithContext(
-      this.dataConverter,
-      this.serializationContextFor(taskTokenOrFullActivityId, options),
-      [details]
-    );
+    const context = this.serializationContextFor(taskTokenOrFullActivityId, options);
+    const payloads = await encodeToPayloadsWithContext(this.dataConverter, context, [details]);
     let cancelRequested = false;
     let paused = false;
     let reset = false;
@@ -457,6 +468,9 @@ export class AsyncCompletionClient extends BaseClient {
               driverOperationLimit: this.driverOperationLimit,
             })
           );
+          await encodeExternalStorageReferences(req, walkRecordActivityTaskHeartbeatRequest, this.dataConverter, {
+            initialContext: context,
+          });
         }
         const response = await this.workflowService.recordActivityTaskHeartbeat(req);
         cancelRequested = !!response.cancelRequested;
@@ -481,6 +495,9 @@ export class AsyncCompletionClient extends BaseClient {
               driverOperationLimit: this.driverOperationLimit,
             })
           );
+          await encodeExternalStorageReferences(req, walkRecordActivityTaskHeartbeatByIdRequest, this.dataConverter, {
+            initialContext: context,
+          });
         }
         const response = await this.workflowService.recordActivityTaskHeartbeatById(req);
         cancelRequested = !!response.cancelRequested;

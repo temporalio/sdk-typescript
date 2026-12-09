@@ -5,8 +5,15 @@ import { randomUUID } from 'node:crypto';
 import type { ExecutionContext } from 'ava';
 import type { ConnectionLike } from '@temporalio/client';
 import { Client, InMemoryPayloadCache } from '@temporalio/client';
-import { ExternalStorage, type StorageDriverTargetInfo } from '@temporalio/common';
-import { decodeReferencePayload, isReferencePayload } from '@temporalio/common/internal/internal-non-workflow';
+import type { Payload, PayloadCodec, SerializationContext } from '@temporalio/common';
+import { ExternalStorage, METADATA_ENCODING_KEY, type StorageDriverTargetInfo } from '@temporalio/common';
+import { decode, encode } from '@temporalio/common/encoding';
+import {
+  decodeReferencePayload,
+  hasReferenceMarker,
+  isReferencePayload,
+  setExternalStorageReferenceEncoding,
+} from '@temporalio/common/internal/internal-non-workflow';
 import { temporal } from '@temporalio/proto';
 import { waitUntil } from '@temporalio/test-helpers';
 import * as activities from './activities';
@@ -766,4 +773,137 @@ test('Worker.client disables payload caching when the Worker does', async (t) =>
 
   t.is(worker.client?.options.payloadCache, false);
   await worker.runUntil(Promise.resolve());
+});
+
+const WRAPPED_ENCODING = 'binary/wrapped';
+
+/** Wraps each payload in another, recording the context each External Storage reference is encoded with. */
+class ReferenceRecordingCodec implements PayloadCodec {
+  readonly referenceContexts = new Map<string, SerializationContext | undefined>();
+
+  async encode(payloads: Payload[], context?: SerializationContext): Promise<Payload[]> {
+    return payloads.map((payload) => {
+      if (isReferencePayload(payload)) this.referenceContexts.set(decode(payload.data!), context);
+      return {
+        metadata: { [METADATA_ENCODING_KEY]: encode(WRAPPED_ENCODING) },
+        data: temporal.api.common.v1.Payload.encode(payload).finish(),
+      };
+    });
+  }
+
+  async decode(payloads: Payload[]): Promise<Payload[]> {
+    return payloads.map((payload) => {
+      const encoding = payload.metadata?.[METADATA_ENCODING_KEY];
+      if (encoding == null || decode(encoding) !== WRAPPED_ENCODING) return payload;
+      const message = temporal.api.common.v1.Payload.decode(payload.data!);
+      return {
+        metadata: Object.fromEntries(Object.entries(message.metadata).map(([k, v]) => [k, new Uint8Array(v)])),
+        data: new Uint8Array(message.data),
+      };
+    });
+  }
+
+  /** The context that the reference in `payload`, an encoded reference from history, was encoded with. */
+  async contextOf(t: ExecutionContext, payload: Payload | null | undefined): Promise<SerializationContext | undefined> {
+    if (payload == null) throw new Error('expected a payload');
+    t.true(hasReferenceMarker(payload), 'a reference in history should be marked');
+    t.false(isReferencePayload(payload), 'a reference in history should be encoded');
+    const [reference] = await this.decode([payload]);
+    t.true(isReferencePayload(reference!));
+    const key = decode(reference!.data!);
+    t.true(this.referenceContexts.has(key), 'the codec should have encoded the reference');
+    return this.referenceContexts.get(key);
+  }
+}
+
+function encodingReferences(externalStorage: ExternalStorage): ExternalStorage {
+  setExternalStorageReferenceEncoding(externalStorage, true);
+  return externalStorage;
+}
+
+test('the client and the Worker encode the references they write with the workflow context', async (t) => {
+  const { createWorker, taskQueue } = helpers(t);
+  const codec = new ReferenceRecordingCodec();
+  const externalStorage = encodingReferences(
+    new ExternalStorage({ drivers: [makeFakeDriver()], payloadSizeThreshold: 1024 })
+  );
+  const dataConverter = { externalStorage, payloadCodecs: [codec] };
+  const data = new Uint8Array(4096).fill(5);
+
+  const worker = await createWorker({ dataConverter, payloadCache: false });
+  const client = new Client({
+    connection: t.context.env.connection,
+    namespace: t.context.env.client.options.namespace,
+    dataConverter,
+    payloadCache: false,
+  });
+  const workflowId = randomUUID();
+  const handle = await client.workflow.start(externalStorageEcho, { taskQueue, workflowId, args: [data] });
+  t.deepEqual(await worker.runUntil(handle.result()), data);
+
+  const workflowContext: SerializationContext = {
+    type: 'workflow',
+    namespace: t.context.env.client.options.namespace,
+    workflowId,
+  };
+  const { events } = await t.context.env.client.workflow.getHandle(workflowId).fetchHistory();
+  const startArg = events?.find((e) => e.workflowExecutionStartedEventAttributes)
+    ?.workflowExecutionStartedEventAttributes?.input?.payloads?.[0];
+  t.deepEqual(await codec.contextOf(t, startArg), workflowContext);
+  const result = events?.find((e) => e.workflowExecutionCompletedEventAttributes)
+    ?.workflowExecutionCompletedEventAttributes?.result?.payloads?.[0];
+  t.deepEqual(await codec.contextOf(t, result), workflowContext);
+});
+
+test('the Worker encodes activity input and result references with the activity context', async (t) => {
+  const { createWorker, taskQueue } = helpers(t);
+  const codec = new ReferenceRecordingCodec();
+  const externalStorage = encodingReferences(
+    new ExternalStorage({ drivers: [makeFakeDriver()], payloadSizeThreshold: 1024 })
+  );
+  const dataConverter = { externalStorage, payloadCodecs: [codec] };
+  const worker = await createWorker({ activities, dataConverter, payloadCache: false });
+  const client = new Client({
+    connection: t.context.env.connection,
+    namespace: t.context.env.client.options.namespace,
+    dataConverter,
+    payloadCache: false,
+  });
+
+  const inputHandle = await client.workflow.start(externalStorageActivityInputOffload, {
+    taskQueue,
+    workflowId: randomUUID(),
+    args: [4096],
+  });
+  const resultHandle = await client.workflow.start(externalStorageOffload, {
+    taskQueue,
+    workflowId: randomUUID(),
+    args: [4096],
+  });
+  await worker.runUntil(Promise.all([inputHandle.result(), resultHandle.result()]));
+
+  const activityContextOf = async (workflowId: string) => {
+    const { events } = await t.context.env.client.workflow.getHandle(workflowId).fetchHistory();
+    const scheduled = events?.find((e) => e.activityTaskScheduledEventAttributes)?.activityTaskScheduledEventAttributes;
+    return {
+      events,
+      context: {
+        type: 'activity',
+        namespace: t.context.env.client.options.namespace,
+        workflowId,
+        activityId: scheduled?.activityId ?? undefined,
+        isLocal: false,
+      } satisfies SerializationContext,
+    };
+  };
+
+  const input = await activityContextOf(inputHandle.workflowId);
+  const inputArg = input.events?.find((e) => e.activityTaskScheduledEventAttributes)
+    ?.activityTaskScheduledEventAttributes?.input?.payloads?.[0];
+  t.like(await codec.contextOf(t, inputArg), input.context);
+
+  const output = await activityContextOf(resultHandle.workflowId);
+  const activityResult = output.events?.find((e) => e.activityTaskCompletedEventAttributes)
+    ?.activityTaskCompletedEventAttributes?.result?.payloads?.[0];
+  t.like(await codec.contextOf(t, activityResult), output.context);
 });

@@ -37,6 +37,7 @@ import {
   decodeFromPayloadsAtIndex,
   decodeExternalStorageReferences,
   decodeOptionalFailureToOptionalError,
+  encodeExternalStorageReferences,
   encodeToPayloadsWithContext,
   encodeUserMetadata,
   externalStorageRetrieveVisitOptions,
@@ -361,6 +362,14 @@ export class ActivityClient extends AsyncCompletionClient implements TypedActivi
             payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(req, walkStartActivityExecutionRequest, this.dataConverter, {
+          initialContext: {
+            type: 'activity',
+            namespace: this.options.namespace,
+            activityId: input.options.id,
+            isLocal: false,
+          },
+        });
       }
       const resp = await this.workflowService.startActivityExecution(req);
 

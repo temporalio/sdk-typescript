@@ -5,7 +5,7 @@ import { ExternalStorageReferenceError, ValueError } from '../errors';
 import type { Payload } from '../interfaces';
 import { ProtobufJsonPayloadConverter } from '../converter/protobuf-payload-converters';
 import { encodingTypes, METADATA_ENCODING_KEY, METADATA_MESSAGE_TYPE_KEY } from '../converter/types';
-import type { StorageDriverClaim } from '../converter/extstore';
+import type { ExternalStorage, StorageDriverClaim } from '../converter/extstore';
 
 const ExternalStorageReferenceProto = proto.temporal.api.sdk.v1.ExternalStorageReference;
 const PayloadProto = proto.temporal.api.common.v1.Payload;
@@ -31,6 +31,46 @@ const EXTSTORE_REFERENCE_MARKER_VALUE = 'true';
  */
 export function hasReferenceMarker(payload: Payload): boolean {
   return readMetadataString(payload, EXTSTORE_REFERENCE_MARKER_KEY) === EXTSTORE_REFERENCE_MARKER_VALUE;
+}
+
+/**
+ * Returns a copy of `payload` marked as an External Storage reference.
+ *
+ * @internal
+ * @experimental
+ */
+export function markReferencePayload(payload: Payload): Payload {
+  return {
+    ...payload,
+    metadata: { ...payload.metadata, [EXTSTORE_REFERENCE_MARKER_KEY]: encode(EXTSTORE_REFERENCE_MARKER_VALUE) },
+  };
+}
+
+const referenceEncodingStorages = new WeakSet<ExternalStorage>();
+
+/**
+ * Turns on or off the payload codec encoding of the references written with `externalStorage`. Off
+ * by default, because an SDK release that predates encoded references cannot read them.
+ *
+ * @internal
+ * @experimental
+ */
+export function setExternalStorageReferenceEncoding(externalStorage: ExternalStorage, enabled: boolean): void {
+  if (enabled) {
+    referenceEncodingStorages.add(externalStorage);
+  } else {
+    referenceEncodingStorages.delete(externalStorage);
+  }
+}
+
+/**
+ * Whether the references written with `externalStorage` are encoded with the payload codec.
+ *
+ * @internal
+ * @experimental
+ */
+export function encodesExternalStorageReferences(externalStorage: ExternalStorage | undefined): boolean {
+  return externalStorage !== undefined && referenceEncodingStorages.has(externalStorage);
 }
 
 /**
