@@ -447,7 +447,7 @@ test('notification conversion uses the configured payload converter and serializ
   t.is(decoded, 2);
 });
 
-test('notification request rejects a missing result or missing source context', (t) => {
+test('notification request rejects a missing result and accepts a missing source context', (t) => {
   const value = defaultPayloadConverter.toPayload('value');
   t.throws(
     () =>
@@ -456,12 +456,11 @@ test('notification request rejects a missing result or missing source context', 
       ),
     { message: 'missing required field OnCompleteRequest.result' }
   );
-  t.throws(
-    () =>
-      withSystemNexusPayloadConversion(defaultDataConverter, context, () =>
-        onCompleteRequestTransferTypeConverter.fromTransferType(Request.create({ success: value }))
-      ),
-    { message: 'missing required field OnCompleteRequest.sourceContext' }
+  t.deepEqual(
+    withSystemNexusPayloadConversion(defaultDataConverter, context, () =>
+      onCompleteRequestTransferTypeConverter.fromTransferType(Request.create({ success: value }))
+    ),
+    { result: { tag: 'success', value: 'value' }, sourceContext: undefined }
   );
 });
 

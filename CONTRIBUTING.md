@@ -227,7 +227,7 @@ release with its `advanced` feature using an up-to-date stable Rust toolchain (t
 toolchain cannot compile it), and ensure `protoc` is on your `PATH`:
 
 ```sh
-cargo +stable install nexgen --version '=0.2.13' --locked --features advanced
+cargo +stable install nexgen --version '=0.2.15' --locked --features advanced
 pnpm --filter @temporalio/workflow run gen:system-nexus
 ```
 

@@ -10,8 +10,9 @@ Part of [Temporal](https://temporal.io)'s [TypeScript SDK](https://docs.temporal
 
 ## FIPS (experimental)
 
-Prebuilt binaries are not FIPS-validated. To use [AWS-LC's FIPS module](https://github.com/aws/aws-lc-rs#fips)
-for bridge TLS, build from source with `--fips` or `TEMPORALIO_FIPS=1`:
+Prebuilt binaries use the standard [AWS-LC](https://github.com/aws/aws-lc-rs) module, which is
+not FIPS-validated. To use AWS-LC's FIPS 140-3 module for bridge TLS, build from source with
+`--fips` or `TEMPORALIO_FIPS=1`:
 
 ```sh
 pnpm --filter @temporalio/core-bridge run build-rust-release --fips
