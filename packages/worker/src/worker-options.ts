@@ -18,7 +18,12 @@ import type { LoggerSinks, WorkflowInfo } from '@temporalio/workflow';
 import type { Context } from '@temporalio/activity';
 import type { native } from '@temporalio/core-bridge';
 import { throwIfReservedName } from '@temporalio/common/internal/internal-workflow';
-import { withNexusActivityLinking, withNexusWorkflowSerializationContext } from '@temporalio/nexus/internal';
+import type { TemporalServiceHandler } from '@temporalio/nexus';
+import {
+  compileTemporalServiceHandler,
+  withNexusActivityLinking,
+  withNexusWorkflowSerializationContext,
+} from '@temporalio/nexus/internal';
 import { ActivityInboundLogInterceptor } from './activity-log-interceptor';
 import type { NativeConnection } from './connection';
 import type { CompiledWorkerInterceptors, WorkerInterceptors } from './interceptors';
@@ -130,10 +135,9 @@ export interface WorkerOptions {
   patchActivationCallback?: PatchActivationCallback;
 
   /**
-   * An array of Nexus services
-   *
+   * Nexus service handlers created by `nexus-rpc` or `@temporalio/nexus`.
    */
-  nexusServices?: nexus.ServiceHandler<any>[];
+  nexusServices?: (nexus.ServiceHandler<any> | TemporalServiceHandler<any>)[];
 
   /**
    * Path to look up workflows in, any function exported in this path will be registered as a Workflows in this Worker.
@@ -1216,7 +1220,7 @@ function nexusServiceHandlersFromOptions(opts: WorkerOptions): Map<string, nexus
     if (services.has(name)) {
       throw new TypeError(`Duplicate registration of nexus service '${name}'`);
     }
-    services.set(name, s);
+    services.set(name, 'getOperationHandler' in s ? s : compileTemporalServiceHandler(s));
   }
   return services;
 }

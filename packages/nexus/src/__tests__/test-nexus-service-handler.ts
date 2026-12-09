@@ -1,6 +1,6 @@
 import test from 'ava';
 import * as nexus from 'nexus-rpc';
-import { serviceHandler } from '../service-handler';
+import { serviceHandler, type TemporalServiceHandler } from '../service-handler';
 import { TemporalOperationHandler, TemporalOperationResult, type TemporalNexusClient } from '../workflow-helpers';
 
 test('serviceHandler checks function types against the service contract', (t) => {
@@ -11,7 +11,7 @@ test('serviceHandler checks function types against the service contract', (t) =>
   const notify = new TemporalOperationHandler<void, void>({ async start() {} });
 
   function _assertions() {
-    const _registered: nexus.ServiceHandler<typeof definition.operations> = serviceHandler(definition, {
+    const registered = serviceHandler(definition, {
       count: async (client, input) => {
         const _client: TemporalNexusClient = client;
         // @ts-expect-error - The operation input has only a languages field.
@@ -20,6 +20,9 @@ test('serviceHandler checks function types against the service contract', (t) =>
       },
       notify: async () => {},
     });
+    const _registration: TemporalServiceHandler<typeof definition.operations> = registered;
+    // @ts-expect-error - The Worker compiles Temporal service handlers at registration.
+    const _compiled: nexus.ServiceHandler<typeof definition.operations> = registered;
 
     serviceHandler(definition, {
       // @ts-expect-error - The service operation takes an object, not a string.
@@ -34,6 +37,11 @@ test('serviceHandler checks function types against the service contract', (t) =>
     serviceHandler(definition, {
       // @ts-expect-error - An explicit result must also use the declared output type.
       count: async () => TemporalOperationResult.sync('wrong output type'),
+      notify,
+    });
+    serviceHandler(definition, {
+      // @ts-expect-error - Raw Nexus RPC handlers are registered through nexus-rpc's serviceHandler.
+      count: { start: async () => nexus.HandlerStartOperationResult.sync(1), cancel: async () => {} },
       notify,
     });
   }
