@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { globSync } from 'glob';
 import semver from 'semver';
 import { changelogToolFor } from './changelog.ts';
+import { isReleaseVersion } from './version.ts';
 import { pnpm, run } from '../utils.ts';
 
 const repoRoot = resolve(import.meta.dirname, '../..');
@@ -92,14 +93,8 @@ function parseArguments(args = process.argv.slice(2)) {
 }
 
 export function parseVersion(version: string): semver.SemVer {
-  const parsed = semver.parse(version);
-  const [id, n] = parsed?.prerelease ?? [];
-  const release =
-    parsed !== null &&
-    parsed.version === version &&
-    parsed.build.length === 0 &&
-    (parsed.prerelease.length === 0 || (parsed.prerelease.length === 2 && id === 'rc' && typeof n === 'number'));
-  if (!parsed || !release) {
+  const parsed = isReleaseVersion(version) ? semver.parse(version) : null;
+  if (!parsed) {
     throw new Error('Expected the next minor or patch, or an rc of one, such as 1.28.0 or 1.27.1-rc.1');
   }
   return parsed;

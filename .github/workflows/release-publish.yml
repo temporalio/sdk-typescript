@@ -4,17 +4,15 @@ on:
   release:
     types: [published]
 
-permissions:
-  contents: read
-  # The trusted publisher for this workflow must allow `npm stage publish` only.
-  # A short-lived token cannot create a package that does not exist yet, and it cannot run `npm stage list`.
-  id-token: write
+# No job gets write access by default. Each job below sets only what it needs.
+permissions: {}
 
 jobs:
-  publish:
-    name: Publish to npm
+  check:
+    name: Check the release
     runs-on: ubuntu-latest
-    environment: npm-release
+    permissions:
+      contents: read
     defaults:
       run:
         shell: bash
@@ -25,6 +23,7 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
           submodules: recursive
+          persist-credentials: false
 
       - uses: ./.github/actions/setup-node-deps
         with:
@@ -33,6 +32,34 @@ jobs:
 
       - name: Require this commit on main or its release branch
         run: pnpm release:check-publish
+
+  stage:
+    name: Stage to npm
+    needs: check
+    runs-on: ubuntu-latest
+    # The trusted publisher for this workflow must allow `npm stage publish` only. The OIDC subject
+    # names this environment, not this job, so the trusted publisher still matches.
+    environment: npm-release
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # This job installs nothing. It runs one script that imports only Node built-ins and
+      # scripts/release/version.ts, so the token is never next to a dependency tree.
+      - name: Checkout the release
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
+        with:
+          node-version: '24'
+          # This job holds the publish credentials, so it must not restore a cache that another run could have poisoned.
+          package-manager-cache: false
 
       - name: Download the release tarballs
         env:
@@ -43,19 +70,42 @@ jobs:
           gh release download "$GITHUB_REF_NAME" --pattern '*.tgz' --dir tarballs
 
       - name: Stage missing packages
-        id: publish
         env:
           # Stage-only granular token. Lists staged versions, and creates a package that has never been published.
           # Existing packages are staged with the trusted publisher, so this token is not their publish credential.
           NPM_STAGE_TOKEN: ${{ secrets.NPM_STAGE_TOKEN }}
-        run: pnpm release:publish --tarball-dir tarballs
+        run: node scripts/release/publish-packages.ts --tarball-dir tarballs
+
+  smoke:
+    name: Smoke test the published packages
+    needs: stage
+    runs-on: ubuntu-latest
+    # The tests install from npm, and a staged version cannot be installed until a maintainer approves it.
+    # The job sets up, then waits for the approval. Re-run it if the wait runs out.
+    timeout-minutes: 300
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout the release
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-node-deps
+        with:
+          node-version: '24'
+          platform: linux-x64
 
       - name: Install Temporal CLI
-        if: steps.publish.outputs.staged != 'true'
         uses: temporalio/setup-temporal@1059a504f87e7fa2f385e3fa40d1aa7e62f1c6ca # v0
 
       - name: Run Temporal CLI
-        if: steps.publish.outputs.staged != 'true'
         working-directory: ${{ runner.temp }}
         run: |
           temporal server start-dev \
@@ -74,14 +124,12 @@ jobs:
             --dynamic-config-value frontend.enableCancelWorkerPollsOnShutdown=false &
 
       - name: Build the end-to-end tests
-        if: steps.publish.outputs.staged != 'true'
         run: pnpm --filter @temporalio/test-e2e run build
 
       - name: Smoke test the published packages
-        if: steps.publish.outputs.staged != 'true'
         run: |
           version=$(node -p 'require("./packages/common/package.json").version')
-          pnpm --filter @temporalio/test-e2e run test:e2e --sdk-version "$version"
+          pnpm --filter @temporalio/test-e2e run test:e2e --sdk-version "$version" --publish-timeout 240
         env:
           NODE_OPTIONS: --max-old-space-size=4096
           TEMPORAL_ADDRESS: ${{ vars.TEMPORAL_CLIENT_NAMESPACE }}.tmprl.cloud:7233

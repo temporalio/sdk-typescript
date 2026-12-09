@@ -1,13 +1,11 @@
-import { mkdtempSync, writeFileSync, appendFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { SpawnSyncOptions } from 'node:child_process';
-import semver from 'semver';
 import { pathToFileURL } from 'node:url';
-import { tarballsIn } from './pack-packages.ts';
-import { parseVersion } from './prepare-release.ts';
 import { ChildProcessError, run } from '../utils.ts';
+import { distTagFor, isReleaseVersion } from './version.ts';
 
 const repoRoot = resolve(import.meta.dirname, '../..');
 const attempts = 3;
@@ -23,13 +21,9 @@ function main(): void {
     if (staged) waiting.push(staged);
   }
 
-  const installable = waiting.length === 0;
-  if (process.env.GITHUB_OUTPUT) {
-    appendFileSync(process.env.GITHUB_OUTPUT, `staged=${installable ? 'false' : 'true'}\n`);
-  }
-  if (!installable) {
+  if (waiting.length > 0) {
     console.log(
-      `::warning::Staged ${waiting.join(', ')}. Approve each version on npm with 2FA, then re-run this workflow. A staged version cannot be installed, so the smoke test runs only after approval.`
+      `::warning::Staged ${waiting.join(', ')}. Approve each version on npm with 2FA. The smoke test waits for the approval.`
     );
   }
 }
@@ -91,7 +85,8 @@ export function stageDecision(
 function publishTarball(tarball: string): string | undefined {
   const manifest = JSON.parse(run`tar -xOf ${tarball} package/package.json`) as { name: string; version: string };
   const { name, version } = manifest;
-  const tag = distTag(parseVersion(version));
+  if (!isReleaseVersion(version)) throw new Error(`${name} is at ${version}, which is not a release version`);
+  const tag = distTagFor(version);
   const published = publishedVersions(name);
   if (published?.includes(version)) {
     console.log(`${name}@${version} is already published`);
@@ -116,11 +111,6 @@ function publishTarball(tarball: string): string | undefined {
       run`sleep 10`;
     }
   }
-}
-
-/** `latest` for a stable version, otherwise `rc`. */
-function distTag(version: semver.SemVer): string {
-  return version.prerelease.length === 0 ? 'latest' : 'rc';
 }
 
 /** npm on PATH. Windows invokes `npm.cmd`. */
@@ -165,6 +155,13 @@ function stagedVersions(name: string): string[] {
     if (typeof item !== 'object' || item === null || !('version' in item)) return [];
     return typeof item.version === 'string' ? [item.version] : [];
   });
+}
+
+/** Full paths of the `.tgz` files in `dir`. Listed directly so this file imports nothing that needs installing. */
+function tarballsIn(dir: string): string[] {
+  return readdirSync(dir)
+    .filter((name) => name.endsWith('.tgz'))
+    .map((name) => join(dir, name));
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -12,11 +12,14 @@ const packageRoot = resolve(import.meta.dirname, '..');
 const repoRoot = resolve(packageRoot, '..', '..');
 const npm = shell ? 'npm.cmd' : 'npm';
 
-const publishTimeoutMs = 10 * 60_000;
-const publishPollIntervalMs = 15_000;
+const defaultPublishTimeoutMinutes = 10;
+const sentinelPackage = '@temporalio/common';
+const sentinelPollIntervalMs = 2 * 60_000;
+const restPollIntervalMs = 15_000;
+const restTimeoutMs = 2 * 60_000;
 
 async function main(): Promise<void> {
-  const { tarballDir, sdkVersion, match } = parseArguments();
+  const { tarballDir, sdkVersion, publishTimeoutMs, match } = parseArguments();
   const workdir = mkdtempSync(join(tmpdir(), 'temporal-test-e2e-'));
   // The registry runs in this process, so the tests must not block the event loop.
   const runTests = (env: NodeJS.ProcessEnv) =>
@@ -36,7 +39,7 @@ async function main(): Promise<void> {
         await runTests({ NPM_CONFIG_USERCONFIG: file, TEMPORAL_E2E_SDK_VERSION: sdkVersion ?? workspaceVersion() });
       });
     } else {
-      const version = await waitForPublishedVersion(sdkVersion ?? workspaceVersion());
+      const version = await waitForPublishedVersion(sdkVersion ?? workspaceVersion(), publishTimeoutMs);
       await runTests({ TEMPORAL_E2E_SDK_VERSION: version });
     }
   } finally {
@@ -65,8 +68,10 @@ is skipped otherwise. TEMPORAL_TASK_QUEUE optionally sets its task queue.
 Options:
   --tarball-dir <dir>      Install the packages from the tarballs in <dir>
   --sdk-version <version>  Version of the packages to test; with no --tarball-dir, a version or dist-tag
-                           on the npm registry, waiting up to ${publishTimeoutMs / 60_000} minutes for all packages
-                           to be published (default: the workspace version)
+                           on the npm registry (default: the workspace version)
+  --publish-timeout <min>  Minutes to wait for ${sentinelPackage} to be published, checking every
+                           ${sentinelPollIntervalMs / 60_000} minutes; the other packages must follow within
+                           ${restTimeoutMs / 60_000} more (default: ${defaultPublishTimeoutMinutes})
   --match <pattern>        Only run the tests whose title matches <pattern> (repeatable; see \`ava --match\`)
   -h, --help               Show this help
 
@@ -80,6 +85,7 @@ function parseArguments(args = process.argv.slice(2)) {
       options: {
         'tarball-dir': { type: 'string' },
         'sdk-version': { type: 'string' },
+        'publish-timeout': { type: 'string' },
         match: { type: 'string', multiple: true },
         help: { type: 'boolean', short: 'h' },
       },
@@ -89,9 +95,13 @@ function parseArguments(args = process.argv.slice(2)) {
       process.exit(0);
     }
 
+    const publishTimeoutMinutes = Number(values['publish-timeout'] ?? defaultPublishTimeoutMinutes);
+    if (!(publishTimeoutMinutes > 0)) throw new Error('--publish-timeout must be a positive number of minutes');
+
     return {
       tarballDir: values['tarball-dir'] && resolve(values['tarball-dir']),
       sdkVersion: values['sdk-version'],
+      publishTimeoutMs: publishTimeoutMinutes * 60_000,
       match: values.match ?? [],
     };
   } catch (e) {
@@ -136,28 +146,44 @@ async function publishTarballs(tarballDir: string, npmConfig: string): Promise<v
 }
 
 /**
- * Resolves `spec` (a version or dist-tag) to a version of `@temporalio/create` on the npm registry, then waits
- * until every publishable package is available at that version.
+ * Resolves `spec` (a version or dist-tag) to a version of `@temporalio/common` on the npm registry, then checks
+ * that every publishable package is available at that version.
+ *
+ * Approving the staged versions takes a maintainer as long as it takes, so this polls one package at a low rate
+ * for up to `timeoutMs`. The packages are approved together, so once that one appears the others are expected
+ * within `restTimeoutMs`.
  */
-async function waitForPublishedVersion(spec: string): Promise<string> {
-  const names = publishablePackages(repoRoot).map(({ name }) => name);
-  const deadline = Date.now() + publishTimeoutMs;
-  let version: string | undefined;
+async function waitForPublishedVersion(spec: string, timeoutMs: number): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  let version = npmViewVersion(`${sentinelPackage}@${spec}`);
+  while (version === undefined) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      throw new Error(`${sentinelPackage}@${spec} is not on the npm registry after ${timeoutMs / 60_000} minutes`);
+    }
+    console.log(`Waiting for ${sentinelPackage}@${spec}`);
+    // The last check lands on the deadline, not up to one interval after it.
+    await sleep(Math.min(sentinelPollIntervalMs, remainingMs));
+    version = npmViewVersion(`${sentinelPackage}@${spec}`);
+  }
+
+  const names = publishablePackages(repoRoot)
+    .map(({ name }) => name)
+    .filter((name) => name !== sentinelPackage);
+  const restDeadline = Date.now() + restTimeoutMs;
   for (;;) {
-    version ??= npmViewVersion(`@temporalio/create@${spec}`);
-    const missing =
-      version === undefined
-        ? [`@temporalio/create@${spec}`]
-        : names.filter((name) => npmViewVersion(`${name}@${version}`) !== version).map((name) => `${name}@${version}`);
+    const missing = names.filter((name) => npmViewVersion(`${name}@${version}`) !== version);
     if (missing.length === 0) {
       console.log(`Testing version ${version} from the npm registry`);
-      return version!;
+      return version;
     }
-    if (Date.now() > deadline) {
-      throw new Error(`Not on the npm registry after ${publishTimeoutMs / 60_000} minutes: ${missing.join(', ')}`);
+    if (Date.now() > restDeadline) {
+      throw new Error(
+        `${sentinelPackage}@${version} is on the npm registry, but not after ${restTimeoutMs / 60_000} more minutes: ${missing.map((name) => `${name}@${version}`).join(', ')}`
+      );
     }
-    console.log(`Waiting for ${missing.join(', ')}`);
-    await sleep(publishPollIntervalMs);
+    console.log(`Waiting for ${missing.map((name) => `${name}@${version}`).join(', ')}`);
+    await sleep(restPollIntervalMs);
   }
 }
 
