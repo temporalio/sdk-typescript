@@ -146,8 +146,10 @@ workflow allows stage publish only. A package that has never been published is
 created with the stage-only `NPM_STAGE_TOKEN`, because a trusted publisher can be
 attached only after the package exists; after the first approval, attach it for
 `release-publish.yml` and the `npm-release` environment. The smoke test installs
-from npm, so it runs when the workflow is re-run after approval. `npm view` does
-not list a staged version; a rerun checks `npm stage list`.
+from npm, so after staging it waits up to four hours for the approval, then tests
+the released packages. If the wait runs out, approve the versions and re-run the
+failed job. `npm view` does not list a staged version; a rerun of the whole
+workflow checks `npm stage list`.
 
 ## Things to Avoid
 
