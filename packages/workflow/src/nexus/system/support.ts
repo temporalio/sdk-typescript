@@ -70,6 +70,18 @@ export function signalWithStartWorkflowSerializationContext(
   };
 }
 
+/** Destination workflow for external storage of signal-with-start payloads. Run ID stays unset. */
+export function signalWithStartWorkflowStorageTarget(
+  request: SignalWithStartWorkflowRequest
+): common.StorageDriverTargetInfo {
+  return {
+    kind: 'workflow',
+    namespace: request.namespace ?? workflowInfo().namespace,
+    id: request.id,
+    type: workflowFunctionName(request.workflow),
+  };
+}
+
 export function payloadFromProto(payload: temporal.api.common.v1.IPayload): common.Payload {
   return payload;
 }
