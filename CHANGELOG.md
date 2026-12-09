@@ -1,5 +1,42 @@
 # Changelog
 
+## [1.28.0] - 2026-12-09
+
+### Added
+
+- **Experimental**: Workers and clients can now read External Storage reference payloads that are encoded with the configured payload codecs and marked with `__temporal_external_storage_reference` metadata, including references in headers whether or not `codecHeaders` is set.
+
+### Changed
+
+- **Experimental**: `ExternalStorage.concurrency.maxDriverOperations` now applies to each client and each worker separately, instead of being shared by every client and worker that uses the same `ExternalStorage` instance.
+
+- Core: TLS now uses AWS-LC and prefers `X25519MLKEM768` hybrid post-quantum key exchange, with classical fallback for compatibility. Building an SDK's native bridge from source requires a native C/C++ toolchain; prebuilt SDK packages do not require these build tools.
+- Core: The error logged when worker shutdown times out waiting for slots to be released now names the task queue and how many workflow, activity, and local activity slots were still held.
+- Core: New Core workflow compatibility flags become eligible for automatic adoption at their target Core release, normally the next minor release after introduction. Patch releases do not advance eligibility. New flags are recorded only when a workflow adopts the behavior they control. Build-time opt-ins still apply, and replay honors flags already recorded in history.
+
+- **Experimental**: Workflow and Activity tasks that fail because of an external storage error now report the `EXTERNAL_STORAGE_FAILURE` task failure cause and are counted with `failure_reason="ExternalStorageError"`, instead of `WorkflowError` or `ActivityError`.
+- **Experimental**: An error thrown by an `ExternalStorage` `driverSelector` is now wrapped in the new `ExternalStorageDriverSelectorError`, so it is reported as an external storage failure.
+
+### :boom: Breaking Changes
+
+- The deprecated `@temporalio/ai-sdk` and `@temporalio/google-adk-agents` compatibility packages are no longer shipped with the TypeScript SDK. Replace them in your dependencies and imports with `@temporalio/vercel-ai-sdk` and `@temporalio/google-adk`, respectively, from [temporalio/ai-integrations](https://github.com/temporalio/ai-integrations/tree/main/typescript).
+
+### Fixed
+
+- Core: Task polls now measure the 60-second grace for non-retryable errors from the first such error, not from the start of the poll. An error ending a long poll no longer stops the worker at once.
+- Core: A failed History fetch for an uncached legacy query no longer sends its token to the Workflow Task failure RPC, which the server rejects.
+- Core: Avoid an extra task poll when shutdown races with a task slot becoming available.
+- Core: Replayed Local Activity timeouts now report an Activity failure with the timeout as its cause, matching live execution.
+- Core: A cancellation request for an already terminated Child Workflow no longer fails the parent Workflow Task.
+- Core: Canceling an external Workflow Signal whose delivery has already failed no longer fails the sending Workflow Task.
+- Core: With `WorkflowErrorType::Nondeterminism` in `workflow_failure_errors`, a workflow that lang fails for nondeterminism during replay now fails once, with lang's failure, and the completion has only that `FailWorkflowExecution` command. Previously, the next event in history could replace that failure with a nondeterminism error from Core, or add a second terminal command after it, which the server refused, so the workflow task timed out and later attempts failed it without failing the workflow. A nondeterminism error that Core finds during replay no longer sends lang's commands of the replayed task, such as its `CompleteWorkflowExecution`, next to Core's fail command.
+- Core: When configured to fail workflows on nondeterminism, report the failure even if replay still needs more history pages.
+- Core: Calling into a worker after its shutdown has been finalized, such as completing or heartbeating an activity that finishes late, now returns an error instead of aborting the process.
+- Core: Workflow task heartbeats sent while a Local Activity runs now report the Workflow's versioning behavior instead of the worker's default. Previously, a Pinned Workflow on a worker defaulting to Auto-Upgrade could be moved to a new Worker Deployment Version and fail with a nondeterminism error.
+- Core: Cancelling a child workflow after it has continued-as-new now requests cancellation of the child's latest run rather than the original run, so the cancellation takes effect.
+
+- **Experimental**: Standalone Nexus operations started with `USE_EXISTING` now attach `completionCallbacks` to an already-running operation instead of silently dropping them.
+
 ## [1.27.0] - 2026-11-25
 
 ### Added
