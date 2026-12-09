@@ -47,6 +47,9 @@
     "directory": "contrib/external-storage-gcs-google-sdk"
   },
   "homepage": "https://github.com/temporalio/sdk-typescript/tree/main/contrib/external-storage-gcs-google-sdk",
+  "publishConfig": {
+    "access": "public"
+  },
   "files": [
     "src",
     "lib",
