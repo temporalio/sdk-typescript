@@ -614,12 +614,15 @@ test.serial('TemporalOperationHandler activity conflict failure is non-retryable
   });
 });
 
-test('Temporal service handler accepts functions alongside explicit handlers', async (t) => {
+test('Worker registers Temporal service handlers alongside Nexus RPC service handlers', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const service = nexus.service('greetingService', {
     greet: nexus.operation<string, string>(),
     greetExplicitly: nexus.operation<string, string>(),
+  });
+  const rpcService = nexus.service('farewellService', {
+    farewell: nexus.operation<string, string>(),
   });
   const worker = await createWorker({
     nexusServices: [
@@ -635,6 +638,9 @@ test('Temporal service handler accepts functions alongside explicit handlers', a
           },
         }),
       }),
+      nexus.serviceHandler(rpcService, {
+        farewell: async (_context, name) => `Goodbye, ${name}`,
+      }),
     ],
   });
 
@@ -649,6 +655,11 @@ test('Temporal service handler accepts functions alongside explicit handlers', a
     t.is(
       await client.executeOperation('greetExplicitly', 'guest', { id: randomUUID(), scheduleToCloseTimeout: '10s' }),
       'Welcome, guest'
+    );
+    const rpcClient = t.context.env.client.nexus.createServiceClient({ endpoint: endpointName, service: rpcService });
+    t.is(
+      await rpcClient.executeOperation('farewell', 'guest', { id: randomUUID(), scheduleToCloseTimeout: '10s' }),
+      'Goodbye, guest'
     );
   });
 });
