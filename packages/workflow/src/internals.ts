@@ -50,6 +50,7 @@ import {
 import type { coresdk, temporal } from '@temporalio/proto';
 import type { RNG } from './alea';
 import { alea } from './alea';
+import type { CancellationScope } from './cancellation-scope';
 import { RootCancellationScope } from './cancellation-scope';
 import { composeInterceptors } from './interceptor-composition';
 import { AsyncLocalStorage, UpdateScope } from './update-scope';
@@ -204,6 +205,14 @@ export class Activator implements ActivationHandler {
     signalWorkflow: new Map<number, Completion<void, WorkflowSerializationContext>>(),
     cancelWorkflow: new Map<number, Completion<void, WorkflowSerializationContext>>(),
   };
+
+  /**
+   * Cancellation scopes of pending timers created with the global `setTimeout`, keyed by timer seq.
+   *
+   * Kept per Activator because timer seqs restart at 1 for each run, and with `reuseV8Context`
+   * runs share the same global `setTimeout` and `clearTimeout` overrides.
+   */
+  readonly timeoutCancellationScopes = new Map<number, CancellationScope>();
 
   /** System Nexus operation metadata retained until its response is decoded. */
   readonly systemNexusOperationContexts = new Map<

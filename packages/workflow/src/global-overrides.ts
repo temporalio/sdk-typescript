@@ -66,14 +66,13 @@ export function overrideGlobals(): void {
     temporalNow.plainTimeISO = (timeZoneLike?: unknown) => getZonedDateTime(timeZoneLike).toPlainTime();
   }
 
-  const timeoutCancellationScopes = new Map<number, CancellationScope>();
-
   /**
    * @param ms sleep duration -  number of milliseconds. If given a negative number, value will be set to 1.
    */
   global.setTimeout = function (cb: (...args: any[]) => any, ms: number, ...args: any[]): number {
     ms = Math.max(1, ms);
     const activator = getActivator();
+    const { timeoutCancellationScopes } = activator;
     if (activator.hasFlag(SdkFlags.NonCancellableScopesAreShieldedFromPropagation)) {
       // Capture the sequence number that sleep will allocate
       const seq = activator.nextSeqs.timer;
@@ -112,6 +111,7 @@ export function overrideGlobals(): void {
 
   global.clearTimeout = function (handle: number): void {
     const activator = getActivator();
+    const { timeoutCancellationScopes } = activator;
     const timerScope = timeoutCancellationScopes.get(handle);
     if (timerScope) {
       timeoutCancellationScopes.delete(handle);
