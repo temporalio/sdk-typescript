@@ -628,11 +628,11 @@ export interface WorkerOptions {
    * Ordinary source-mapped error stacks and unhandled rejection reporting are unaffected.
    *
    * The V8 hook is shared by Workers executing in the same thread (for example, in `debugMode`).
-   * Only opted-in Workers capture stacks, but hook dispatch overhead remains on that thread
-   * while any opted-in Workflow creator is alive.
+   * Only Workers with collection enabled capture stacks, but hook dispatch overhead remains
+   * on that thread while any Workflow creator with collection enabled is alive.
    *
    * @experimental
-   * @default false
+   * @default true
    */
   enableStackTraceQueries?: boolean;
 
@@ -1128,7 +1128,7 @@ function addDefaultWorkerOptions(
     isolateExecutionTimeout: debugMode ? '4294967295ms' : '5s',
     workflowThreadPoolSize: reuseV8Context ? 1 : 2,
     maxCachedWorkflows: maxCachedWorkflows ?? defaultMaxCachedWorkflows,
-    enableStackTraceQueries: enableStackTraceQueries ?? false,
+    enableStackTraceQueries: enableStackTraceQueries ?? true,
     showStackTraceSources: showStackTraceSources ?? false,
     debugMode: debugMode ?? false,
     interceptors: {

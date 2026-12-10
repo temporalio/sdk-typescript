@@ -29,7 +29,7 @@ for (const reuseV8Context of [false, true]) {
               workflowId: randomUUID(),
             });
             for (const query of ['__stack_trace', '__enhanced_stack_trace']) {
-              if (enableStackTraceQueries && !isBun) {
+              if (enableStackTraceQueries !== false && !isBun) {
                 const result = await handle.query(query);
                 t.regex(JSON.stringify(result), /unblockOrCancel/);
               } else {
@@ -66,6 +66,7 @@ for (const reuseV8Context of [false, true]) {
         taskQueue: disabledQueue,
         reuseV8Context,
         debugMode: true,
+        enableStackTraceQueries: false,
       });
       await disabled.runUntil(async () => {
         const disabledHandle = await env.client.workflow.start(unblockOrCancel, {

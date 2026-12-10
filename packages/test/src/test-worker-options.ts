@@ -4,14 +4,14 @@ import { compileWorkerOptions, toNativeWorkerOptions } from '@temporalio/worker/
 import { defaultOptions } from './mock-native-worker';
 
 for (const enableStackTraceQueries of [undefined, false, true]) {
-  test(`Workflow stack capture defaults to off and preserves ${enableStackTraceQueries}`, (t) => {
+  test(`Workflow stack capture defaults to on and preserves ${enableStackTraceQueries}`, (t) => {
     const runtime = Runtime.instance();
     const compiled = compileWorkerOptions(
       { ...defaultOptions, enableStackTraceQueries },
       runtime.logger,
       runtime.metricMeter
     );
-    t.is(compiled.enableStackTraceQueries, enableStackTraceQueries ?? false);
+    t.is(compiled.enableStackTraceQueries, enableStackTraceQueries ?? true);
   });
 }
 

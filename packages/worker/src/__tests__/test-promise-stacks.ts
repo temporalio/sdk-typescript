@@ -349,7 +349,7 @@ let nextRunId = 0;
 async function createSandbox(
   t: ExecutionContext,
   Creator: Creator,
-  enabled = true,
+  enabled?: boolean,
   workflowBundle = bundle
 ): Promise<TestSandbox> {
   const creator = await Creator.create(workflowBundle, 1000, new Set(), undefined, enabled);

@@ -126,7 +126,7 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
     /** Known activity names registered on the executing worker */
     protected readonly registeredActivityNames: Set<string>,
     protected readonly patchActivationCallback?: WorkflowPatchActivationCallback,
-    protected readonly enableStackTraceQueries = false
+    protected readonly enableStackTraceQueries = true
   ) {
     if (!ReusableVMWorkflowCreator.unhandledRejectionHandlerHasBeenSet) {
       setUnhandledRejectionHandler((runId) => ReusableVMWorkflowCreator.workflowByRunId.get(runId));
@@ -278,7 +278,7 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
     isolateExecutionTimeoutMs: number,
     registeredActivityNames: Set<string>,
     patchActivationCallback?: WorkflowPatchActivationCallback,
-    enableStackTraceQueries = false
+    enableStackTraceQueries = true
   ): Promise<InstanceType<T>> {
     const script = new vm.Script(workflowBundle.code, { filename: workflowBundle.filename });
     globalHandlers.install(); // Call is idempotent

@@ -213,7 +213,7 @@ export class ThreadedVMWorkflowCreator implements WorkflowCreator {
     workflowBundle,
     isolateExecutionTimeoutMs,
     reuseV8Context,
-    enableStackTraceQueries = false,
+    enableStackTraceQueries = true,
     registeredActivityNames,
     logger,
     patchActivationCallback,

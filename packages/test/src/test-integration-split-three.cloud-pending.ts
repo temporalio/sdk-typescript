@@ -35,7 +35,7 @@ if ('promiseHooks' in v8 && !isBun) {
   test('Stack trace query returns stack that makes sense', configMacro, async (t, config) => {
     const { env, createWorkerWithDefaults } = config;
     const { executeWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
-    const worker = await createWorkerWithDefaults(t, { activities, enableStackTraceQueries: true });
+    const worker = await createWorkerWithDefaults(t, { activities });
     const rawStacks = await worker.runUntil(executeWorkflow(workflows.stackTracer));
 
     const [stack1, stack2] = rawStacks.map((r) =>
@@ -78,7 +78,7 @@ if ('promiseHooks' in v8 && !isBun) {
     const { env, createWorkerWithDefaults } = config;
 
     const { executeWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
-    const worker = await createWorkerWithDefaults(t, { activities, enableStackTraceQueries: true });
+    const worker = await createWorkerWithDefaults(t, { activities });
     const enhancedStack = await worker.runUntil(executeWorkflow(workflows.enhancedStackTracer));
 
     const stacks = enhancedStack.stacks.map((s) => ({

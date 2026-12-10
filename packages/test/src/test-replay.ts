@@ -81,7 +81,7 @@ test.serial('Replay keeps its runtime alive while another replay finishes during
   await replay;
 });
 
-for (const enableStackTraceQueries of [false, true]) {
+for (const enableStackTraceQueries of [undefined, false, true]) {
   test.serial(`replay with stack capture ${enableStackTraceQueries}`, async (t) => {
     const history = await loadHistory('cancel_fake_progress_history.bin');
     const options = { workflowBundle: t.context.bundle, enableStackTraceQueries };

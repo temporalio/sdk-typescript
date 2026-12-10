@@ -229,7 +229,7 @@ export class GlobalHandlers {
   }
 
   /**
-   * Keep the isolate-wide hook installed only while an opted-in Workflow creator needs it.
+   * Keep the isolate-wide hook installed only while a Workflow creator with capture enabled needs it.
    */
   registerPromiseHook(): () => void {
     if (this.promiseHookUsers++ === 0) this.setPromiseHook();

@@ -28,7 +28,7 @@ export class VMWorkflowCreator implements WorkflowCreator {
     protected readonly isolateExecutionTimeoutMs: number,
     protected readonly registeredActivityNames: Set<string>,
     protected readonly patchActivationCallback?: WorkflowPatchActivationCallback,
-    protected readonly enableStackTraceQueries = false
+    protected readonly enableStackTraceQueries = true
   ) {
     if (!VMWorkflowCreator.unhandledRejectionHandlerHasBeenSet) {
       setUnhandledRejectionHandler((runId) => VMWorkflowCreator.workflowByRunId.get(runId));
@@ -119,7 +119,7 @@ export class VMWorkflowCreator implements WorkflowCreator {
     isolateExecutionTimeoutMs: number,
     registeredActivityNames: Set<string>,
     patchActivationCallback?: WorkflowPatchActivationCallback,
-    enableStackTraceQueries = false
+    enableStackTraceQueries = true
   ): Promise<InstanceType<T>> {
     globalHandlers.install();
     await globalHandlers.addWorkflowBundle(workflowBundle);
