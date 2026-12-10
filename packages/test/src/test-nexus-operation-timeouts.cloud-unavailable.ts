@@ -2,7 +2,7 @@ import { setTimeout } from 'timers/promises';
 import * as nexus from 'nexus-rpc';
 import { CancelledFailure, NexusOperationFailure, TimeoutFailure, TimeoutType } from '@temporalio/common';
 import { WorkflowFailedError } from '@temporalio/client';
-import { operationInfo, TemporalOperationHandler, TemporalOperationResult } from '@temporalio/nexus';
+import { cancellationSignal, TemporalOperationHandler, TemporalOperationResult } from '@temporalio/nexus';
 import * as workflow from '@temporalio/workflow';
 import { helpers, makeTestFunction } from './helpers-integration';
 
@@ -146,18 +146,18 @@ test('the Nexus task timeout aborts the handler invocation signal', async (t) =>
       nexus.serviceHandler(invocationTimeoutService, {
         stall: new TemporalOperationHandler<void, void>({
           async start() {
-            const { cancellationSignal } = operationInfo();
-            t.false(cancellationSignal.aborted);
+            const signal = cancellationSignal();
+            t.false(signal.aborted);
             try {
-              await setTimeout(5000, undefined, { signal: cancellationSignal });
+              await setTimeout(5000, undefined, { signal });
               return TemporalOperationResult.sync(undefined);
             } catch (err) {
-              const reason: unknown = cancellationSignal.reason;
+              const reason: unknown = signal.reason;
               t.is((err as Error).cause, reason);
-              t.true(cancellationSignal.aborted);
+              t.true(signal.aborted);
               t.is(
                 reason,
-                t.throws(() => cancellationSignal.throwIfAborted())
+                t.throws(() => signal.throwIfAborted())
               );
               reportCancellation(reason);
               throw reason;
