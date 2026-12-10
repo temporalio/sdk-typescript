@@ -18,6 +18,9 @@ import { UnhandledRejectionError } from '../errors';
 import type { Workflow } from './interface';
 import type { WorkflowBundleWithSourceMapAndFilename } from './workflow-worker-thread/input';
 
+const unformattedStackTraceSymbol = Symbol('__temporal_unformatted_stack_trace');
+type UnformattedStackTraceError = Error & { [unformattedStackTraceSymbol]?: true };
+
 // Best effort to catch unhandled rejections from workflow code.
 // We crash the thread if we cannot find the culprit.
 export function setUnhandledRejectionHandler(getWorkflowByRunId: (runId: string) => BaseVMWorkflow | undefined): void {
@@ -195,7 +198,6 @@ export class GlobalHandlers {
   bundleFilenameToSourceMapConsumer = new Map<string, SourceMapConsumer>();
   origPrepareStackTrace = Error.prepareStackTrace;
   private stopPromiseHook = () => {};
-  private readonly promiseStackCaptures = new WeakSet<Error>();
   private readonly outerError = Error;
   promiseHookInstalled = false;
   installed = false;
@@ -241,15 +243,18 @@ export class GlobalHandlers {
   private overridePrepareStackTrace(): void {
     // V8 permits arbitrary return values here; only our marked captures receive raw call sites.
     // See https://v8.dev/docs/stack-trace-api#customizing-stack-traces.
-    Error.prepareStackTrace = (err, stackTraces) =>
-      this.promiseStackCaptures.has(err) ? (stackTraces as unknown as string) : this.formatStackTrace(err, stackTraces);
+    Error.prepareStackTrace = (err, stackTraces) => {
+      if ((err as UnformattedStackTraceError)[unformattedStackTraceSymbol]) {
+        return stackTraces as unknown as string;
+      }
+      if (this.origPrepareStackTrace && err instanceof this.outerError) {
+        return this.origPrepareStackTrace(err, stackTraces);
+      }
+      return this.formatStackTrace(err, stackTraces);
+    };
   }
 
   private formatStackTrace(err: Error, stackTraces: NodeJS.CallSite[]): string {
-    const inWorkflowContext = this.outerError !== err.constructor;
-    if (this.origPrepareStackTrace && !inWorkflowContext) {
-      return this.origPrepareStackTrace(err, stackTraces);
-    }
     // Collect structured locations alongside the formatted stack for promise diagnostics.
     this.currentStackTrace = [];
     const converted = stackTraces.map((callsite) => {
@@ -305,15 +310,9 @@ export class GlobalHandlers {
           (promise as any).runId = activator.info.runId;
           const fn = promise.constructor.constructor;
           const errorLookup = fn('return globalThis.Error') as () => ErrorConstructor;
-          const captured = new (errorLookup())();
-          let raw: NodeJS.CallSite[];
-          // Mark this error only: a VM timeout can interrupt the hook without running finally.
-          this.promiseStackCaptures.add(captured);
-          try {
-            raw = captured.stack as unknown as NodeJS.CallSite[];
-          } finally {
-            this.promiseStackCaptures.delete(captured);
-          }
+          const captured = new (errorLookup())() as UnformattedStackTraceError;
+          captured[unformattedStackTraceSymbol] = true;
+          const raw = captured.stack as unknown as NodeJS.CallSite[];
           if (!Array.isArray(raw)) return;
           let resolved: { formatted: string; structured: StackTraceFileLocation[] } | undefined;
           const resolve = () => {
