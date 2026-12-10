@@ -9,6 +9,7 @@ export {
   log,
   getClient,
   metricMeter,
+  cancellationSignal,
   operationInfo,
   type OperationInfo,
 } from './context';

@@ -209,7 +209,7 @@ test('TemporalOperationHandler cancel delegates to provided cancelWorkflowRun ha
       makeTemporalCancelOpServiceHandler({
         blockingOp: new temporalnexus.TemporalOperationHandler({
           async start(client, workflowId) {
-            startSignal = temporalnexus.operationInfo().cancellationSignal;
+            startSignal = temporalnexus.cancellationSignal();
             return await client.startWorkflow(blockingTargetWorkflow, {
               workflowId,
             });
@@ -220,8 +220,9 @@ test('TemporalOperationHandler cancel delegates to provided cancelWorkflowRun ha
             t.is(info.operation, 'blockingOp');
             t.is(info.requestId, undefined);
             t.truthy(startSignal);
-            t.not(info.cancellationSignal, startSignal);
-            t.false(info.cancellationSignal.aborted);
+            const signal = temporalnexus.cancellationSignal();
+            t.not(signal, startSignal);
+            t.false(signal.aborted);
             const handle = temporalnexus.getClient().workflow.getHandle(workflowId);
             await handle.cancel();
             customCancelCalled = true;
