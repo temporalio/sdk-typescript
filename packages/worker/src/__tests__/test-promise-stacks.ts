@@ -2,8 +2,8 @@ import vm from 'node:vm';
 import type { TestFn } from 'ava';
 import anyTest from 'ava';
 import type { Activator } from '@temporalio/workflow/internal';
-import { GlobalHandlers } from '@temporalio/worker/internal';
-import { isBun } from './helpers';
+import { GlobalHandlers } from '../workflow/vm-shared';
+import { isBun } from '../workflow/bun';
 
 interface Context {
   handlers: GlobalHandlers;
