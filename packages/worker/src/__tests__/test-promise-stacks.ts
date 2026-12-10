@@ -1,259 +1,341 @@
-import vm from 'node:vm';
-import type { TestFn } from 'ava';
-import anyTest from 'ava';
+import type { ExecutionContext } from 'ava';
+import test from 'ava';
+import { TypedSearchAttributes } from '@temporalio/common';
 import type { Activator } from '@temporalio/workflow/internal';
-import { GlobalHandlers } from '../workflow/vm-shared';
+import { createUnsafeRandomSource } from '@temporalio/workflow/internal';
+import type { WorkflowInfo } from '@temporalio/workflow';
+import { bundleWorkflowCode } from '../workflow/bundler';
 import { isBun } from '../workflow/bun';
+import { parseWorkflowCode } from '../worker';
+import type { WorkflowBundleWithSourceMapAndFilename } from '../workflow/workflow-worker-thread/input';
+import { VMWorkflowCreator } from '../workflow/vm';
+import { ReusableVMWorkflowCreator } from '../workflow/reusable-vm';
+import type { BaseVMWorkflow } from '../workflow/vm-shared';
+import { globalHandlers } from '../workflow/vm-shared';
 
-interface Context {
-  handlers: GlobalHandlers;
-  sandbox: vm.Context;
-  store: Activator['promiseStackStore'];
-  sourceMapLookups: number;
-}
+let bundle: WorkflowBundleWithSourceMapAndFilename;
 
-const test = anyTest as TestFn<Context>;
-// Bun does not implement V8 promise hooks. These hooks also require serial tests within this process.
+test.before(async () => {
+  bundle = parseWorkflowCode(
+    (await bundleWorkflowCode({ workflowsPath: require.resolve('./fixtures/promise-stack-fixture') })).code
+  );
+});
+
+test.after.always(() => globalHandlers.uninstall());
+
+const mappedWaiting = /waiting.*promise-stack-fixture\.ts:\d+:\d+/;
+const mappedError = /errorStack.*promise-stack-fixture\.ts:\d+:\d+/;
+
+// V8 hooks and Error.prepareStackTrace are isolate-global, so these tests must be serial.
 const testWithPromiseHooks = isBun ? test.serial.skip : test.serial;
-const filename = 'promise-stack-test.js';
 
-test.beforeEach(async (t) => {
-  const handlers = new GlobalHandlers();
-  const store: Activator['promiseStackStore'] = { promiseToStack: new Map(), childToParent: new Map() };
-  const sandbox = vm.createContext({ __TEMPORAL_ACTIVATOR__: { info: { runId: t.title }, promiseStackStore: store } });
-  t.context = { handlers, store, sandbox, sourceMapLookups: 0 };
-  await handlers.addWorkflowBundle({
-    code: '',
-    filename,
-    sourceMap: {
-      version: 3,
-      file: filename,
-      sources: ['workflow.ts'],
-      names: ['waiting'],
-      mappings: 'AAAAA',
-      sourcesContent: ['const pending = new Promise(() => {});'],
-    },
-  });
-  const consumer = handlers.bundleFilenameToSourceMapConsumer.get(filename)!;
-  const originalPositionFor = consumer.originalPositionFor.bind(consumer);
-  consumer.originalPositionFor = (position) => {
-    t.context.sourceMapLookups++;
-    return originalPositionFor(position);
-  };
-  handlers.install();
-});
+for (const Creator of [VMWorkflowCreator, ReusableVMWorkflowCreator]) {
+  const name = Creator.name;
 
-test.afterEach.always((t) => {
-  t.context.handlers.uninstall();
-});
+  for (const firstRead of ['formatted', 'structured'] as const) {
+    testWithPromiseHooks(`${name}: defer mapping until ${firstRead}, then cache both diagnostics`, async (t) => {
+      const sandbox = await createSandbox(t, Creator);
+      const lookups = countSourceMapLookups(t);
 
-for (const firstRead of ['formatted', 'structured'] as const) {
-  testWithPromiseHooks(
-    `promise stacks defer source maps until reading ${firstRead} and cache both diagnostics`,
-    (t) => {
-      const { sandbox, store } = t.context;
-      const pending = vm.runInContext('new Promise(() => {})', sandbox, { filename }) as Promise<unknown>;
-      vm.runInContext('Promise.resolve()', sandbox, { filename });
-      t.is(store.promiseToStack.size, 1);
-      t.is(t.context.sourceMapLookups, 0);
+      const pending = sandbox.evaluate<Promise<void>>('return __TEMPORAL__.importWorkflows().waiting()');
+      sandbox.evaluate('Promise.resolve()');
 
-      const stack = store.promiseToStack.get(pending)!;
+      t.is(sandbox.store.promiseToStack.size, 1);
+      t.is(lookups(), 0);
+
+      const stack = sandbox.store.promiseToStack.get(pending)!;
       t.truthy(stack[firstRead]);
-      const lookups = t.context.sourceMapLookups;
-      t.true(lookups > 0);
-      t.regex(stack.formatted, /at waiting \(workflow\.ts:1:0\)/);
-      t.deepEqual(
-        stack.structured.find((location) => location.file_path === 'workflow.ts'),
-        {
-          file_path: 'workflow.ts',
-          function_name: 'waiting',
-          line: 1,
-          column: 0,
-          internal_code: false,
-        }
-      );
+
+      const mapped = lookups();
+      t.true(mapped > 0);
+      t.regex(stack.formatted, mappedWaiting);
+
+      const location = stack.structured.find((location) => location.file_path?.endsWith('promise-stack-fixture.ts'));
+      t.like(location, { function_name: 'Object.waiting', line: 7, internal_code: false });
+
       t.false(stack.formatted.includes('node:internal/promise_hooks'));
       t.false(stack.structured.some((location) => location.file_path === 'node:internal/promise_hooks'));
-      t.is(t.context.sourceMapLookups, lookups);
-    }
-  );
-}
-
-for (const aggregator of ['race', 'all', 'allSettled', 'any']) {
-  testWithPromiseHooks(`Promise.${aggregator} keeps both parents without formatting internal promises`, (t) => {
-    const { sandbox, store } = t.context;
-    const { first, second, aggregate } = vm.runInContext(
-      `const first = new Promise(() => {});
-       const second = new Promise(() => {});
-       const aggregate = Promise.${aggregator}([first, second]);
-       ({ first, second, aggregate });`,
-      sandbox,
-      { filename }
-    ) as Record<'first' | 'second' | 'aggregate', Promise<unknown>>;
-
-    t.deepEqual(store.childToParent.get(aggregate), new Set([first, second]));
-    t.deepEqual(new Set(store.promiseToStack.keys()), new Set([first, second, aggregate]));
-    t.is(t.context.sourceMapLookups, 0);
-  });
-}
-
-testWithPromiseHooks(
-  'deferred promise stacks preserve Unicode, spaces, and literal percent escapes in source paths',
-  async (t) => {
-    const { handlers, sandbox, store } = t.context;
-    const source = 'workflow é %41.ts';
-    await handlers.addWorkflowBundle({
-      code: '',
-      filename,
-      sourceMap: {
-        version: 3,
-        file: filename,
-        sources: [source],
-        names: ['waiting'],
-        mappings: 'AAAAA',
-        sourcesContent: ['const pending = new Promise(() => {});'],
-      },
+      t.is(lookups(), mapped);
     });
-    const pending = vm.runInContext('new Promise(() => {})', sandbox, { filename }) as Promise<unknown>;
-    const stack = store.promiseToStack.get(pending)!;
-    t.true(stack.formatted.includes(`at waiting (${source}:1:0)`));
-    t.is(stack.structured.find((location) => location.function_name === 'waiting')?.file_path, source);
   }
-);
 
-testWithPromiseHooks('a user-defined Promise.all is not treated as a native aggregator', (t) => {
-  const { sandbox, store } = t.context;
-  const aggregate = vm.runInContext(
-    `const NativePromise = globalThis.Promise;
-     class Promise {
-       static async all(first, second) {
-         first.then(() => {});
-         second.then(() => {});
-         await new NativePromise(() => {});
+  for (const aggregator of ['race', 'all', 'allSettled', 'any']) {
+    testWithPromiseHooks(`${name}: Promise.${aggregator} keeps both parents without mapping`, async (t) => {
+      const sandbox = await createSandbox(t, Creator);
+      const lookups = countSourceMapLookups(t);
+
+      const { first, second, aggregate } = sandbox.evaluate<Record<'first' | 'second' | 'aggregate', Promise<unknown>>>(
+        `const first = new Promise(() => {});
+         const second = new Promise(() => {});
+         const aggregate = Promise.${aggregator}([first, second]);
+         return { first, second, aggregate };`
+      );
+
+      t.deepEqual(sandbox.store.childToParent.get(aggregate), new Set([first, second]));
+      t.deepEqual(new Set(sandbox.store.promiseToStack.keys()), new Set([first, second, aggregate]));
+      t.is(lookups(), 0);
+    });
+  }
+
+  testWithPromiseHooks(`${name}: source paths preserve Unicode, spaces, and literal percent escapes`, async (t) => {
+    const source = 'workflow é %41.ts';
+    const sandbox = await createSandbox(t, Creator);
+
+    const pending = sandbox.evaluate<Promise<void>>('return __TEMPORAL__.importWorkflows().unicodeWaiting()');
+    const stack = sandbox.store.promiseToStack.get(pending)!;
+
+    t.true(stack.formatted.includes(source));
+    t.true(stack.structured.some((location) => location.file_path?.endsWith(source)));
+  });
+
+  testWithPromiseHooks(`${name}: a user-defined Promise.all is not a native aggregator`, async (t) => {
+    const sandbox = await createSandbox(t, Creator);
+    const lookups = countSourceMapLookups(t);
+
+    const aggregate = sandbox.evaluate<Promise<unknown>>(
+      `const NativePromise = globalThis.Promise;
+       class Promise {
+         static async all(first, second) {
+           first.then(() => {});
+           second.then(() => {});
+           await new NativePromise(() => {});
+         }
        }
-     }
-     const first = new NativePromise(() => {});
-     const second = new NativePromise(() => {});
-     Promise.all(first, second);`,
-    sandbox,
-    { filename }
-  ) as Promise<unknown>;
+       return Promise.all(new NativePromise(() => {}), new NativePromise(() => {}));`
+    );
 
-  t.deepEqual(store.childToParent.get(aggregate), new Set());
-  t.is(t.context.sourceMapLookups, 0);
-});
+    t.deepEqual(sandbox.store.childToParent.get(aggregate), new Set());
+    t.is(lookups(), 0);
+  });
 
-testWithPromiseHooks('settled promises leave the stack store without source-map lookups', (t) => {
-  const { sandbox, store } = t.context;
-  vm.runInContext(
-    'globalThis.resolve = undefined; new Promise((resolve) => { globalThis.resolve = resolve; });',
-    sandbox,
-    {
-      filename,
-    }
-  );
-  t.is(store.promiseToStack.size, 1);
-  vm.runInContext('resolve()', sandbox, { filename });
-  t.is(store.promiseToStack.size, 0);
-  t.is(store.childToParent.size, 0);
-  t.is(t.context.sourceMapLookups, 0);
-});
+  testWithPromiseHooks(`${name}: settlement releases stacks without mapping`, async (t) => {
+    const sandbox = await createSandbox(t, Creator);
+    const lookups = countSourceMapLookups(t);
 
-testWithPromiseHooks('Workflow errors and subclasses use Workflow source maps, not the host formatter', (t) => {
-  const { sandbox, handlers } = t.context;
-  const original = handlers.origPrepareStackTrace;
-  let delegated = 0;
-  try {
-    handlers.origPrepareStackTrace = () => {
-      delegated++;
-      return 'custom host stack';
-    };
-    for (const expression of [
-      'new Error("workflow error").stack',
-      'new TypeError("workflow error").stack',
-      'new (class WorkflowError extends Error {})("workflow error").stack',
-    ]) {
-      const stack = vm.runInContext(expression, sandbox, { filename }) as string;
+    sandbox.evaluate('new Promise((resolve) => { globalThis.resolve = resolve; })');
+    t.is(sandbox.store.promiseToStack.size, 1);
+
+    sandbox.evaluate('resolve()');
+
+    t.is(sandbox.store.promiseToStack.size, 0);
+    t.is(sandbox.store.childToParent.size, 0);
+    t.is(lookups(), 0);
+  });
+
+  testWithPromiseHooks(`${name}: calls drain sandbox microtasks before returning to the host`, async (t) => {
+    const sandbox = await createSandbox(t, Creator);
+
+    t.false(
+      sandbox.evaluate<boolean>(
+        `globalThis.completed = false;
+         Promise.resolve().then(() => { globalThis.completed = true; });
+         return completed;`
+      )
+    );
+
+    t.true(sandbox.evaluate<boolean>('return completed'));
+    t.is(sandbox.store.promiseToStack.size, 0);
+  });
+
+  testWithPromiseHooks(`${name}: Workflow errors and subclasses use real Workflow source maps`, async (t) => {
+    const sandbox = await createSandbox(t, Creator);
+    const lookups = countSourceMapLookups(t);
+    const delegated = spyOnHostFormatter(t);
+
+    for (const kind of ['Error', 'TypeError', 'Subclass']) {
+      const stack = sandbox.evaluate<string>('return __TEMPORAL__.importWorkflows().errorStack(args[0])', kind);
       t.regex(stack, /^(Error|TypeError): workflow error\n/);
-      t.regex(stack, /at waiting \(workflow\.ts:1:0\)/);
+      t.regex(stack, mappedError);
     }
-    t.is(delegated, 0);
-    t.true(t.context.sourceMapLookups > 0);
-  } finally {
-    handlers.origPrepareStackTrace = original;
-  }
-});
 
-testWithPromiseHooks('host errors and subclasses delegate regardless of the constructor property', (t) => {
-  const { handlers } = t.context;
-  class HostError extends Error {}
-  const original = handlers.origPrepareStackTrace;
-  const delegated: Error[] = [];
-  try {
-    handlers.origPrepareStackTrace = (error) => {
-      delegated.push(error);
-      return `custom host stack: ${error.message}`;
-    };
+    t.is(delegated.length, 0);
+    t.true(lookups() > 0);
+  });
+
+  testWithPromiseHooks(`${name}: host errors delegate regardless of subclass or constructor property`, async (t) => {
+    await createSandbox(t, Creator);
+    const lookups = countSourceMapLookups(t);
+    const delegated = spyOnHostFormatter(t);
+
+    class HostError extends Error {}
+
     const spoofed = new Error('overridden constructor');
     Object.defineProperty(spoofed, 'constructor', { value: class NotAnError {} });
     const errors = [new Error('host error'), new TypeError('host type error'), new HostError('host subclass'), spoofed];
+
     for (const error of errors) t.is(error.stack, `custom host stack: ${error.message}`);
+
     t.deepEqual(delegated, errors);
-    t.is(t.context.sourceMapLookups, 0);
-  } finally {
-    handlers.origPrepareStackTrace = original;
-  }
+    t.is(lookups(), 0);
+  });
+
+  testWithPromiseHooks(`${name}: marked host Error captures bypass delegation`, async (t) => {
+    const sandbox = await createSandbox(t, Creator);
+    const lookups = countSourceMapLookups(t);
+    const delegated = spyOnHostFormatter(t);
+
+    const pending = sandbox.evaluate<Promise<void>>(
+      'globalThis.Error = args[0]; return __TEMPORAL__.importWorkflows().waiting()',
+      Error
+    );
+    t.is(lookups(), 0);
+
+    const stack = sandbox.store.promiseToStack.get(pending)!;
+    t.regex(stack.formatted, mappedWaiting);
+    t.true(stack.structured.some((location) => location.file_path?.endsWith('promise-stack-fixture.ts')));
+    t.is(delegated.length, 0);
+    t.true(lookups() > 0);
+  });
+
+  testWithPromiseHooks(`${name}: a capture timeout does not corrupt subsequent errors or captures`, async (t) => {
+    const sandbox = await createSandbox(t, Creator);
+
+    const error = t.throws(() =>
+      sandbox.evaluate(
+        `globalThis.OriginalError = Error;
+         globalThis.Error = class extends OriginalError {
+           constructor() {
+             super();
+             Object.defineProperty(this, 'stack', { get() { while (true) {} } });
+           }
+         };
+         new Promise(() => {});`
+      )
+    );
+
+    t.is(error!.name, 'Error');
+    t.regex(error!.message, /deadlock|timed out/i);
+    t.regex(new Error('after timeout').stack!, /^Error: after timeout\n/);
+
+    const stack = sandbox.evaluate<string>(
+      'globalThis.Error = OriginalError; return __TEMPORAL__.importWorkflows().errorStack("Error")'
+    );
+    t.regex(stack, mappedError);
+
+    const pending = sandbox.evaluate<Promise<void>>('return __TEMPORAL__.importWorkflows().waiting()');
+    t.regex(sandbox.store.promiseToStack.get(pending)!.formatted, mappedWaiting);
+  });
+}
+
+testWithPromiseHooks('reusable VM alternates real Activators without mixing Promise ownership', async (t) => {
+  const first = await createSandbox(t, ReusableVMWorkflowCreator);
+
+  const secondWorkflow = (await first.creator.createWorkflow({
+    info: makeWorkflowInfo(`promise-stack-test-${++nextRunId}`),
+    now: Date.now(),
+    randomnessSeed: [4, 5, 6],
+    showStackTraceSources: true,
+  })) as BaseVMWorkflow;
+  t.teardown(() => secondWorkflow.dispose());
+  const secondStore = (secondWorkflow.workflowModule.evaluate('return __TEMPORAL_ACTIVATOR__') as Activator)
+    .promiseStackStore;
+
+  const firstPromise = first.evaluate<Promise<void>>('return __TEMPORAL__.importWorkflows().waiting()');
+  const secondPromise = secondWorkflow.workflowModule.evaluate('return __TEMPORAL__.importWorkflows().waiting()');
+  first.evaluate('Promise.resolve()');
+
+  t.deepEqual([...first.store.promiseToStack.keys()], [firstPromise]);
+  t.deepEqual([...secondStore.promiseToStack.keys()], [secondPromise]);
 });
 
-testWithPromiseHooks('marked Promise captures bypass host delegation during raw capture and lazy formatting', (t) => {
-  const { handlers, sandbox, store } = t.context;
-  const original = handlers.origPrepareStackTrace;
-  let delegated = 0;
-  try {
-    handlers.origPrepareStackTrace = () => {
-      delegated++;
-      return 'custom host stack';
-    };
-    sandbox.HostError = Error;
-    const pending = vm.runInContext('globalThis.Error = HostError; new Promise(() => {});', sandbox, {
-      filename,
-    }) as Promise<unknown>;
-    t.is(t.context.sourceMapLookups, 0);
-    const stack = store.promiseToStack.get(pending)!;
-    t.regex(stack.formatted, /at waiting \(workflow\.ts:1:0\)/);
-    t.true(stack.structured.some((location) => location.file_path === 'workflow.ts'));
-    t.is(delegated, 0);
-    t.true(t.context.sourceMapLookups > 0);
-  } finally {
-    handlers.origPrepareStackTrace = original;
-  }
-});
+// -------------------------------------------------------------------------------------------------
+// Test helpers
+// -------------------------------------------------------------------------------------------------
 
-testWithPromiseHooks('a VM timeout during promise stack capture does not corrupt later error stacks', (t) => {
-  const { sandbox, store } = t.context;
-  const error = t.throws(() =>
-    vm.runInContext(
-      `globalThis.OriginalError = Error;
-       globalThis.Error = class extends OriginalError {
-         constructor() {
-           super();
-           Object.defineProperty(this, 'stack', { get() { while (true) {} } });
-         }
-       };
-       new Promise(() => {});`,
-      sandbox,
-      { filename, timeout: 50 }
-    )
-  );
-  t.is((error as NodeJS.ErrnoException).code, 'ERR_SCRIPT_EXECUTION_TIMEOUT');
-  t.regex(error!.stack!, /^Error: Script execution timed out/);
-  t.regex(new Error('after timeout').stack!, /^Error: after timeout\n/);
+interface Creator {
+  name: string;
+  create(
+    bundle: WorkflowBundleWithSourceMapAndFilename,
+    timeout: number,
+    activityNames: Set<string>
+  ): Promise<VMWorkflowCreator | ReusableVMWorkflowCreator>;
+}
 
-  const stack = vm.runInContext('globalThis.Error = OriginalError; new Error("recovered").stack', sandbox, {
-    filename,
-  }) as string;
-  t.regex(stack, /^Error: recovered\n/);
-  t.regex(stack, /at waiting \(workflow\.ts:1:0\)/);
-  const pending = vm.runInContext('new Promise(() => {})', sandbox, { filename }) as Promise<unknown>;
-  t.regex(store.promiseToStack.get(pending)!.formatted, /at waiting \(workflow\.ts:1:0\)/);
-});
+interface TestSandbox {
+  workflow: BaseVMWorkflow;
+  creator: VMWorkflowCreator | ReusableVMWorkflowCreator;
+  store: Activator['promiseStackStore'];
+  evaluate<T = unknown>(code: string, ...args: unknown[]): T;
+}
+
+function makeWorkflowInfo(runId: string): WorkflowInfo {
+  return {
+    workflowType: 'unusedWorkflow',
+    runId,
+    workflowId: runId,
+    namespace: 'default',
+    firstExecutionRunId: runId,
+    originalExecutionRunId: runId,
+    attempt: 1,
+    taskTimeoutMs: 1000,
+    taskQueue: 'test',
+    searchAttributes: {},
+    typedSearchAttributes: new TypedSearchAttributes(),
+    historyLength: 0,
+    historySize: 0,
+    continueAsNewSuggested: false,
+    targetWorkerDeploymentVersionChanged: false,
+    unsafe: {
+      isReplaying: false,
+      isReplayingHistoryEvents: false,
+      now: Date.now,
+      random: createUnsafeRandomSource(Math.random),
+    },
+    startTime: new Date(),
+    runStartTime: new Date(),
+  };
+}
+
+let nextRunId = 0;
+
+async function createSandbox(t: ExecutionContext, Creator: Creator): Promise<TestSandbox> {
+  const creator = await Creator.create(bundle, 1000, new Set());
+  t.teardown(() => creator.destroy());
+
+  const workflow = (await creator.createWorkflow({
+    info: makeWorkflowInfo(`promise-stack-test-${++nextRunId}`),
+    now: Date.now(),
+    randomnessSeed: [1, 2, 3],
+    showStackTraceSources: true,
+  })) as BaseVMWorkflow;
+  t.teardown(() => workflow.dispose());
+
+  const evaluate = <T = unknown>(code: string, ...args: unknown[]): T =>
+    workflow.workflowModule.evaluate(code, ...args) as T;
+
+  return { workflow, creator, evaluate, store: evaluate<Activator>('return __TEMPORAL_ACTIVATOR__').promiseStackStore };
+}
+
+function countSourceMapLookups(t: ExecutionContext, filename = bundle.filename): () => number {
+  const consumer = globalHandlers.bundleFilenameToSourceMapConsumer.get(filename)!;
+  const original = consumer.originalPositionFor;
+  let count = 0;
+
+  consumer.originalPositionFor = function (position) {
+    count++;
+    return original.call(this, position);
+  };
+
+  t.teardown(() => {
+    consumer.originalPositionFor = original;
+  });
+
+  return () => count;
+}
+
+// This spies only on the host formatter. Sandbox creation and error handling remain real.
+function spyOnHostFormatter(t: ExecutionContext): Error[] {
+  const original = globalHandlers.origPrepareStackTrace;
+  const delegated: Error[] = [];
+
+  globalHandlers.origPrepareStackTrace = (error) => {
+    delegated.push(error);
+    return `custom host stack: ${error.message}`;
+  };
+
+  t.teardown(() => {
+    globalHandlers.origPrepareStackTrace = original;
+  });
+
+  return delegated;
+}
