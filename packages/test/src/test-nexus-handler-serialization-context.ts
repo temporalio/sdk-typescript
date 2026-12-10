@@ -5,7 +5,12 @@ import type { Client } from '@temporalio/client';
 import type { DataConverter, ProtoFailure } from '@temporalio/common';
 import { defaultPayloadConverter, noopMetricMeter } from '@temporalio/common';
 import { loadDataConverter } from '@temporalio/common/internal/internal-non-workflow';
-import { operationInfo, TemporalOperationHandler, TemporalOperationResult } from '@temporalio/nexus';
+import {
+  cancellationSignal,
+  operationInfo,
+  TemporalOperationHandler,
+  TemporalOperationResult,
+} from '@temporalio/nexus';
 import { generateWorkflowRunOperationToken } from '@temporalio/nexus/internal';
 import type { temporal } from '@temporalio/proto';
 import type { NexusInterceptorsFactory } from '@temporalio/worker';
@@ -144,16 +149,16 @@ test('a failing cancel carries the operation context', async (t) => {
 });
 
 for (const method of ['start', 'cancel'] as const) {
-  test(`Nexus ${method} operation info keeps the Worker signal`, async (t) => {
+  test(`Nexus ${method} cancellation accessor returns the Worker signal`, async (t) => {
     const abortController = new AbortController();
     const interceptorSignal = AbortSignal.abort();
     const requestId = 'original-request-id';
     const checkInfo = () => {
       const info = operationInfo();
-      t.is(info.cancellationSignal, abortController.signal);
+      t.is(cancellationSignal(), abortController.signal);
+      t.false('cancellationSignal' in info);
       const copy: ReturnType<typeof operationInfo> = { ...info };
-      t.is(copy.cancellationSignal, abortController.signal);
-      t.is(info.requestId, method === 'start' ? requestId : undefined);
+      t.is(copy.requestId, method === 'start' ? requestId : undefined);
     };
 
     const service = nexus.service(SERVICE, { [OPERATION]: nexus.operation<void, void>() });
@@ -207,6 +212,7 @@ for (const method of ['start', 'cancel'] as const) {
       t.truthy(completion.completed?.cancelOperation);
     }
     t.throws(operationInfo, { instanceOf: ReferenceError });
+    t.throws(cancellationSignal, { instanceOf: ReferenceError });
   });
 }
 
@@ -234,11 +240,12 @@ test('concurrent Nexus handlers keep their own request ID and cancellation signa
         const expected = invocations[input];
         const info = operationInfo();
         t.is(info.requestId, expected.requestId);
-        t.is(info.cancellationSignal, expected.abortController.signal);
+        const signal = cancellationSignal();
+        t.is(signal, expected.abortController.signal);
         if (input === 0) {
-          t.throws(() => info.cancellationSignal.throwIfAborted(), { is: earlyCancellation });
+          t.throws(() => signal.throwIfAborted(), { is: earlyCancellation });
         } else {
-          t.false(info.cancellationSignal.aborted);
+          t.false(signal.aborted);
         }
         return TemporalOperationResult.sync(undefined);
       },

@@ -71,6 +71,7 @@ export interface HandlerContext extends OperationInfo {
   log: Logger;
   metrics: MetricMeter;
   client: Client;
+  readonly cancellationSignal: AbortSignal;
   nexusStartOperationContext?: nexus.StartOperationContext;
 }
 
@@ -106,16 +107,6 @@ export interface OperationInfo {
    * It is undefined in a cancel handler.
    */
   readonly requestId: string | undefined;
-
-  /**
-   * Observes Worker cancellation of the current handler invocation. A request to cancel the Nexus
-   * Operation itself invokes the cancel handler separately. A signal forwarded by an inbound
-   * interceptor does not replace this signal.
-   *
-   * Cancellation listeners run inline and must return promptly. Check `aborted` and `reason`
-   * or use `throwIfAborted()` if the invocation may already have been canceled.
-   */
-  readonly cancellationSignal: AbortSignal;
 }
 
 // Basic APIs //////////////////////////////////////////////////////////////////////////////////////
@@ -185,12 +176,24 @@ export function getClient(): Client {
 }
 
 /**
+ * Returns the Worker's cancellation signal for the current Nexus handler invocation. A request
+ * to cancel the Nexus Operation itself invokes the cancel handler separately. A signal forwarded
+ * by an inbound interceptor does not replace the Worker's signal.
+ *
+ * Cancellation listeners run inline and must return promptly. Check `aborted` and `reason`
+ * or use `throwIfAborted()` if the invocation may already have been canceled.
+ */
+export function cancellationSignal(): AbortSignal {
+  return getHandlerContext().cancellationSignal;
+}
+
+/**
  * Get information about the current Nexus Operation.
  *
  * @return OperationInfo for the current Nexus Operation being executed
  *
  */
 export function operationInfo(): OperationInfo {
-  const { namespace, taskQueue, endpoint, service, operation, requestId, cancellationSignal } = getHandlerContext();
-  return { namespace, taskQueue, endpoint, service, operation, requestId, cancellationSignal };
+  const { namespace, taskQueue, endpoint, service, operation, requestId } = getHandlerContext();
+  return { namespace, taskQueue, endpoint, service, operation, requestId };
 }
