@@ -318,11 +318,12 @@ async function encodeReferencePayloads(
       continue;
     }
     const result = await encode(codecs, [payload], context);
-    if (result.length !== 1) {
+    const [reference] = result;
+    if (result.length !== 1 || reference === undefined) {
       throw new ValueError(`Payload codec returned ${result.length} payloads for one external storage reference`);
     }
     // externalPayloads describes the stored payload, and a codec need not keep it.
-    encoded.push({ ...markReferencePayload(result[0]!), externalPayloads: payload.externalPayloads });
+    encoded.push({ ...markReferencePayload(reference), externalPayloads: payload.externalPayloads });
   }
   return encoded;
 }

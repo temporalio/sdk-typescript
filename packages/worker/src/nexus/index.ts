@@ -251,11 +251,10 @@ export class NexusHandler {
   }
 
   /**
-   * Actually executes the Operation.
+   * The serialization context that the payloads of this handler's task completion are encoded with.
    *
-   * Any call up to this function and including this one will be trimmed out of stack traces.
+   * @experimental
    */
-  /** The serialization context that the payloads of this handler's task completion are encoded with. */
   public serializationContext(
     task: temporal.api.workflowservice.v1.IPollNexusTaskQueueResponse
   ): NexusSerializationContext {
@@ -267,6 +266,11 @@ export class NexusHandler {
     };
   }
 
+  /**
+   * Actually executes the Operation.
+   *
+   * Any call up to this function and including this one will be trimmed out of stack traces.
+   */
   protected async execute(
     task: temporal.api.workflowservice.v1.IPollNexusTaskQueueResponse
   ): Promise<coresdk.nexus.INexusTaskCompletion> {

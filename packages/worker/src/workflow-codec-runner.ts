@@ -75,7 +75,10 @@ export class WorkflowCodecRunner {
    * payloads with. The pending contexts that selected them may have changed by the time the
    * completion's External Storage references are encoded.
    */
-  private readonly completionContexts = new WeakMap<object, WeakMap<object, SerializationContext>>();
+  private readonly completionContexts = new WeakMap<
+    coresdk.workflow_completion.IWorkflowActivationCompletion,
+    WeakMap<object, SerializationContext>
+  >();
 
   constructor(
     private readonly codecs: PayloadCodec[],
