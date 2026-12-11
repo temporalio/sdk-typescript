@@ -3,6 +3,18 @@ import { Runtime, type WorkerOptions } from '@temporalio/worker';
 import { compileWorkerOptions, toNativeWorkerOptions } from '@temporalio/worker/internal';
 import { defaultOptions } from './mock-native-worker';
 
+for (const enableStackTraceQueries of [undefined, false, true]) {
+  test(`Workflow stack capture defaults to on and preserves ${enableStackTraceQueries}`, (t) => {
+    const runtime = Runtime.instance();
+    const compiled = compileWorkerOptions(
+      { ...defaultOptions, enableStackTraceQueries },
+      runtime.logger,
+      runtime.metricMeter
+    );
+    t.is(compiled.enableStackTraceQueries, enableStackTraceQueries ?? true);
+  });
+}
+
 test('forwards the eager activity reservation limit to Core', (t) => {
   const runtime = Runtime.instance();
   const compiled = compileWorkerOptions(

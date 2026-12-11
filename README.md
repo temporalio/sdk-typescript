@@ -48,6 +48,29 @@ All `@temporalio/*` packages in a project must have the same version number.
 This requirement is generally enforced by peer dependencies of the Temporal packages,
 but it may sometime require extra cares in complex monorepos.
 
+### Workflow stack diagnostics
+
+Workflow stack-trace collection is **enabled by default** to support the Temporal UI's
+Workflow stack-trace view and the `__stack_trace` and `__enhanced_stack_trace` queries.
+To avoid per-Promise capture overhead, disable collection on each Worker:
+
+```typescript
+import { Worker } from '@temporalio/worker';
+
+const worker = await Worker.create({
+  workflowsPath: require.resolve('./workflows'),
+  taskQueue: 'my-task-queue',
+  enableStackTraceQueries: false,
+});
+```
+
+Enabling collection adds overhead even when no stack is queried. Set
+`showStackTraceSources: true` as well to include source excerpts in enhanced responses;
+that option alone does not enable collection. With collection disabled, both queries
+fail with "Workflow stack traces are not enabled on this worker". Ordinary source-mapped
+error stacks and unhandled rejection reporting are unaffected. The same option is
+available in replay Worker options.
+
 ## Requirements
 
 > [!NOTE]

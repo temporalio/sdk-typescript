@@ -193,6 +193,7 @@ export interface ThreadedVMWorkflowCreatorOptions {
   threadPoolSize: number;
   isolateExecutionTimeoutMs: number;
   reuseV8Context: boolean;
+  enableStackTraceQueries?: boolean;
   registeredActivityNames: Set<string>;
   logger: Logger;
   patchActivationCallback?: PatchActivationCallback;
@@ -212,6 +213,7 @@ export class ThreadedVMWorkflowCreator implements WorkflowCreator {
     workflowBundle,
     isolateExecutionTimeoutMs,
     reuseV8Context,
+    enableStackTraceQueries = true,
     registeredActivityNames,
     logger,
     patchActivationCallback,
@@ -233,6 +235,7 @@ export class ThreadedVMWorkflowCreator implements WorkflowCreator {
           workflowBundle,
           isolateExecutionTimeoutMs,
           reuseV8Context,
+          enableStackTraceQueries,
           registeredActivityNames,
           hasPatchActivationCallback: patchActivationCallback !== undefined,
         })

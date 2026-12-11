@@ -198,6 +198,7 @@ export class GlobalHandlers {
   bundleFilenameToSourceMapConsumer = new Map<string, SourceMapConsumer>();
   origPrepareStackTrace = Error.prepareStackTrace;
   private stopPromiseHook = () => {};
+  private promiseHookUsers = 0;
   private readonly outerError = Error;
   promiseHookInstalled = false;
   installed = false;
@@ -218,14 +219,30 @@ export class GlobalHandlers {
   }
 
   /**
-   * Set the global hooks, this method is idempotent
+   * Install error stack formatting idempotently. Promise capture is registered separately.
    */
   install(): void {
     if (!this.installed) {
       this.overridePrepareStackTrace();
-      this.setPromiseHook();
       this.installed = true;
     }
+  }
+
+  /**
+   * Keep the isolate-wide hook installed only while a Workflow creator with capture enabled needs it.
+   */
+  registerPromiseHook(): () => void {
+    if (this.promiseHookUsers++ === 0) this.setPromiseHook();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      if (--this.promiseHookUsers === 0) {
+        this.stopPromiseHook();
+        this.stopPromiseHook = () => {};
+        this.promiseHookInstalled = false;
+      }
+    };
   }
 
   /**
@@ -236,6 +253,8 @@ export class GlobalHandlers {
    */
   uninstall(): void {
     this.stopPromiseHook();
+    this.promiseHookUsers = 0;
+    this.promiseHookInstalled = false;
     Error.prepareStackTrace = this.origPrepareStackTrace;
     this.installed = false;
   }
@@ -304,7 +323,7 @@ export class GlobalHandlers {
         init: (promise: Promise<unknown>, parent: Promise<unknown>) => {
           // Only run in workflow context
           const activator = getActivator(promise);
-          if (!activator) return;
+          if (!activator?.stackTracesEnabled) return;
           const store = activator.promiseStackStore;
           // TODO: hide this somehow: defineProperty + symbol
           (promise as any).runId = activator.info.runId;
@@ -377,8 +396,9 @@ export class GlobalHandlers {
         },
         settled(promise: Promise<unknown>) {
           // Only run in workflow context
-          const store = getActivator(promise)?.promiseStackStore;
-          if (!store) return;
+          const activator = getActivator(promise);
+          if (!activator?.stackTracesEnabled) return;
+          const store = activator.promiseStackStore;
           store.childToParent.delete(promise);
           store.promiseToStack.delete(promise);
         },
