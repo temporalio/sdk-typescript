@@ -1,4 +1,3 @@
-import type * as nexus from 'nexus-rpc';
 import type { DataConverter } from '@temporalio/common';
 import type {
   ClientInterceptors,
@@ -56,7 +55,7 @@ export interface SimplePluginOptions {
   /** Activities to register with the worker. When a value is provided, activities will be appended */
   readonly activities?: PluginParameter<object>;
   /** Nexus service handlers. When a value is provided, services will be appended */
-  readonly nexusServices?: PluginParameter<nexus.ServiceHandler<any>[]>;
+  readonly nexusServices?: PluginParameter<NonNullable<WorkerOptions['nexusServices']>>;
   /** Path to workflow files */
   readonly workflowsPath?: PluginParameter<string>;
   /** Workflow bundle configuration */
