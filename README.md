@@ -2,7 +2,7 @@
   <img src="https://assets.temporal.io/w/ts.png" alt="Temporal TypeScript SDK" />
 </p>
 
-![Node 20 | 22 | 24](https://img.shields.io/badge/node-20%20|%2022%20|%2024-blue.svg?style=for-the-badge)
+![Node 22 | 24 | 26](https://img.shields.io/badge/node-22%20|%2024%20|%2026-blue.svg?style=for-the-badge)
 [![MIT](https://img.shields.io/github/license/temporalio/sdk-typescript.svg?style=for-the-badge)](LICENSE)
 [![NPM](https://img.shields.io/npm/v/@temporalio/client?style=for-the-badge)](https://www.npmjs.com/search?q=author%3Atemporal-sdk-team)
 
@@ -59,7 +59,7 @@ TypeScript 5.7 is the minimum supported compiler version for consuming the SDK, 
 
 ### Node.js
 
-The Temporal TypeScript SDK is officially supported on Node 20, 22, and 24.
+The Temporal TypeScript SDK is officially supported on Node 22, 24, and 26.
 
 In line with [Node.js' release policy](https://nodejs.org/en/about/previous-releases#nodejs-releases),
 we recommend that production applications only use Node's Active LTS or Maintenance LTS releases.
@@ -98,7 +98,7 @@ Refer to our [contributing guide](CONTRIBUTING.md) for contribution expectations
 
 ### Environment setup
 
-The Temporal TypeScript SDK is officially supported on Node 20, 22, or 24.
+The Temporal TypeScript SDK is officially supported on Node 22, 24, or 26.
 However, we recommend using the [Active LTS](https://nodejs.org/en/about/previous-releases#nodejs-releases)
 for SDK development. For easier testing during development, you may want to use
 a version manager, such as [fnm](https://github.com/Schniz/fnm) or [nvm](https://github.com/nvm-sh/nvm/blob/master/README.md).
