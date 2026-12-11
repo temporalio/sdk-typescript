@@ -1395,7 +1395,7 @@ export class Worker {
                 );
                 completion.result = {
                   failed: {
-                    failure: await encodeErrorToFailure(this.options.loadedDataConverter, error),
+                    failure: await encodeErrorToFailure(this.options.loadedDataConverter, error, context),
                     cause: activityTaskFailedCause(e),
                   },
                 };
@@ -1524,7 +1524,8 @@ export class Worker {
               taskToken: completion.taskToken,
               failure: await handlerErrorToProto(
                 this.options.loadedDataConverter,
-                new nexus.HandlerError('INTERNAL', errorMessage(e), { cause: e, retryableOverride: true })
+                new nexus.HandlerError('INTERNAL', errorMessage(e), { cause: e, retryableOverride: true }),
+                context
               ),
             };
           }

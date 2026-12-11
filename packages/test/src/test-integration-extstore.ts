@@ -362,7 +362,17 @@ test('a transient activity result store failure retries the activity and recover
   // that path.
   const driver = makeFakeDriver({ failFirstStore: true });
   const externalStorage = new ExternalStorage({ drivers: [driver], payloadSizeThreshold: 1024 });
-  const worker = await createWorker({ activities, dataConverter: { externalStorage }, payloadCache: false });
+  const codec = new StoreFailureContextCodec();
+  const worker = await createWorker({
+    activities,
+    dataConverter: {
+      externalStorage,
+      payloadCodecs: [codec],
+      // Puts the failure message in a payload, so the codec sees the failure.
+      failureConverterPath: require.resolve('./payload-converters/encode-common-attributes-failure-converter'),
+    },
+    payloadCache: false,
+  });
 
   const payloadSize = 4096;
   const handle = await startWorkflow(externalStorageOffload, { args: [payloadSize] });
@@ -373,7 +383,27 @@ test('a transient activity result store failure retries the activity and recover
   // driver call count rather than an ActivityTaskFailed event, and the failure cause via the metric.
   t.true(driver.storeCalls.length >= 2);
   await assertStorageFailureCounted(t, 'activity_execution_failed', taskQueue);
+  t.deepEqual(
+    codec.failureContexts.map((context) => context?.type === 'activity' && context.workflowId),
+    [handle.workflowId]
+  );
 });
+
+/** Records the context each store failure's message is encoded with. */
+class StoreFailureContextCodec implements PayloadCodec {
+  readonly failureContexts: (SerializationContext | undefined)[] = [];
+
+  async encode(payloads: Payload[], context?: SerializationContext): Promise<Payload[]> {
+    for (const payload of payloads) {
+      if (payload.data && decode(payload.data).includes('transient store failure')) this.failureContexts.push(context);
+    }
+    return payloads;
+  }
+
+  async decode(payloads: Payload[]): Promise<Payload[]> {
+    return payloads;
+  }
+}
 
 test('a transient activity input retrieve failure retries the activity and recovers', async (t) => {
   const { createWorker, startWorkflow, taskQueue } = helpers(t);
