@@ -1,15 +1,18 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { publishablePackages, tarballsIn } from '../../../scripts/release/pack-packages.ts';
 import { withRegistry } from './registry.ts';
 import { ciLogPath, shell, sleep, spawnLogged, waitOnChild } from './utils.ts';
 
 const packageRoot = resolve(import.meta.dirname, '..');
 const repoRoot = resolve(packageRoot, '..', '..');
+// Run the Ava CLI with this Node process, not with npx and its bin shim. On Windows with Node 26,
+// npx started the bin shim with the wrong directory, and the shim did not find the Ava CLI.
+const avaCli = join(dirname(fileURLToPath(import.meta.resolve('ava'))), 'cli.mjs');
 const npm = shell ? 'npm.cmd' : 'npm';
 
 const defaultPublishTimeoutMinutes = 10;
@@ -24,11 +27,10 @@ async function main(): Promise<void> {
   // The registry runs in this process, so the tests must not block the event loop.
   const runTests = (env: NodeJS.ProcessEnv) =>
     waitOnChild(
-      spawn(shell ? 'npx.cmd' : 'npx', ['ava', './lib/test-*.js', ...match.flatMap((m) => ['--match', m])], {
+      spawn(process.execPath, [avaCli, './lib/test-*.js', ...match.flatMap((m) => ['--match', m])], {
         cwd: packageRoot,
         env: { ...process.env, ...env },
         stdio: 'inherit',
-        shell,
       })
     );
 
