@@ -50,7 +50,9 @@ const plainReferenceStorages = new WeakSet<ExternalStorage>();
 
 /**
  * Turns on or off the payload codec encoding of the references written with `externalStorage`. On
- * by default.
+ * by default. SDK releases that predate encoded references cannot read them: TypeScript before
+ * v1.28.0, Go before v1.53.0, Java before v1.42.0, Python before 1.38.0, .NET before 1.23.0, Ruby
+ * before v1.13.0 and Rust before v1.4.0.
  *
  * @internal
  * @experimental
