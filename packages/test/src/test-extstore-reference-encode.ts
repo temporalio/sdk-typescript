@@ -74,9 +74,9 @@ function makePayload(bodyBytes: number, fill = 0): Payload {
   };
 }
 
-function makeExternalStorage(encodeReferences = true): ExternalStorage {
+function makeExternalStorage({ plainReferences = false } = {}): ExternalStorage {
   const externalStorage = new ExternalStorage({ drivers: [makeFakeDriver({ name: 's3' })], payloadSizeThreshold: 96 });
-  setExternalStorageReferenceEncoding(externalStorage, encodeReferences);
+  if (plainReferences) setExternalStorageReferenceEncoding(externalStorage, false);
   return externalStorage;
 }
 
@@ -149,8 +149,8 @@ test('references are marked without codecs', async (t) => {
   t.deepEqual(marked.externalPayloads, reference.externalPayloads);
 });
 
-test('references are left plain unless reference encoding is turned on', async (t) => {
-  const externalStorage = makeExternalStorage(false);
+test('references are left plain when reference encoding is turned off', async (t) => {
+  const externalStorage = makeExternalStorage({ plainReferences: true });
   const codec = new RecordingCodec();
   const { completion, reference } = await storeActivityCompletion(externalStorage, makePayload(256));
 

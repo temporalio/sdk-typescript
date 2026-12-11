@@ -15,6 +15,7 @@ import {
   setExternalStorageReferenceEncoding,
 } from '@temporalio/common/internal/internal-non-workflow';
 import { temporal } from '@temporalio/proto';
+import { walkGetWorkflowExecutionHistoryResponse } from '@temporalio/proto/internal/payload-visitor.generated';
 import { waitUntil } from '@temporalio/test-helpers';
 import * as activities from './activities';
 import { makeFakeDriver } from './extstore-fake-driver';
@@ -810,6 +811,7 @@ const WRAPPED_ENCODING = 'binary/wrapped';
 /** Wraps each payload in another, recording the context each External Storage reference is encoded with. */
 class ReferenceRecordingCodec implements PayloadCodec {
   readonly referenceContexts = new Map<string, SerializationContext | undefined>();
+  readonly decodedReferences: Payload[] = [];
 
   async encode(payloads: Payload[], context?: SerializationContext): Promise<Payload[]> {
     return payloads.map((payload) => {
@@ -823,6 +825,7 @@ class ReferenceRecordingCodec implements PayloadCodec {
 
   async decode(payloads: Payload[]): Promise<Payload[]> {
     return payloads.map((payload) => {
+      if (isReferencePayload(payload)) this.decodedReferences.push(payload);
       const encoding = payload.metadata?.[METADATA_ENCODING_KEY];
       if (encoding == null || decode(encoding) !== WRAPPED_ENCODING) return payload;
       const message = temporal.api.common.v1.Payload.decode(payload.data!);
@@ -846,17 +849,10 @@ class ReferenceRecordingCodec implements PayloadCodec {
   }
 }
 
-function encodingReferences(externalStorage: ExternalStorage): ExternalStorage {
-  setExternalStorageReferenceEncoding(externalStorage, true);
-  return externalStorage;
-}
-
 test('the client and the Worker encode the references they write with the workflow context', async (t) => {
   const { createWorker, taskQueue } = helpers(t);
   const codec = new ReferenceRecordingCodec();
-  const externalStorage = encodingReferences(
-    new ExternalStorage({ drivers: [makeFakeDriver()], payloadSizeThreshold: 1024 })
-  );
+  const externalStorage = new ExternalStorage({ drivers: [makeFakeDriver()], payloadSizeThreshold: 1024 });
   const dataConverter = { externalStorage, payloadCodecs: [codec] };
   const data = new Uint8Array(4096).fill(5);
 
@@ -888,9 +884,7 @@ test('the client and the Worker encode the references they write with the workfl
 test('the Worker encodes activity input and result references with the activity context', async (t) => {
   const { createWorker, taskQueue } = helpers(t);
   const codec = new ReferenceRecordingCodec();
-  const externalStorage = encodingReferences(
-    new ExternalStorage({ drivers: [makeFakeDriver()], payloadSizeThreshold: 1024 })
-  );
+  const externalStorage = new ExternalStorage({ drivers: [makeFakeDriver()], payloadSizeThreshold: 1024 });
   const dataConverter = { externalStorage, payloadCodecs: [codec] };
   const worker = await createWorker({ activities, dataConverter, payloadCache: false });
   const client = new Client({
@@ -936,4 +930,72 @@ test('the Worker encodes activity input and result references with the activity 
   const activityResult = output.events?.find((e) => e.activityTaskCompletedEventAttributes)
     ?.activityTaskCompletedEventAttributes?.result?.payloads?.[0];
   t.like(await codec.contextOf(t, activityResult), output.context);
+});
+
+/** Every payload in `history`, headers included. */
+async function historyPayloads(history: temporal.api.history.v1.IHistory): Promise<Payload[]> {
+  const payloads: Payload[] = [];
+  await Promise.all(
+    walkGetWorkflowExecutionHistoryResponse(
+      { history },
+      {
+        transformPayload: async (payload) => {
+          payloads.push(payload as Payload);
+          return payload;
+        },
+        transformPayloads: async (batch) => {
+          payloads.push(...(batch as Payload[]));
+          return batch;
+        },
+        skipHeaders: false,
+        skipSearchAttributes: true,
+      },
+      undefined
+    )
+  );
+  return payloads;
+}
+
+test('the client and the Worker resolve the plain references that histories from before encoding hold', async (t) => {
+  const { createWorker, runReplayHistory, taskQueue } = helpers(t);
+  const codec = new ReferenceRecordingCodec();
+  const externalStorage = new ExternalStorage({ drivers: [makeFakeDriver()], payloadSizeThreshold: 1024 });
+  setExternalStorageReferenceEncoding(externalStorage, false);
+  const dataConverter = { externalStorage, payloadCodecs: [codec] };
+  const data = new Uint8Array(4096).fill(5);
+
+  const worker = await createWorker({ activities, dataConverter, payloadCache: false });
+  const client = new Client({
+    connection: t.context.env.connection,
+    namespace: t.context.env.client.options.namespace,
+    dataConverter,
+    payloadCache: false,
+  });
+  const handles = [
+    await client.workflow.start(externalStorageEcho, { taskQueue, workflowId: randomUUID(), args: [data] }),
+    await client.workflow.start(externalStorageActivityInputOffload, {
+      taskQueue,
+      workflowId: randomUUID(),
+      args: [4096],
+    }),
+    await client.workflow.start(externalStorageOffload, { taskQueue, workflowId: randomUUID(), args: [4096] }),
+    await client.workflow.start(externalStorageParentChildOffload, {
+      taskQueue,
+      workflowId: randomUUID(),
+      args: [4096],
+    }),
+  ];
+  const [echoed, ...lengths] = await worker.runUntil(Promise.all(handles.map((handle) => handle.result())));
+  t.deepEqual(echoed, data);
+  t.deepEqual(lengths, [4096, 4096, 4096]);
+
+  for (const handle of handles) {
+    const history = await handle.fetchHistory();
+    const payloads = await historyPayloads(history);
+    t.true(payloads.some(isReferencePayload), `${handle.workflowId} should hold a reference`);
+    t.false(payloads.some(hasReferenceMarker), `${handle.workflowId} should hold only plain references`);
+    await runReplayHistory({ dataConverter }, history);
+  }
+  t.is(codec.referenceContexts.size, 0, 'the codec should not encode a plain reference');
+  t.is(codec.decodedReferences.length, 0, 'the codec should not decode a plain reference');
 });
