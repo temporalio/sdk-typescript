@@ -21,6 +21,7 @@ import {
   encodeToPayload,
   externalStorageRetrieveVisitOptions,
   externalStorageStoreVisitOptions,
+  nexusStorageTarget,
   visit,
   walkDescribeNexusOperationExecutionResponse,
   walkListNexusOperationExecutionsResponse,
@@ -461,6 +462,7 @@ export class NexusClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            initialTarget: nexusStorageTarget(context),
             payloadCache: this.payloadCache,
             driverOperationLimit: this.driverOperationLimit,
           })

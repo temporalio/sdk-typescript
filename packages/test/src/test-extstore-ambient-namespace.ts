@@ -79,7 +79,7 @@ test('schedule memo passes the client namespace', async (t) => {
   t.is(driver.storeCalls[0]!.context.namespace, CLIENT_NAMESPACE);
 });
 
-test('Nexus operation start has no target but passes the client namespace', async (t) => {
+test('Nexus operation start passes the Nexus target and the client namespace', async (t) => {
   const { client, driver, selectContexts } = makeClient({
     startNexusOperationExecution: async () => ({ runId: 'run-1' }),
   });
@@ -89,10 +89,11 @@ test('Nexus operation start has no target but passes the client namespace', asyn
     .createServiceClient({ endpoint: 'endpoint', service })
     .startOperation(service.operations.op, largeArg(), { id: 'op-1', scheduleToCloseTimeout: '1 minute' });
 
+  const target = { kind: 'nexus', endpoint: 'endpoint', service: 'svc', operation: 'op' };
   t.is(selectContexts.length, 1);
-  t.is(selectContexts[0]!.target, undefined);
+  t.deepEqual(selectContexts[0]!.target, target);
   t.is(selectContexts[0]!.namespace, CLIENT_NAMESPACE);
   t.is(driver.storeCalls.length, 1);
-  t.is(driver.storeCalls[0]!.context.target, undefined);
+  t.deepEqual(driver.storeCalls[0]!.context.target, target);
   t.is(driver.storeCalls[0]!.context.namespace, CLIENT_NAMESPACE);
 });

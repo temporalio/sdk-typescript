@@ -25,6 +25,7 @@ import { helpers, makeTestFunction } from './helpers-integration';
 import {
   externalStorageActivityInputOffload,
   externalStorageByteFidelity,
+  externalStorageChildSummaryOffload,
   externalStorageContinueAsNewSource,
   externalStorageEcho,
   externalStorageHeartbeatDetailsOffload,
@@ -169,7 +170,9 @@ test('driverSelector routes offloaded payloads to the chosen driver', async (t) 
     driverSelector: (context) => {
       observedTarget = context.target;
       observedNamespace = context.namespace;
-      return context.target?.type === 'externalStorageOffload' ? driverB : driverA;
+      return context.target?.kind === 'workflow' && context.target.type === 'externalStorageOffload'
+        ? driverB
+        : driverA;
     },
     payloadSizeThreshold: 1024,
   });
@@ -180,7 +183,7 @@ test('driverSelector routes offloaded payloads to the chosen driver', async (t) 
 
   t.is(len, payloadSize);
   t.is(observedTarget?.kind, 'workflow');
-  t.is(observedTarget?.type, 'externalStorageOffload');
+  t.is(observedTarget?.kind === 'workflow' ? observedTarget.type : undefined, 'externalStorageOffload');
   t.is(observedNamespace, t.context.env.client.options.namespace);
   t.is(driverA.storeCalls.length, 0);
   t.is(driverB.storeCalls.length, 1);
@@ -230,7 +233,7 @@ test('large heartbeat details are offloaded and recovered on retry', async (t) =
   // The heartbeat store carried the owning workflow as its target (the activity is workflow-bound).
   const target = requireDefined(driver.storeCalls[0], 'expected a heartbeat store call').context.target;
   t.is(target?.kind, 'workflow');
-  t.is(target?.type, 'externalStorageHeartbeatDetailsOffload');
+  t.is(target?.kind === 'workflow' ? target.type : undefined, 'externalStorageHeartbeatDetailsOffload');
 });
 
 test('child workflow input and result are offloaded in both directions', async (t) => {
@@ -251,13 +254,35 @@ test('child workflow input and result are offloaded in both directions', async (
   // The parent's own final result stays inline.
   t.is(driver.storeCalls.length, 2);
   t.is(driver.retrieveCalls.length, 2);
-  t.is(driver.storeCalls[0].context.target?.kind, 'workflow');
-  t.is(driver.storeCalls[0].context.target?.type, 'externalStorageEcho');
+  const childInputTarget = driver.storeCalls[0].context.target;
+  t.is(childInputTarget?.kind, 'workflow');
+  t.is(childInputTarget?.kind === 'workflow' ? childInputTarget.type : undefined, 'externalStorageEcho');
   t.deepEqual(driver.storeCalls[1].context.target, {
     kind: 'workflow',
     namespace: t.context.env.client.options.namespace,
     id: handle.workflowId,
     runId: handle.firstExecutionRunId,
+  });
+});
+
+test('a child workflow summary is stored with the child', async (t) => {
+  const { createWorker, startWorkflow } = helpers(t);
+
+  const driver = makeFakeDriver();
+  const externalStorage = new ExternalStorage({ drivers: [driver], payloadSizeThreshold: 1024 });
+  const worker = await createWorker({ activities, dataConverter: { externalStorage }, payloadCache: false });
+
+  const childWorkflowId = `child-${randomUUID()}`;
+  const handle = await startWorkflow(externalStorageChildSummaryOffload, { args: [childWorkflowId, 4096] });
+  await worker.runUntil(handle.result());
+
+  // The server copies the summary into the child's start event
+  t.is(driver.storeCalls.length, 1);
+  t.deepEqual(driver.storeCalls[0]!.context.target, {
+    kind: 'workflow',
+    namespace: t.context.env.client.options.namespace,
+    id: childWorkflowId,
+    type: 'externalStorageEcho',
   });
 });
 
@@ -782,7 +807,7 @@ test('schedule create offloads a large memo and describe retrieves it', async (t
   t.true(isReferencePayload(createReq!.memo!.fields!.blob), 'schedule memo should be offloaded on create');
   const target = driver.storeCalls[0].context.target;
   t.is(target?.kind, 'workflow');
-  t.is(target?.namespace, t.context.env.client.options.namespace);
+  t.is(target?.kind === 'workflow' ? target.namespace : undefined, t.context.env.client.options.namespace);
   t.is(target?.kind === 'workflow' ? target.type : undefined, 'w');
 
   const description = await handle.describe();

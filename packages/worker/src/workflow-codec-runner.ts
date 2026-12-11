@@ -496,6 +496,17 @@ export class WorkflowCodecRunner {
   }
 
   /**
+   * Returns the context that {@link encodeCompletion} encoded `message` of `completion` with. An
+   * Update's pending context is dropped once its response is encoded, before the completion is stored.
+   */
+  public completionMessageContext(
+    completion: coresdk.workflow_completion.IWorkflowActivationCompletion,
+    message: object
+  ): SerializationContext | undefined {
+    return this.completionContexts.get(completion)?.get(message);
+  }
+
+  /**
    * Encodes the External Storage references that a store visit wrote into a completion returned by
    * {@link encodeCompletion}, each with the context its stored payload was encoded with. System
    * Nexus inputs are not visited; see {@link encodeSystemNexusInputReferences}.

@@ -11,6 +11,7 @@ import {
   encodeExternalStorageReferences,
   encodeToPayloadsWithContext,
   externalStorageStoreVisitOptions,
+  nexusStorageTarget,
   visit,
   walkRecordActivityTaskHeartbeatByIdRequest,
   walkRecordActivityTaskHeartbeatRequest,
@@ -177,6 +178,17 @@ export class AsyncCompletionClient extends BaseClient {
   }
 
   /**
+   * An Activity started from a Nexus operation handler returns its outcome to the Nexus caller. Its
+   * heartbeat details never reach the caller: they go back to the Activity's own next attempt.
+   */
+  protected completionStorageTargetFor(
+    taskTokenOrFullActivityId: Uint8Array | FullActivityId,
+    context: ActivitySerializationContext | NexusSerializationContext | undefined
+  ): StorageDriverTargetInfo {
+    return context?.type === 'nexus' ? nexusStorageTarget(context) : this.storageTargetFor(taskTokenOrFullActivityId);
+  }
+
+  /**
    * Transforms grpc errors into well defined TS errors.
    */
   protected handleError(err: unknown): never {
@@ -240,7 +252,7 @@ export class AsyncCompletionClient extends BaseClient {
             externalStorageStoreVisitOptions({
               externalStorage,
               namespace: this.options.namespace,
-              initialTarget: this.storageTargetFor(taskTokenOrFullActivityId),
+              initialTarget: this.completionStorageTargetFor(taskTokenOrFullActivityId, context),
               payloadCache: this.payloadCache,
               driverOperationLimit: this.driverOperationLimit,
             })
@@ -264,7 +276,7 @@ export class AsyncCompletionClient extends BaseClient {
             externalStorageStoreVisitOptions({
               externalStorage,
               namespace: this.options.namespace,
-              initialTarget: this.storageTargetFor(taskTokenOrFullActivityId),
+              initialTarget: this.completionStorageTargetFor(taskTokenOrFullActivityId, context),
               payloadCache: this.payloadCache,
               driverOperationLimit: this.driverOperationLimit,
             })
@@ -312,7 +324,7 @@ export class AsyncCompletionClient extends BaseClient {
             externalStorageStoreVisitOptions({
               externalStorage,
               namespace: this.options.namespace,
-              initialTarget: this.storageTargetFor(taskTokenOrFullActivityId),
+              initialTarget: this.completionStorageTargetFor(taskTokenOrFullActivityId, context),
               payloadCache: this.payloadCache,
               driverOperationLimit: this.driverOperationLimit,
             })
@@ -336,7 +348,7 @@ export class AsyncCompletionClient extends BaseClient {
             externalStorageStoreVisitOptions({
               externalStorage,
               namespace: this.options.namespace,
-              initialTarget: this.storageTargetFor(taskTokenOrFullActivityId),
+              initialTarget: this.completionStorageTargetFor(taskTokenOrFullActivityId, context),
               payloadCache: this.payloadCache,
               driverOperationLimit: this.driverOperationLimit,
             })
@@ -388,7 +400,7 @@ export class AsyncCompletionClient extends BaseClient {
             externalStorageStoreVisitOptions({
               externalStorage,
               namespace: this.options.namespace,
-              initialTarget: this.storageTargetFor(taskTokenOrFullActivityId),
+              initialTarget: this.completionStorageTargetFor(taskTokenOrFullActivityId, context),
               payloadCache: this.payloadCache,
               driverOperationLimit: this.driverOperationLimit,
             })
@@ -412,7 +424,7 @@ export class AsyncCompletionClient extends BaseClient {
             externalStorageStoreVisitOptions({
               externalStorage,
               namespace: this.options.namespace,
-              initialTarget: this.storageTargetFor(taskTokenOrFullActivityId),
+              initialTarget: this.completionStorageTargetFor(taskTokenOrFullActivityId, context),
               payloadCache: this.payloadCache,
               driverOperationLimit: this.driverOperationLimit,
             })

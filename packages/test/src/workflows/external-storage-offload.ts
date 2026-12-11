@@ -76,6 +76,15 @@ export async function externalStorageParentChildOffload(sizeBytes: number): Prom
   return result.length;
 }
 
+/** Parent workflow that starts a child with a large static summary and a small argument. */
+export async function externalStorageChildSummaryOffload(childWorkflowId: string, summarySize: number): Promise<void> {
+  await executeChild(externalStorageEcho, {
+    workflowId: childWorkflowId,
+    args: [new Uint8Array(0)],
+    staticSummary: 's'.repeat(summarySize),
+  });
+}
+
 /**
  * Returns its argument unchanged. Used directly (a large arg/result round-trips through the client
  * boundary) and as the child in {@link externalStorageParentChildOffload}.

@@ -17,6 +17,7 @@ import type {
   ActivitySerializationContext,
   NexusSerializationContext,
   PayloadTypeInfo,
+  SerializationContext,
   StorageDriverTargetInfo,
 } from '@temporalio/common';
 import {
@@ -50,6 +51,7 @@ import {
   externalStorageRetrieveVisitOptions,
   externalStorageStoreVisitOptions,
   newDriverOperationLimit,
+  nexusStorageTarget,
   suggestContinueAsNewReasonsFromProto,
   visit,
   walkActivityHeartbeat,
@@ -74,6 +76,7 @@ import {
   nexusSerializationContextFromProto,
   type NonNullableObject,
   type OmitFirstParam,
+  TEMPORAL_SYSTEM_NEXUS_ENDPOINT,
   throwIfReservedName,
 } from '@temporalio/common/internal/internal-workflow';
 import { workflowLogAttributes } from '@temporalio/workflow/internal/logs';
@@ -1362,7 +1365,7 @@ export class Worker {
             const { externalStorage } = this.options.loadedDataConverter;
             const completion = { taskToken, result };
             if (externalStorage) {
-              const initialTarget = info ? activityStorageTarget(info) : undefined;
+              const initialTarget = info ? activityCompletionStorageTarget(info) : undefined;
               try {
                 await visit(
                   completion,
@@ -1502,6 +1505,7 @@ export class Worker {
               externalStorageStoreVisitOptions({
                 externalStorage,
                 namespace: this.options.namespace,
+                initialTarget: context ? nexusStorageTarget(context) : undefined,
                 payloadCache: this.options.payloadCache,
                 logger: this.logger,
                 driverOperationLimit: this.driverOperationLimit,
@@ -1748,7 +1752,9 @@ export class Worker {
               runId: activation.runId,
               type: workflow.info.workflowType,
             },
-            deriveContext: workflowCommandStoreTarget(namespace, workflow.info),
+            deriveContext: workflowCommandStoreTarget(namespace, workflow.info, (message) =>
+              workflowCodecRunner.completionMessageContext(encodedCompletion, message)
+            ),
             metrics: uploadMetrics,
             payloadCache: this.options.payloadCache,
             logger: this.logger,
@@ -2596,6 +2602,15 @@ function activityStorageTarget(info: ActivityInfo): StorageDriverTargetInfo {
       };
 }
 
+// A standalone activity started from a Nexus operation handler returns its result and failure to the
+// Nexus caller. Its heartbeat details never reach the caller: they go back to the activity's own next
+// attempt.
+function activityCompletionStorageTarget(info: ActivityInfo): StorageDriverTargetInfo {
+  return info.nexusSerializationContext
+    ? nexusStorageTarget(info.nexusSerializationContext)
+    : activityStorageTarget(info);
+}
+
 function workflowTaskFailedCause(error: unknown): temporal.api.enums.v1.WorkflowTaskFailedCause | undefined {
   return error instanceof ExternalStorageError
     ? temporal.api.enums.v1.WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_EXTERNAL_STORAGE_FAILURE
@@ -2676,25 +2691,55 @@ async function extractActivityInfo({
   };
 }
 
+/**
+ * @param encodingContext the context that a message of the completion was encoded with
+ */
 function workflowCommandStoreTarget(
   namespace: string,
-  info: WorkflowInfo
+  info: WorkflowInfo,
+  encodingContext: (message: object) => SerializationContext | undefined
 ): (
   message: object,
   typeName: string,
   context: StorageDriverTargetInfo | undefined
 ) => StorageDriverTargetInfo | undefined {
+  // Payloads encoded for a Nexus caller go back to it: those of a Workflow started by a Nexus
+  // operation handler, and of an Update that one sent.
+  const returnedToNexusCaller = (message: object): StorageDriverTargetInfo | undefined => {
+    const context = encodingContext(message);
+    return context?.type === 'nexus' ? nexusStorageTarget(context) : undefined;
+  };
   return (message, typeName, context) => {
     switch (typeName) {
-      case 'coresdk.workflow_commands.StartChildWorkflowExecution': {
-        const command = message as coresdk.workflow_commands.IStartChildWorkflowExecution;
+      case 'coresdk.workflow_commands.WorkflowCommand': {
+        // The server copies a child's user metadata into the child. Every other command's user
+        // metadata stays only in this Workflow's history, so only its attributes get a target of
+        // their own.
+        const child = (message as coresdk.workflow_commands.IWorkflowCommand).startChildWorkflowExecution;
+        if (child == null) return context;
         return {
           kind: 'workflow',
-          namespace: command.namespace || namespace,
-          id: command.workflowId ?? undefined,
-          type: command.workflowType ?? undefined,
+          namespace: child.namespace || namespace,
+          id: child.workflowId ?? undefined,
+          type: child.workflowType ?? undefined,
         };
       }
+      case 'coresdk.workflow_commands.ScheduleNexusOperation': {
+        const command = message as coresdk.workflow_commands.IScheduleNexusOperation;
+        // No registered endpoint stands behind a System Nexus operation. One that declares a target
+        // has its input stored separately; one that doesn't acts on no execution that could hold its
+        // payloads.
+        if (command.endpoint === TEMPORAL_SYSTEM_NEXUS_ENDPOINT) return context;
+        return nexusStorageTarget({
+          type: 'nexus',
+          endpoint: command.endpoint ?? '',
+          service: command.service ?? '',
+          operation: command.operation ?? '',
+        });
+      }
+      case 'coresdk.workflow_commands.FailWorkflowExecution':
+      case 'coresdk.workflow_commands.UpdateResponse':
+        return returnedToNexusCaller(message) ?? context;
       case 'coresdk.workflow_commands.SignalExternalWorkflowExecution':
       case 'coresdk.workflow_commands.RequestCancelExternalWorkflowExecution': {
         const command = message as coresdk.workflow_commands.ISignalExternalWorkflowExecution & {
@@ -2704,11 +2749,13 @@ function workflowCommandStoreTarget(
         return { kind: 'workflow', namespace: command.workflowExecution?.namespace || namespace, id: workflowId };
       }
       case 'coresdk.workflow_commands.ContinueAsNewWorkflowExecution': {
-        if (context == null) return context;
+        if (context?.kind !== 'workflow') return context;
         const command = message as coresdk.workflow_commands.IContinueAsNewWorkflowExecution;
         return { ...context, runId: undefined, type: command.workflowType || context.type };
       }
       case 'coresdk.workflow_commands.CompleteWorkflowExecution': {
+        const nexusTarget = returnedToNexusCaller(message);
+        if (nexusTarget != null) return nexusTarget;
         const { parent } = info;
         if (parent == null || info.continuedFromExecutionRunId != null) return context;
         return {

@@ -90,6 +90,14 @@ function buildContextSegments({ target, namespace }: StorageDriverStoreContext):
       `/ri/${encodeObjectNameSegment(target.runId)}`
     );
   }
+  // Without an endpoint there is no authorization scope to key by.
+  if (target?.kind === 'nexus' && target.endpoint) {
+    return (
+      `/ep/${encodeObjectNameSegment(target.endpoint)}` +
+      `/sv/${encodeObjectNameSegment(target.service)}` +
+      `/op/${encodeObjectNameSegment(target.operation)}`
+    );
+  }
   return `/ns/${encodeObjectNameSegment(namespace)}`;
 }
 
