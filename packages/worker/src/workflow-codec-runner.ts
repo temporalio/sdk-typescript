@@ -1,6 +1,7 @@
 import type {
   ActivitySerializationContext,
   ExternalStorage,
+  LoadedDataConverter,
   NexusSerializationContext,
   PayloadCodec,
   SerializationContext,
@@ -10,7 +11,10 @@ import type { ContextDeriver, Decoded, Encoded, VisitOptions } from '@temporalio
 import {
   decode,
   encode,
+  encodeExternalStorageReferences,
+  encodesExternalStorageReferences,
   externalStorageReferenceDecodeVisitOptions,
+  externalStorageReferenceEncodeVisitOptions,
   limit,
   visit,
   walkWorkflowActivation,
@@ -18,7 +22,12 @@ import {
 } from '@temporalio/common/internal/internal-non-workflow';
 import { nexusSerializationContextFromProto } from '@temporalio/common/internal/internal-workflow';
 import { coresdk } from '@temporalio/proto';
-import { decodeSystemNexusOutput, encodeSystemNexusInput, isSystemNexusEnvelope } from './system-nexus-operations';
+import {
+  decodeSystemNexusOutput,
+  encodeSystemNexusInput,
+  isSystemNexusEnvelope,
+  transformEncodedSystemNexusEnvelope,
+} from './system-nexus-operations';
 
 /**
  * Maximum number of concurrent codec calls per activation or completion.
@@ -60,6 +69,16 @@ export class WorkflowCodecRunner {
    * caller, which decodes them with it. Kept until the response that finishes the Update is encoded.
    */
   private readonly nexusUpdateContexts = new Map<string, NexusSerializationContext>();
+
+  /**
+   * For each completion that {@link encodeCompletion} returned, the context it encoded each message's
+   * payloads with. The pending contexts that selected them may have changed by the time the
+   * completion's External Storage references are encoded.
+   */
+  private readonly completionContexts = new WeakMap<
+    coresdk.workflow_completion.IWorkflowActivationCompletion,
+    WeakMap<object, SerializationContext>
+  >();
 
   constructor(
     private readonly codecs: PayloadCodec[],
@@ -349,13 +368,14 @@ export class WorkflowCodecRunner {
     const isSystemNexus = (command: coresdk.workflow_commands.IScheduleNexusOperation): boolean =>
       systemInputs.some((input) => input.command === command);
     const finishedUpdates: string[] = [];
+    const messageContexts = new WeakMap<object, SerializationContext>();
     const visitorOptions: Omit<VisitOptions<SerializationContext>, 'initialContext'> = {
       transformPayload: async (payload, context) => (await encode(this.codecs, [payload], context))[0]!,
       transformPayloads: (payloads, context) => encode(this.codecs, payloads, context),
       skipHeaders: !this.codecHeaders,
       skipSearchAttributes: true,
       limit: this.codecOperationLimit,
-      deriveContext: (message, typeName, context) => {
+      deriveContext: recordingContexts(messageContexts, (message, typeName, context) => {
         if (typeName !== 'coresdk.workflow_commands.WorkflowCommand') {
           if (typeName === 'coresdk.workflow_commands.ScheduleActivity') {
             return this.activityContext(message as coresdk.workflow_commands.IScheduleActivity, false);
@@ -439,13 +459,14 @@ export class WorkflowCodecRunner {
           this.pendingCompletionContexts.cancelWorkflow.set(cancel.seq, cancelContext);
         }
         return userMetadataContext;
-      },
+      }),
     };
     await visit<coresdk.workflow_completion.IWorkflowActivationCompletion, SerializationContext>(
       encodedCompletion,
       walkWorkflowActivationCompletion,
       { ...visitorOptions, initialContext: this.workflowContext }
     );
+    this.completionContexts.set(encodedCompletion, messageContexts);
     for (const protocolInstanceId of finishedUpdates) {
       this.nexusUpdateContexts.delete(protocolInstanceId);
     }
@@ -473,4 +494,53 @@ export class WorkflowCodecRunner {
     }
     return encodedCompletion as Encoded<coresdk.workflow_completion.IWorkflowActivationCompletion>;
   }
+
+  /**
+   * Encodes the External Storage references that a store visit wrote into a completion returned by
+   * {@link encodeCompletion}, each with the context its stored payload was encoded with. System
+   * Nexus inputs are not visited; see {@link encodeSystemNexusInputReferences}.
+   */
+  public async encodeCompletionReferences(
+    completion: coresdk.workflow_completion.IWorkflowActivationCompletion,
+    dataConverter: Pick<LoadedDataConverter, 'externalStorage' | 'payloadCodecs'>
+  ): Promise<void> {
+    const messageContexts = this.completionContexts.get(completion);
+    await encodeExternalStorageReferences(completion, walkWorkflowActivationCompletion, dataConverter, {
+      initialContext: this.workflowContext,
+      deriveContext: (message, _typeName, context) => messageContexts?.get(message) ?? context,
+    });
+  }
+
+  /**
+   * Encodes the External Storage references that a store visit wrote into the System Nexus input of
+   * `command`, from a completion returned by {@link encodeCompletion}, with the context the input
+   * was encoded with.
+   */
+  public async encodeSystemNexusInputReferences(
+    command: coresdk.workflow_commands.IScheduleNexusOperation,
+    dataConverter: Pick<LoadedDataConverter, 'externalStorage' | 'payloadCodecs'>
+  ): Promise<void> {
+    if (command.input == null || !encodesExternalStorageReferences(dataConverter.externalStorage)) return;
+    const entry = command.seq == null ? undefined : this.pendingCompletionContexts.nexusOperation.get(command.seq);
+    command.input = await transformEncodedSystemNexusEnvelope(
+      command.service,
+      command.operation,
+      command.input,
+      externalStorageReferenceEncodeVisitOptions({
+        codecs: dataConverter.payloadCodecs,
+        initialContext: entry?.kind === 'system-nexus' ? entry.context : this.workflowContext,
+      })
+    );
+  }
+}
+
+function recordingContexts<Ctx>(
+  contexts: WeakMap<object, Ctx>,
+  deriveContext: ContextDeriver<Ctx>
+): ContextDeriver<Ctx> {
+  return (message, typeName, context) => {
+    const derived = deriveContext(message, typeName, context);
+    contexts.set(message, derived);
+    return derived;
+  };
 }

@@ -17,6 +17,7 @@ import {
   decodeExternalStorageReferences,
   decodeOptionalFailureToOptionalError,
   decodeOptionalSinglePayload,
+  encodeExternalStorageReferences,
   encodeToPayload,
   externalStorageRetrieveVisitOptions,
   externalStorageStoreVisitOptions,
@@ -464,6 +465,12 @@ export class NexusClient extends BaseClient {
             driverOperationLimit: this.driverOperationLimit,
           })
         );
+        await encodeExternalStorageReferences(req, walkStartNexusOperationExecutionRequest, this.dataConverter, {
+          initialContext: context,
+          // User metadata carries no operation context.
+          deriveContext: (_message, typeName, current) =>
+            typeName === 'temporal.api.sdk.v1.UserMetadata' ? undefined : current,
+        });
       }
       res = await this.connection.workflowService.startNexusOperationExecution(req);
     } catch (err: unknown) {

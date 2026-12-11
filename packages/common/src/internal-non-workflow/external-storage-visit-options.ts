@@ -5,14 +5,20 @@ import type { LoadedDataConverter } from '../converter/data-converter';
 import type { ExternalStorage, StorageDriverTargetInfo } from '../converter/extstore';
 import type { PayloadCodec } from '../converter/payload-codec';
 import type { SerializationContext } from '../converter/serialization-context';
-import { ExternalStorageNotConfiguredError } from '../errors';
+import { ExternalStorageNotConfiguredError, ValueError } from '../errors';
 import type { Payload } from '../interfaces';
 import type { Logger } from '../logger';
 import type { PayloadCache } from '../payload-cache';
-import { decode } from './codec-helpers';
+import { decode, encode } from './codec-helpers';
 import type { ExternalStorageMetricsAccumulator } from './external-storage-metrics';
 import { ExternalStorageRunner } from './external-storage-runner';
-import { hasReferenceMarker, isReferencePayload, undecodableReferenceError } from './extstore-helpers';
+import {
+  encodesExternalStorageReferences,
+  hasReferenceMarker,
+  isReferencePayload,
+  markReferencePayload,
+  undecodableReferenceError,
+} from './extstore-helpers';
 import { visit, type ContextDeriver, type VisitOptions } from './payload-visitor';
 
 /**
@@ -232,4 +238,92 @@ async function decodeReferencePayloads(
     );
   }
   return decoded;
+}
+
+/** @internal @experimental */
+export interface ExternalStorageReferenceEncodeVisitOptions {
+  /** Payload codecs to encode the references with. With none, references are only marked. */
+  codecs: PayloadCodec[];
+  /** Serialization context before any message is entered. */
+  initialContext?: SerializationContext;
+  /** Derives the serialization context the SDK encoded each message's payloads with. */
+  deriveContext?: ContextDeriver<SerializationContext | undefined>;
+}
+
+/**
+ * Must run after {@link externalStorageStoreVisitOptions}, on the references it wrote. Each one is
+ * encoded with the context its stored payload was encoded with, then marked, so that a reader knows
+ * to decode it before reading it as a reference.
+ *
+ * Header references are encoded whether or not header values are, because what reaches history is
+ * the reference, not the header value.
+ *
+ * Each reference gets its own codec call, one at a time, as in
+ * {@link externalStorageReferenceDecodeVisitOptions}.
+ *
+ * @internal
+ * @experimental
+ */
+export function externalStorageReferenceEncodeVisitOptions({
+  codecs,
+  initialContext,
+  deriveContext,
+}: ExternalStorageReferenceEncodeVisitOptions): VisitOptions<SerializationContext | undefined> {
+  const encodeReferences = (payloads: Payload[], context: SerializationContext | undefined) =>
+    encodeReferencePayloads(payloads, codecs, context);
+  return {
+    transformPayloads: encodeReferences,
+    transformPayload: (payload, context) => encodeReferences([payload], context).then((encoded) => encoded[0]!),
+    deriveContext,
+    initialContext,
+    skipSearchAttributes: true,
+  };
+}
+
+/**
+ * Encodes the External Storage references that a store visit wrote into `message` with the data
+ * converter's codecs, if its External Storage encodes references. Runs even without codecs, so that
+ * the references are marked.
+ *
+ * @internal
+ * @experimental
+ */
+export async function encodeExternalStorageReferences<Root>(
+  message: Root,
+  walk: (
+    root: Root,
+    env: WalkEnv<SerializationContext | undefined>,
+    context: SerializationContext | undefined
+  ) => Promise<unknown>[],
+  dataConverter: Pick<LoadedDataConverter, 'externalStorage' | 'payloadCodecs'>,
+  options: Pick<ExternalStorageReferenceEncodeVisitOptions, 'initialContext' | 'deriveContext'> = {}
+): Promise<void> {
+  if (!encodesExternalStorageReferences(dataConverter.externalStorage)) return;
+  await visit(
+    message,
+    walk,
+    externalStorageReferenceEncodeVisitOptions({ codecs: dataConverter.payloadCodecs, ...options })
+  );
+}
+
+async function encodeReferencePayloads(
+  payloads: Payload[],
+  codecs: PayloadCodec[],
+  context: SerializationContext | undefined
+): Promise<Payload[]> {
+  const encoded: Payload[] = [];
+  for (const payload of payloads) {
+    if (!isReferencePayload(payload) || hasReferenceMarker(payload)) {
+      encoded.push(payload);
+      continue;
+    }
+    const result = await encode(codecs, [payload], context);
+    const [reference] = result;
+    if (result.length !== 1 || reference === undefined) {
+      throw new ValueError(`Payload codec returned ${result.length} payloads for one external storage reference`);
+    }
+    // externalPayloads describes the stored payload, and a codec need not keep it.
+    encoded.push({ ...markReferencePayload(reference), externalPayloads: payload.externalPayloads });
+  }
+  return encoded;
 }
