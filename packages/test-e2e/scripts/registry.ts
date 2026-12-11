@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { setFlagsFromString } from 'node:v8';
 import { runServer } from 'verdaccio';
 
 const port = 4873;
@@ -12,6 +13,15 @@ interface VerdaccioServer {
 
 async function startRegistry(registryDir: string): Promise<VerdaccioServer> {
   mkdirSync(registryDir, { recursive: true });
+
+  // On Node 26, the JSON.stringify fast path can stop the process with "Zone Allocation failed".
+  // See https://github.com/nodejs/node/issues/66489.
+  // Node 22 does not have the fast path. Node 24 has the fast path, but it is off by default.
+  // Verdaccio calls JSON.stringify on the attachments of each publish request, which contain the
+  // tarball as base64. This failure occurs when Verdaccio receives the @temporalio/core-bridge tarball.
+  if (Number(process.versions.node.split('.')[0]) === 26) {
+    setFlagsFromString('--no-json-stringify-fast-path');
+  }
 
   const app = await runServer({
     self_path: registryDir,
