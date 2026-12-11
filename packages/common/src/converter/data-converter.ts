@@ -58,7 +58,8 @@ export interface DataConverter {
    *
    * When set, {@link Payload}s whose size exceeds {@link ExternalStorage.payloadSizeThreshold} are written to one of the
    * configured {@link StorageDriver}s and replaced on the wire by a small reference; they are transparently retrieved
-   * again on the receiving side.
+   * again on the receiving side. The references are encoded with {@link DataConverter.payloadCodecs}, like any other
+   * payload.
    *
    * @experimental
    */

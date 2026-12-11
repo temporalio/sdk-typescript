@@ -46,20 +46,22 @@ export function markReferencePayload(payload: Payload): Payload {
   };
 }
 
-const referenceEncodingStorages = new WeakSet<ExternalStorage>();
+const plainReferenceStorages = new WeakSet<ExternalStorage>();
 
 /**
- * Turns on or off the payload codec encoding of the references written with `externalStorage`. Off
- * by default, because an SDK release that predates encoded references cannot read them.
+ * Turns on or off the payload codec encoding of the references written with `externalStorage`. On
+ * by default. SDK releases that predate encoded references cannot read them: TypeScript before
+ * v1.28.0, Go before v1.53.0, Java before v1.42.0, Python before 1.38.0, .NET before 1.23.0, Ruby
+ * before v1.13.0 and Rust before v1.4.0.
  *
  * @internal
  * @experimental
  */
 export function setExternalStorageReferenceEncoding(externalStorage: ExternalStorage, enabled: boolean): void {
   if (enabled) {
-    referenceEncodingStorages.add(externalStorage);
+    plainReferenceStorages.delete(externalStorage);
   } else {
-    referenceEncodingStorages.delete(externalStorage);
+    plainReferenceStorages.add(externalStorage);
   }
 }
 
@@ -70,7 +72,7 @@ export function setExternalStorageReferenceEncoding(externalStorage: ExternalSto
  * @experimental
  */
 export function encodesExternalStorageReferences(externalStorage: ExternalStorage | undefined): boolean {
-  return externalStorage !== undefined && referenceEncodingStorages.has(externalStorage);
+  return externalStorage !== undefined && !plainReferenceStorages.has(externalStorage);
 }
 
 /**
