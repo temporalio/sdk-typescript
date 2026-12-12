@@ -2,6 +2,7 @@ import {
   defaultPayloadConverter,
   type Payload,
   type SerializationContext,
+  type StorageDriverTargetInfo,
   type TypeInfo,
   fromPayloadWithTypeInfo,
 } from '@temporalio/common';
@@ -16,11 +17,18 @@ export function isSystemNexusOperation(service: string | undefined, operation: s
   );
 }
 
+interface SystemNexusOperationDefinition {
+  readonly serializationContext?: (input: unknown) => SerializationContext;
+  readonly storageTarget?: (input: unknown) => StorageDriverTargetInfo;
+}
+
 export function systemNexusOperationDefinition(
   service: string,
   operation: string
-): (typeof operationRegistry)[number] | undefined {
-  return operationRegistry.find((entry) => entry.service === service && entry.operation === operation);
+): SystemNexusOperationDefinition | undefined {
+  return operationRegistry.find((entry) => entry.service === service && entry.operation === operation) as
+    | SystemNexusOperationDefinition
+    | undefined;
 }
 
 /** Decode the JSON envelope returned by the Worker runtime to its generated protobuf shape. */
