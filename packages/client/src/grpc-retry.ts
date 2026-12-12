@@ -178,7 +178,20 @@ export function makeGrpcRetryInterceptor(retryOptions: GrpcRetryOptions): Interc
           .withOnReceiveStatus((status, next) => {
             const retry = () => {
               attempt++;
-              const call = nextCall(options);
+              let call: ReturnType<typeof nextCall>;
+              try {
+                call = nextCall(options);
+              } catch (err) {
+                // The channel was closed while this retry was pending; fail the call instead of
+                // throwing from a timer, which would crash the process.
+                savedMessageNext(savedReceiveMessage);
+                next({
+                  code: grpc.status.UNAVAILABLE,
+                  details: err instanceof Error ? err.message : String(err),
+                  metadata: new grpc.Metadata(),
+                });
+                return;
+              }
               call.start(metadata, {
                 onReceiveMessage(message) {
                   savedReceiveMessage = message;
