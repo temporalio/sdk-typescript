@@ -1,5 +1,6 @@
 import { fork } from 'node:child_process';
 import * as http2 from 'node:http2';
+import * as net from 'node:net';
 import * as util from 'node:util';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
@@ -286,6 +287,122 @@ test('healthService works', async (t) => {
   const conn = await Connection.connect({ address: `127.0.0.1:${port}` });
   const response = await conn.healthService.check({});
   t.is(response.status, grpcProto.health.v1.HealthCheckResponse.ServingStatus.SERVING);
+});
+
+test('ensureConnected retries after a transient getSystemInfo failure', async (t) => {
+  let requests = 0;
+  const server = new grpc.Server();
+  server.addService(workflowServiceProtoDescriptor.temporal.api.workflowservice.v1.WorkflowService.service, {
+    getSystemInfo(
+      _call: grpc.ServerUnaryCall<
+        temporal.api.workflowservice.v1.IGetSystemInfoRequest,
+        temporal.api.workflowservice.v1.IGetSystemInfoResponse
+      >,
+      callback: grpc.sendUnaryData<temporal.api.workflowservice.v1.IGetSystemInfoResponse>
+    ) {
+      requests++;
+      callback(requests === 1 ? { code: grpc.status.UNAVAILABLE } : null, {});
+    },
+  });
+  const port = await bindLocalhost(server);
+  // No interceptors, so that the retry interceptor doesn't hide the failed handshake.
+  const conn = Connection.lazy({ address: `127.0.0.1:${port}`, interceptors: [] });
+  try {
+    await t.throwsAsync(conn.ensureConnected(), { message: 'Failed to connect to Temporal server' });
+    t.is(requests, 1);
+
+    await conn.ensureConnected();
+    t.is(requests, 2);
+
+    // A successful attempt remains memoized.
+    await conn.ensureConnected();
+    t.is(requests, 2);
+  } finally {
+    await conn.close();
+    server.forceShutdown();
+  }
+});
+
+test('ensureConnected shares one in-flight attempt and reports its failure to every caller', async (t) => {
+  let requests = 0;
+  let fail = true;
+  const server = new grpc.Server();
+  server.addService(workflowServiceProtoDescriptor.temporal.api.workflowservice.v1.WorkflowService.service, {
+    getSystemInfo(
+      _call: grpc.ServerUnaryCall<
+        temporal.api.workflowservice.v1.IGetSystemInfoRequest,
+        temporal.api.workflowservice.v1.IGetSystemInfoResponse
+      >,
+      callback: grpc.sendUnaryData<temporal.api.workflowservice.v1.IGetSystemInfoResponse>
+    ) {
+      requests++;
+      callback(fail ? { code: grpc.status.UNAVAILABLE } : null, {});
+    },
+  });
+  const port = await bindLocalhost(server);
+  const conn = Connection.lazy({ address: `127.0.0.1:${port}`, interceptors: [] });
+  try {
+    const failedAttempts = [conn.ensureConnected(), conn.ensureConnected(), conn.ensureConnected()];
+    for (const attempt of failedAttempts) {
+      await t.throwsAsync(attempt, { message: 'Failed to connect to Temporal server' });
+    }
+    t.is(requests, 1);
+
+    fail = false;
+    await Promise.all([conn.ensureConnected(), conn.ensureConnected()]);
+    t.is(requests, 2);
+  } finally {
+    await conn.close();
+    server.forceShutdown();
+  }
+});
+
+test('ensureConnected retries after a connect timeout once the server is listening', async (t) => {
+  // Accepts TCP connections then drops them, so that the gRPC handshake never completes.
+  const dummy = net.createServer((socket) => socket.destroy());
+  await new Promise<void>((resolve) => dummy.listen(0, '127.0.0.1', resolve));
+  const port = (dummy.address() as net.AddressInfo).port;
+
+  let requests = 0;
+  const server = new grpc.Server();
+  server.addService(workflowServiceProtoDescriptor.temporal.api.workflowservice.v1.WorkflowService.service, {
+    getSystemInfo(
+      _call: grpc.ServerUnaryCall<
+        temporal.api.workflowservice.v1.IGetSystemInfoRequest,
+        temporal.api.workflowservice.v1.IGetSystemInfoResponse
+      >,
+      callback: grpc.sendUnaryData<temporal.api.workflowservice.v1.IGetSystemInfoResponse>
+    ) {
+      requests++;
+      callback(null, {});
+    },
+  });
+
+  const conn = Connection.lazy({
+    address: `127.0.0.1:${port}`,
+    connectTimeout: '1s',
+    channelArgs: {
+      // The channel may still be redialing the dummy listener as it is swapped for the real
+      // server. The default reconnect backoff (1s, then growing) would then outlast the next
+      // attempt's deadline.
+      'grpc.initial_reconnect_backoff_ms': 100,
+      'grpc.max_reconnect_backoff_ms': 100,
+    },
+  });
+  try {
+    await t.throwsAsync(conn.ensureConnected());
+    t.is(requests, 0);
+
+    await new Promise<void>((resolve) => dummy.close(() => resolve()));
+    await util.promisify(server.bindAsync.bind(server))(`127.0.0.1:${port}`, grpc.ServerCredentials.createInsecure());
+
+    await conn.ensureConnected();
+    t.is(requests, 1);
+  } finally {
+    await conn.close();
+    dummy.close();
+    server.forceShutdown();
+  }
 });
 
 test('grpc retry passes request and headers on retry, propagates responses', async (t) => {

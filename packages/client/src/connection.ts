@@ -315,7 +315,8 @@ export class Connection {
   protected readonly client: grpc.Client;
 
   /**
-   * Used to ensure `ensureConnected` is called once.
+   * The successful or in-progress `ensureConnected` attempt, if any. Failed attempts are not
+   * retained, so that a later call may retry.
    */
   protected connectPromise?: Promise<void>;
 
@@ -437,31 +438,46 @@ export class Connection {
    *
    * Does not need to be called if you use {@link connect}.
    *
-   * This method's result is memoized to ensure it runs only once.
+   * Concurrent calls share a single attempt, and a successful attempt is memoized so that the
+   * handshake runs only once. A failed attempt is not memoized: every caller that joined it
+   * receives the failure, and a later call starts a new attempt.
    *
    * Calls {@link proto.temporal.api.workflowservice.v1.WorkflowService.getSystemInfo} internally.
    */
   async ensureConnected(): Promise<void> {
-    if (this.connectPromise == null) {
-      const deadline = Date.now() + this.options.connectTimeoutMs;
-      this.connectPromise = (async () => {
-        await this.untilReady(deadline);
-
-        try {
-          await this.withDeadline(deadline, () => this.workflowService.getSystemInfo({}));
-        } catch (err) {
-          if (isGrpcServiceError(err)) {
-            // Ignore old servers
-            if (err.code !== grpc.status.UNIMPLEMENTED) {
-              throw new ServiceError('Failed to connect to Temporal server', { cause: err });
-            }
-          } else {
-            throw err;
-          }
-        }
-      })();
+    if (this.connectPromise != null) {
+      return this.connectPromise;
     }
-    return this.connectPromise;
+
+    const deadline = Date.now() + this.options.connectTimeoutMs;
+    const attempt = (async () => {
+      await this.untilReady(deadline);
+
+      try {
+        await this.withDeadline(deadline, () => this.workflowService.getSystemInfo({}));
+      } catch (err) {
+        if (isGrpcServiceError(err)) {
+          // Ignore old servers
+          if (err.code !== grpc.status.UNIMPLEMENTED) {
+            throw new ServiceError('Failed to connect to Temporal server', { cause: err });
+          }
+        } else {
+          throw err;
+        }
+      }
+    })();
+    this.connectPromise = attempt;
+
+    try {
+      await attempt;
+    } catch (err) {
+      // Forget the failed attempt; keeping it would make every later call fail with this error,
+      // without ever contacting the server again.
+      if (this.connectPromise === attempt) {
+        this.connectPromise = undefined;
+      }
+      throw err;
+    }
   }
 
   /**
