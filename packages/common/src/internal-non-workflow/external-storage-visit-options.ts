@@ -1,18 +1,24 @@
 /** Builds payload visitor options backed by one {@link ExternalStorageRunner} per visit. @module */
 import type { WalkEnv } from '@temporalio/proto/internal/payload-visitor.generated';
-import { unbounded } from '../concurrency/limit';
+import { limit, type ConcurrencyLimit } from '../concurrency/limit';
 import type { LoadedDataConverter } from '../converter/data-converter';
 import type { ExternalStorage, StorageDriverTargetInfo } from '../converter/extstore';
 import type { PayloadCodec } from '../converter/payload-codec';
 import type { SerializationContext } from '../converter/serialization-context';
-import { ExternalStorageNotConfiguredError } from '../errors';
+import { ExternalStorageNotConfiguredError, ValueError } from '../errors';
 import type { Payload } from '../interfaces';
 import type { Logger } from '../logger';
 import type { PayloadCache } from '../payload-cache';
-import { decode } from './codec-helpers';
+import { decode, encode } from './codec-helpers';
 import type { ExternalStorageMetricsAccumulator } from './external-storage-metrics';
 import { ExternalStorageRunner } from './external-storage-runner';
-import { hasReferenceMarker, isReferencePayload, undecodableReferenceError } from './extstore-helpers';
+import {
+  encodesExternalStorageReferences,
+  hasReferenceMarker,
+  isReferencePayload,
+  markReferencePayload,
+  undecodableReferenceError,
+} from './extstore-helpers';
 import { visit, type ContextDeriver, type VisitOptions } from './payload-visitor';
 
 /**
@@ -39,6 +45,8 @@ export interface ExternalStorageStoreVisitOptions {
   /** Cache shared across visits, or `false` to disable caching. */
   payloadCache: PayloadCache | false;
   logger?: Logger;
+  /** The driver operation limit of the client or worker running the walk. */
+  driverOperationLimit: ConcurrencyLimit;
 }
 
 /**
@@ -56,8 +64,9 @@ export function externalStorageStoreVisitOptions({
   metrics,
   payloadCache,
   logger,
+  driverOperationLimit,
 }: ExternalStorageStoreVisitOptions): VisitOptions<StoreTarget> {
-  const runner = new ExternalStorageRunner(externalStorage, { payloadCache, logger });
+  const runner = new ExternalStorageRunner(externalStorage, { payloadCache, logger, driverOperationLimit });
   return {
     transformPayloads: (payloads, target, signal) =>
       runner.store(payloads, { target, namespace, abortSignal: signal, metrics }),
@@ -67,7 +76,7 @@ export function externalStorageStoreVisitOptions({
     initialContext: initialTarget,
     // Search attributes must keep their literal values so the server can index/search on them.
     skipSearchAttributes: true,
-    limit: unbounded(),
+    limit: limit(externalStorage.concurrency.maxOperationsPerMessage),
     abortSignal,
   };
 }
@@ -83,6 +92,8 @@ export interface ExternalStorageRetrieveVisitOptions {
   /** Cache shared across visits, or `false` to disable caching. */
   payloadCache: PayloadCache | false;
   logger?: Logger;
+  /** The driver operation limit of the client or worker running the walk. */
+  driverOperationLimit: ConcurrencyLimit;
 }
 
 /**
@@ -117,15 +128,16 @@ export function externalStorageRetrieveVisitOptions({
   metrics,
   payloadCache,
   logger,
+  driverOperationLimit,
 }: ExternalStorageRetrieveVisitOptions): VisitOptions<void> {
   if (externalStorage === undefined) return externalStorageReferenceDetectionVisitOptions();
-  const runner = new ExternalStorageRunner(externalStorage, { payloadCache, logger });
+  const runner = new ExternalStorageRunner(externalStorage, { payloadCache, logger, driverOperationLimit });
   return {
     transformPayloads: (payloads, _context, signal) => runner.retrieve(payloads, { abortSignal: signal, metrics }),
     transformPayload: (payload, _context, signal) =>
       runner.retrieve([payload], { abortSignal: signal, metrics }).then((retrieved) => retrieved[0]!),
     skipSearchAttributes: true,
-    limit: unbounded(),
+    limit: limit(externalStorage.concurrency.maxOperationsPerMessage),
     abortSignal,
   };
 }
@@ -140,13 +152,14 @@ export interface ExternalStorageReferenceDecodeVisitOptions {
   initialContext?: SerializationContext;
   /** Derives the serialization context the SDK decodes each message's payloads with. */
   deriveContext?: ContextDeriver<SerializationContext | undefined>;
-  /** Matches the codec walk on this path: headers are skipped unless the codecs decode them. Defaults to `true`. */
-  skipHeaders?: boolean;
 }
 
 /**
  * Must run before {@link externalStorageRetrieveVisitOptions}, which can only read decoded references.
  * Skip this visit when there are no codecs, as {@link decodeExternalStorageReferences} does.
+ *
+ * Header references are decoded whether or not header values are, because a writer may encode the
+ * references in headers whose values it leaves unencoded.
  *
  * Each reference gets its own codec call, because a codec may return a different number of payloads
  * than it was given, so batch results could not be matched to references. The calls run one at a
@@ -160,7 +173,6 @@ export function externalStorageReferenceDecodeVisitOptions({
   codecs,
   initialContext,
   deriveContext,
-  skipHeaders = true,
 }: ExternalStorageReferenceDecodeVisitOptions): VisitOptions<SerializationContext | undefined> {
   const decodeReferences = (payloads: Payload[], context: SerializationContext | undefined) =>
     decodeReferencePayloads(payloads, codecs, context, externalStorage !== undefined);
@@ -169,7 +181,6 @@ export function externalStorageReferenceDecodeVisitOptions({
     transformPayload: (payload, context) => decodeReferences([payload], context).then((decoded) => decoded[0]!),
     deriveContext,
     initialContext,
-    skipHeaders,
     skipSearchAttributes: true,
   };
 }
@@ -190,7 +201,7 @@ export async function decodeExternalStorageReferences<Root>(
     context: SerializationContext | undefined
   ) => Promise<unknown>[],
   dataConverter: Pick<LoadedDataConverter, 'externalStorage' | 'payloadCodecs'>,
-  options: Pick<ExternalStorageReferenceDecodeVisitOptions, 'initialContext' | 'deriveContext' | 'skipHeaders'> = {}
+  options: Pick<ExternalStorageReferenceDecodeVisitOptions, 'initialContext' | 'deriveContext'> = {}
 ): Promise<void> {
   if (dataConverter.payloadCodecs.length === 0) return;
   await visit(
@@ -227,4 +238,92 @@ async function decodeReferencePayloads(
     );
   }
   return decoded;
+}
+
+/** @internal @experimental */
+export interface ExternalStorageReferenceEncodeVisitOptions {
+  /** Payload codecs to encode the references with. With none, references are only marked. */
+  codecs: PayloadCodec[];
+  /** Serialization context before any message is entered. */
+  initialContext?: SerializationContext;
+  /** Derives the serialization context the SDK encoded each message's payloads with. */
+  deriveContext?: ContextDeriver<SerializationContext | undefined>;
+}
+
+/**
+ * Must run after {@link externalStorageStoreVisitOptions}, on the references it wrote. Each one is
+ * encoded with the context its stored payload was encoded with, then marked, so that a reader knows
+ * to decode it before reading it as a reference.
+ *
+ * Header references are encoded whether or not header values are, because what reaches history is
+ * the reference, not the header value.
+ *
+ * Each reference gets its own codec call, one at a time, as in
+ * {@link externalStorageReferenceDecodeVisitOptions}.
+ *
+ * @internal
+ * @experimental
+ */
+export function externalStorageReferenceEncodeVisitOptions({
+  codecs,
+  initialContext,
+  deriveContext,
+}: ExternalStorageReferenceEncodeVisitOptions): VisitOptions<SerializationContext | undefined> {
+  const encodeReferences = (payloads: Payload[], context: SerializationContext | undefined) =>
+    encodeReferencePayloads(payloads, codecs, context);
+  return {
+    transformPayloads: encodeReferences,
+    transformPayload: (payload, context) => encodeReferences([payload], context).then((encoded) => encoded[0]!),
+    deriveContext,
+    initialContext,
+    skipSearchAttributes: true,
+  };
+}
+
+/**
+ * Encodes the External Storage references that a store visit wrote into `message` with the data
+ * converter's codecs, if its External Storage encodes references. Runs even without codecs, so that
+ * the references are marked.
+ *
+ * @internal
+ * @experimental
+ */
+export async function encodeExternalStorageReferences<Root>(
+  message: Root,
+  walk: (
+    root: Root,
+    env: WalkEnv<SerializationContext | undefined>,
+    context: SerializationContext | undefined
+  ) => Promise<unknown>[],
+  dataConverter: Pick<LoadedDataConverter, 'externalStorage' | 'payloadCodecs'>,
+  options: Pick<ExternalStorageReferenceEncodeVisitOptions, 'initialContext' | 'deriveContext'> = {}
+): Promise<void> {
+  if (!encodesExternalStorageReferences(dataConverter.externalStorage)) return;
+  await visit(
+    message,
+    walk,
+    externalStorageReferenceEncodeVisitOptions({ codecs: dataConverter.payloadCodecs, ...options })
+  );
+}
+
+async function encodeReferencePayloads(
+  payloads: Payload[],
+  codecs: PayloadCodec[],
+  context: SerializationContext | undefined
+): Promise<Payload[]> {
+  const encoded: Payload[] = [];
+  for (const payload of payloads) {
+    if (!isReferencePayload(payload) || hasReferenceMarker(payload)) {
+      encoded.push(payload);
+      continue;
+    }
+    const result = await encode(codecs, [payload], context);
+    const [reference] = result;
+    if (result.length !== 1 || reference === undefined) {
+      throw new ValueError(`Payload codec returned ${result.length} payloads for one external storage reference`);
+    }
+    // externalPayloads describes the stored payload, and a codec need not keep it.
+    encoded.push({ ...markReferencePayload(reference), externalPayloads: payload.externalPayloads });
+  }
+  return encoded;
 }

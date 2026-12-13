@@ -43,6 +43,7 @@ import {
   decodeExternalStorageReferences,
   decodeOptionalFailureToOptionalError,
   decodeOptionalSinglePayload,
+  encodeExternalStorageReferences,
   encodeMapToPayloads,
   encodeToPayloadsWithContext,
   encodeUserMetadata,
@@ -1000,6 +1001,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageRetrieveVisitOptions({
             externalStorage: this.dataConverter.externalStorage,
             payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
           })
         );
       } catch (err) {
@@ -1167,6 +1169,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
@@ -1175,6 +1178,9 @@ export class WorkflowClient extends BaseClient {
             payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(req, walkQueryWorkflowRequest, this.dataConverter, {
+          initialContext: context,
+        });
       }
       response = await this.workflowService.queryWorkflow(req);
       await decodeExternalStorageReferences(response, walkQueryWorkflowResponse, this.dataConverter, {
@@ -1186,6 +1192,7 @@ export class WorkflowClient extends BaseClient {
         externalStorageRetrieveVisitOptions({
           externalStorage: this.dataConverter.externalStorage,
           payloadCache: this.payloadCache,
+          driverOperationLimit: this.driverOperationLimit,
         })
       );
     } catch (err) {
@@ -1289,6 +1296,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
@@ -1297,6 +1305,9 @@ export class WorkflowClient extends BaseClient {
             payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(request, walkUpdateWorkflowExecutionRequest, this.dataConverter, {
+          initialContext: this.workflowSerializationContext(input.workflowExecution.workflowId!),
+        });
       }
       do {
         response = await this.workflowService.updateWorkflowExecution(request);
@@ -1314,6 +1325,7 @@ export class WorkflowClient extends BaseClient {
         externalStorageRetrieveVisitOptions({
           externalStorage: this.dataConverter.externalStorage,
           payloadCache: this.payloadCache,
+          driverOperationLimit: this.driverOperationLimit,
         })
       );
     } catch (err) {
@@ -1397,6 +1409,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
@@ -1406,6 +1419,9 @@ export class WorkflowClient extends BaseClient {
             payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(multiOpReq, walkExecuteMultiOperationRequest, this.dataConverter, {
+          initialContext: this.workflowSerializationContext(input.workflowStartOptions.workflowId),
+        });
       }
       do {
         multiOpResp = await this.workflowService.executeMultiOperation(multiOpReq);
@@ -1421,6 +1437,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageRetrieveVisitOptions({
             externalStorage: this.dataConverter.externalStorage,
             payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
           })
         );
         startResp = multiOpResp.responses?.[0]
@@ -1550,6 +1567,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageRetrieveVisitOptions({
             externalStorage: this.dataConverter.externalStorage,
             payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
           })
         );
         if (response.outcome) {
@@ -1593,6 +1611,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
@@ -1601,6 +1620,9 @@ export class WorkflowClient extends BaseClient {
             payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(req, walkSignalWorkflowExecutionRequest, this.dataConverter, {
+          initialContext: context,
+        });
       }
       const response = await this.workflowService.signalWorkflowExecution(req);
       if (internalOptions != null) {
@@ -1671,6 +1693,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
@@ -1680,6 +1703,9 @@ export class WorkflowClient extends BaseClient {
             payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(req, walkSignalWithStartWorkflowExecutionRequest, this.dataConverter, {
+          initialContext: context,
+        });
       }
       const response = await this.workflowService.signalWithStartWorkflowExecution(req);
       if (internalOptions != null) {
@@ -1719,6 +1745,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: req.namespace ?? this.options.namespace,
@@ -1728,6 +1755,9 @@ export class WorkflowClient extends BaseClient {
             payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(req, walkStartWorkflowExecutionRequest, this.dataConverter, {
+          initialContext: this.workflowSerializationContext(opts.workflowId),
+        });
       }
       const response = await this.workflowService.startWorkflowExecution(req);
       if (internalOptions != null) {
@@ -1831,6 +1861,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
@@ -1839,6 +1870,9 @@ export class WorkflowClient extends BaseClient {
             payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(req, walkTerminateWorkflowExecutionRequest, this.dataConverter, {
+          initialContext: context,
+        });
       }
       return await this.workflowService.terminateWorkflowExecution(req);
     } catch (err) {
@@ -1885,6 +1919,7 @@ export class WorkflowClient extends BaseClient {
         externalStorageRetrieveVisitOptions({
           externalStorage: this.dataConverter.externalStorage,
           payloadCache: this.payloadCache,
+          driverOperationLimit: this.driverOperationLimit,
         })
       );
       return response;
@@ -2193,6 +2228,7 @@ export class WorkflowClient extends BaseClient {
           externalStorageRetrieveVisitOptions({
             externalStorage: this.dataConverter.externalStorage,
             payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
           })
         );
       } catch (e) {

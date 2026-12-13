@@ -277,6 +277,20 @@ export function tryUnblockConditions(): number {
   }
 }
 
+/**
+ * Execute code inside the initialized sandbox, without processing an activation.
+ *
+ * Calls must go through the WorkflowModule proxy so that the VM's timeout, microtask
+ * draining, and (for reusable VMs) workflow scope switching still apply.
+ *
+ * This function exists specifically for the SDK's internal tests.
+ */
+export function evaluate(code: string, ...args: unknown[]): unknown {
+  // Deliberately compile in the sandbox realm, rather than invoking a host-created callback.
+  // oxlint-disable-next-line typescript/no-implied-eval
+  return new Function('args', code)(args);
+}
+
 // Handle disposal of the workflow execution context (not to be confused with destroying
 // the sandbox vm, which may possibly be reused if `reuseV8Context` is true).
 export function dispose(): void {

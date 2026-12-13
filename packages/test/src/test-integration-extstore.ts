@@ -2,13 +2,25 @@
  * Integration tests for the external storage feature.
  */
 import { randomUUID } from 'node:crypto';
+import type { ExecutionContext } from 'ava';
 import type { ConnectionLike } from '@temporalio/client';
 import { Client, InMemoryPayloadCache } from '@temporalio/client';
-import { ExternalStorage, type StorageDriverTargetInfo } from '@temporalio/common';
-import { decodeReferencePayload, isReferencePayload } from '@temporalio/common/internal/internal-non-workflow';
-import type { temporal } from '@temporalio/proto';
+import type { Payload, PayloadCodec, SerializationContext } from '@temporalio/common';
+import { ExternalStorage, METADATA_ENCODING_KEY, type StorageDriverTargetInfo } from '@temporalio/common';
+import { decode, encode } from '@temporalio/common/encoding';
+import {
+  decodeReferencePayload,
+  hasReferenceMarker,
+  isReferencePayload,
+  setExternalStorageReferenceEncoding,
+} from '@temporalio/common/internal/internal-non-workflow';
+import { temporal } from '@temporalio/proto';
+import { walkGetWorkflowExecutionHistoryResponse } from '@temporalio/proto/internal/payload-visitor.generated';
+import { waitUntil } from '@temporalio/test-helpers';
 import * as activities from './activities';
 import { makeFakeDriver } from './extstore-fake-driver';
+import { assertEventually, getRandomPort } from './helpers';
+import type { Context as BaseContext } from './helpers-integration';
 import { helpers, makeTestFunction } from './helpers-integration';
 import {
   externalStorageActivityInputOffload,
@@ -23,11 +35,43 @@ import {
   getBlobQuery,
 } from './workflows';
 
-const test = makeTestFunction({ workflowsPath: require.resolve('./workflows') });
+interface Context extends BaseContext {
+  metricsPort: number;
+}
+
+const test = makeTestFunction<Context>({
+  workflowsPath: require.resolve('./workflows'),
+  runtimeOpts: async () => {
+    const metricsPort = await getRandomPort();
+    return [
+      { telemetryOptions: { metrics: { prometheus: { bindAddress: `127.0.0.1:${metricsPort}` } } } },
+      { metricsPort },
+    ];
+  },
+});
+
+const { WorkflowTaskFailedCause } = temporal.api.enums.v1;
 
 function requireDefined<T>(value: T | null | undefined, message: string): T {
   if (value == null) throw new Error(message);
   return value;
+}
+
+async function assertStorageFailureCounted(
+  t: ExecutionContext<Context>,
+  metric: 'workflow_task_execution_failed' | 'activity_execution_failed',
+  taskQueue: string
+): Promise<void> {
+  await assertEventually(t, async (tt) => {
+    const text = await (await fetch(`http://127.0.0.1:${tt.context.metricsPort}/metrics`)).text();
+    const lines = text
+      .split('\n')
+      .filter((line) => line.startsWith(`temporal_${metric}{`) && line.includes(`task_queue="${taskQueue}"`));
+    tt.true(
+      lines.some((line) => line.includes('failure_reason="ExternalStorageError"')),
+      `expected ${metric} with failure_reason="ExternalStorageError", got: ${JSON.stringify(lines)}`
+    );
+  });
 }
 
 test('large activity result is offloaded to external storage and retrieved once', async (t) => {
@@ -253,7 +297,7 @@ test('continue-as-new offloads a large argument keyed under the target workflow 
 });
 
 test('a transient workflow-completion store failure retries the workflow task and recovers', async (t) => {
-  const { createWorker, startWorkflow } = helpers(t);
+  const { createWorker, startWorkflow, taskQueue } = helpers(t);
 
   // Activity input is offloaded on the workflow-task completion, so this covers the completion store.
   const driver = makeFakeDriver({ failFirstStore: true });
@@ -271,18 +315,20 @@ test('a transient workflow-completion store failure retries the workflow task an
   // Only reliable because we fail exactly once: Temporal's transient-workflow-task optimization
   // doesn't persist every consecutive WFT failure to history.
   const { events } = await handle.fetchHistory();
-  const wftFailure = requireDefined(
-    events?.find((ev) => ev.workflowTaskFailedEventAttributes)?.workflowTaskFailedEventAttributes?.failure,
+  const wftFailed = requireDefined(
+    events?.find((ev) => ev.workflowTaskFailedEventAttributes)?.workflowTaskFailedEventAttributes,
     'expected a WorkflowTaskFailed event caused by the transient store failure'
   );
   t.true(
-    wftFailure.message?.includes('failed to store payloads') ?? false,
-    `WorkflowTaskFailed should reference the external storage failure, got: ${wftFailure.message}`
+    wftFailed.failure?.message?.includes('failed to store payloads') ?? false,
+    `WorkflowTaskFailed should reference the external storage failure, got: ${wftFailed.failure?.message}`
   );
+  t.is(wftFailed.cause, WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_EXTERNAL_STORAGE_FAILURE);
+  await assertStorageFailureCounted(t, 'workflow_task_execution_failed', taskQueue);
 });
 
 test('a transient workflow-activation retrieve failure retries the workflow task and recovers', async (t) => {
-  const { createWorker, startWorkflow } = helpers(t);
+  const { createWorker, startWorkflow, taskQueue } = helpers(t);
 
   // Activity result is retrieved into the workflow activation, so this covers the activation retrieve.
   const driver = makeFakeDriver({ failFirstRetrieve: true });
@@ -298,24 +344,36 @@ test('a transient workflow-activation retrieve failure retries the workflow task
   t.true(driver.retrieveCalls.length >= 2);
 
   const { events } = await handle.fetchHistory();
-  const wftFailure = requireDefined(
-    events?.find((ev) => ev.workflowTaskFailedEventAttributes)?.workflowTaskFailedEventAttributes?.failure,
+  const wftFailed = requireDefined(
+    events?.find((ev) => ev.workflowTaskFailedEventAttributes)?.workflowTaskFailedEventAttributes,
     'expected a WorkflowTaskFailed event caused by the transient retrieve failure'
   );
   t.true(
-    wftFailure.message?.includes('failed to retrieve payloads') ?? false,
-    `WorkflowTaskFailed should reference the external storage failure, got: ${wftFailure.message}`
+    wftFailed.failure?.message?.includes('failed to retrieve payloads') ?? false,
+    `WorkflowTaskFailed should reference the external storage failure, got: ${wftFailed.failure?.message}`
   );
+  t.is(wftFailed.cause, WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_EXTERNAL_STORAGE_FAILURE);
+  await assertStorageFailureCounted(t, 'workflow_task_execution_failed', taskQueue);
 });
 
 test('a transient activity result store failure retries the activity and recovers', async (t) => {
-  const { createWorker, startWorkflow } = helpers(t);
+  const { createWorker, startWorkflow, taskQueue } = helpers(t);
 
   // The activity result is offloaded on the activity-task completion; failing the first store covers
   // that path.
   const driver = makeFakeDriver({ failFirstStore: true });
   const externalStorage = new ExternalStorage({ drivers: [driver], payloadSizeThreshold: 1024 });
-  const worker = await createWorker({ activities, dataConverter: { externalStorage }, payloadCache: false });
+  const codec = new StoreFailureContextCodec();
+  const worker = await createWorker({
+    activities,
+    dataConverter: {
+      externalStorage,
+      payloadCodecs: [codec],
+      // Puts the failure message in a payload, so the codec sees the failure.
+      failureConverterPath: require.resolve('./payload-converters/encode-common-attributes-failure-converter'),
+    },
+    payloadCache: false,
+  });
 
   const payloadSize = 4096;
   const handle = await startWorkflow(externalStorageOffload, { args: [payloadSize] });
@@ -323,12 +381,33 @@ test('a transient activity result store failure retries the activity and recover
 
   t.is(len, payloadSize);
   // Recovered activity attempts aren't recorded as history events, so the retry is observed via the
-  // driver call count rather than an ActivityTaskFailed event.
+  // driver call count rather than an ActivityTaskFailed event, and the failure cause via the metric.
   t.true(driver.storeCalls.length >= 2);
+  await assertStorageFailureCounted(t, 'activity_execution_failed', taskQueue);
+  t.deepEqual(
+    codec.failureContexts.map((context) => context?.type === 'activity' && context.workflowId),
+    [handle.workflowId]
+  );
 });
 
+/** Records the context each store failure's message is encoded with. */
+class StoreFailureContextCodec implements PayloadCodec {
+  readonly failureContexts: (SerializationContext | undefined)[] = [];
+
+  async encode(payloads: Payload[], context?: SerializationContext): Promise<Payload[]> {
+    for (const payload of payloads) {
+      if (payload.data && decode(payload.data).includes('transient store failure')) this.failureContexts.push(context);
+    }
+    return payloads;
+  }
+
+  async decode(payloads: Payload[]): Promise<Payload[]> {
+    return payloads;
+  }
+}
+
 test('a transient activity input retrieve failure retries the activity and recovers', async (t) => {
-  const { createWorker, startWorkflow } = helpers(t);
+  const { createWorker, startWorkflow, taskQueue } = helpers(t);
 
   // The activity input is offloaded, then retrieved when the worker delivers the activity task;
   // failing the first retrieve covers that path.
@@ -342,6 +421,44 @@ test('a transient activity input retrieve failure retries the activity and recov
 
   t.is(len, payloadSize);
   t.true(driver.retrieveCalls.length >= 2);
+  await assertStorageFailureCounted(t, 'activity_execution_failed', taskQueue);
+});
+
+test('a reference reaching a worker without external storage fails the workflow task as a storage failure', async (t) => {
+  const { createWorker, taskQueue } = helpers(t);
+
+  const driver = makeFakeDriver();
+  const client = new Client({
+    connection: t.context.env.connection,
+    namespace: t.context.env.client.options.namespace,
+    dataConverter: { externalStorage: new ExternalStorage({ drivers: [driver], payloadSizeThreshold: 1024 }) },
+    payloadCache: false,
+  });
+  const worker = await createWorker();
+
+  const handle = await client.workflow.start(externalStorageEcho, {
+    taskQueue,
+    workflowId: randomUUID(),
+    args: [new Uint8Array(4096)],
+  });
+  t.is(driver.storeCalls.length, 1);
+
+  let wftFailed: temporal.api.history.v1.IWorkflowTaskFailedEventAttributes | null | undefined;
+  await worker.runUntil(
+    waitUntil(async () => {
+      const { events } = await handle.fetchHistory();
+      wftFailed = events?.find((ev) => ev.workflowTaskFailedEventAttributes)?.workflowTaskFailedEventAttributes;
+      return wftFailed != null;
+    }, 10_000)
+  );
+  await handle.terminate();
+
+  t.true(
+    wftFailed?.failure?.message?.includes('TMPRL1105') ?? false,
+    `WorkflowTaskFailed should report TMPRL1105, got: ${wftFailed?.failure?.message}`
+  );
+  t.is(wftFailed?.cause, WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_EXTERNAL_STORAGE_FAILURE);
+  await assertStorageFailureCounted(t, 'workflow_task_execution_failed', taskQueue);
 });
 
 test('client offloads a large start argument and retrieves a large result', async (t) => {
@@ -687,4 +804,198 @@ test('Worker.client disables payload caching when the Worker does', async (t) =>
 
   t.is(worker.client?.options.payloadCache, false);
   await worker.runUntil(Promise.resolve());
+});
+
+const WRAPPED_ENCODING = 'binary/wrapped';
+
+/** Wraps each payload in another, recording the context each External Storage reference is encoded with. */
+class ReferenceRecordingCodec implements PayloadCodec {
+  readonly referenceContexts = new Map<string, SerializationContext | undefined>();
+  readonly decodedReferences: Payload[] = [];
+
+  async encode(payloads: Payload[], context?: SerializationContext): Promise<Payload[]> {
+    return payloads.map((payload) => {
+      if (isReferencePayload(payload)) this.referenceContexts.set(decode(payload.data!), context);
+      return {
+        metadata: { [METADATA_ENCODING_KEY]: encode(WRAPPED_ENCODING) },
+        data: temporal.api.common.v1.Payload.encode(payload).finish(),
+      };
+    });
+  }
+
+  async decode(payloads: Payload[]): Promise<Payload[]> {
+    return payloads.map((payload) => {
+      if (isReferencePayload(payload)) this.decodedReferences.push(payload);
+      const encoding = payload.metadata?.[METADATA_ENCODING_KEY];
+      if (encoding == null || decode(encoding) !== WRAPPED_ENCODING) return payload;
+      const message = temporal.api.common.v1.Payload.decode(payload.data!);
+      return {
+        metadata: Object.fromEntries(Object.entries(message.metadata).map(([k, v]) => [k, new Uint8Array(v)])),
+        data: new Uint8Array(message.data),
+      };
+    });
+  }
+
+  /** The context that the reference in `payload`, an encoded reference from history, was encoded with. */
+  async contextOf(t: ExecutionContext, payload: Payload | null | undefined): Promise<SerializationContext | undefined> {
+    if (payload == null) throw new Error('expected a payload');
+    t.true(hasReferenceMarker(payload), 'a reference in history should be marked');
+    t.false(isReferencePayload(payload), 'a reference in history should be encoded');
+    const [reference] = await this.decode([payload]);
+    t.true(isReferencePayload(reference!));
+    const key = decode(reference!.data!);
+    t.true(this.referenceContexts.has(key), 'the codec should have encoded the reference');
+    return this.referenceContexts.get(key);
+  }
+}
+
+test('the client and the Worker encode the references they write with the workflow context', async (t) => {
+  const { createWorker, taskQueue } = helpers(t);
+  const codec = new ReferenceRecordingCodec();
+  const externalStorage = new ExternalStorage({ drivers: [makeFakeDriver()], payloadSizeThreshold: 1024 });
+  const dataConverter = { externalStorage, payloadCodecs: [codec] };
+  const data = new Uint8Array(4096).fill(5);
+
+  const worker = await createWorker({ dataConverter, payloadCache: false });
+  const client = new Client({
+    connection: t.context.env.connection,
+    namespace: t.context.env.client.options.namespace,
+    dataConverter,
+    payloadCache: false,
+  });
+  const workflowId = randomUUID();
+  const handle = await client.workflow.start(externalStorageEcho, { taskQueue, workflowId, args: [data] });
+  t.deepEqual(await worker.runUntil(handle.result()), data);
+
+  const workflowContext: SerializationContext = {
+    type: 'workflow',
+    namespace: t.context.env.client.options.namespace,
+    workflowId,
+  };
+  const { events } = await t.context.env.client.workflow.getHandle(workflowId).fetchHistory();
+  const startArg = events?.find((e) => e.workflowExecutionStartedEventAttributes)
+    ?.workflowExecutionStartedEventAttributes?.input?.payloads?.[0];
+  t.deepEqual(await codec.contextOf(t, startArg), workflowContext);
+  const result = events?.find((e) => e.workflowExecutionCompletedEventAttributes)
+    ?.workflowExecutionCompletedEventAttributes?.result?.payloads?.[0];
+  t.deepEqual(await codec.contextOf(t, result), workflowContext);
+});
+
+test('the Worker encodes activity input and result references with the activity context', async (t) => {
+  const { createWorker, taskQueue } = helpers(t);
+  const codec = new ReferenceRecordingCodec();
+  const externalStorage = new ExternalStorage({ drivers: [makeFakeDriver()], payloadSizeThreshold: 1024 });
+  const dataConverter = { externalStorage, payloadCodecs: [codec] };
+  const worker = await createWorker({ activities, dataConverter, payloadCache: false });
+  const client = new Client({
+    connection: t.context.env.connection,
+    namespace: t.context.env.client.options.namespace,
+    dataConverter,
+    payloadCache: false,
+  });
+
+  const inputHandle = await client.workflow.start(externalStorageActivityInputOffload, {
+    taskQueue,
+    workflowId: randomUUID(),
+    args: [4096],
+  });
+  const resultHandle = await client.workflow.start(externalStorageOffload, {
+    taskQueue,
+    workflowId: randomUUID(),
+    args: [4096],
+  });
+  await worker.runUntil(Promise.all([inputHandle.result(), resultHandle.result()]));
+
+  const activityContextOf = async (workflowId: string) => {
+    const { events } = await t.context.env.client.workflow.getHandle(workflowId).fetchHistory();
+    const scheduled = events?.find((e) => e.activityTaskScheduledEventAttributes)?.activityTaskScheduledEventAttributes;
+    return {
+      events,
+      context: {
+        type: 'activity',
+        namespace: t.context.env.client.options.namespace,
+        workflowId,
+        activityId: scheduled?.activityId ?? undefined,
+        isLocal: false,
+      } satisfies SerializationContext,
+    };
+  };
+
+  const input = await activityContextOf(inputHandle.workflowId);
+  const inputArg = input.events?.find((e) => e.activityTaskScheduledEventAttributes)
+    ?.activityTaskScheduledEventAttributes?.input?.payloads?.[0];
+  t.like(await codec.contextOf(t, inputArg), input.context);
+
+  const output = await activityContextOf(resultHandle.workflowId);
+  const activityResult = output.events?.find((e) => e.activityTaskCompletedEventAttributes)
+    ?.activityTaskCompletedEventAttributes?.result?.payloads?.[0];
+  t.like(await codec.contextOf(t, activityResult), output.context);
+});
+
+/** Every payload in `history`, headers included. */
+async function historyPayloads(history: temporal.api.history.v1.IHistory): Promise<Payload[]> {
+  const payloads: Payload[] = [];
+  await Promise.all(
+    walkGetWorkflowExecutionHistoryResponse(
+      { history },
+      {
+        transformPayload: async (payload) => {
+          payloads.push(payload as Payload);
+          return payload;
+        },
+        transformPayloads: async (batch) => {
+          payloads.push(...(batch as Payload[]));
+          return batch;
+        },
+        skipHeaders: false,
+        skipSearchAttributes: true,
+      },
+      undefined
+    )
+  );
+  return payloads;
+}
+
+test('the client and the Worker resolve the plain references that histories from before encoding hold', async (t) => {
+  const { createWorker, runReplayHistory, taskQueue } = helpers(t);
+  const codec = new ReferenceRecordingCodec();
+  const externalStorage = new ExternalStorage({ drivers: [makeFakeDriver()], payloadSizeThreshold: 1024 });
+  setExternalStorageReferenceEncoding(externalStorage, false);
+  const dataConverter = { externalStorage, payloadCodecs: [codec] };
+  const data = new Uint8Array(4096).fill(5);
+
+  const worker = await createWorker({ activities, dataConverter, payloadCache: false });
+  const client = new Client({
+    connection: t.context.env.connection,
+    namespace: t.context.env.client.options.namespace,
+    dataConverter,
+    payloadCache: false,
+  });
+  const handles = [
+    await client.workflow.start(externalStorageEcho, { taskQueue, workflowId: randomUUID(), args: [data] }),
+    await client.workflow.start(externalStorageActivityInputOffload, {
+      taskQueue,
+      workflowId: randomUUID(),
+      args: [4096],
+    }),
+    await client.workflow.start(externalStorageOffload, { taskQueue, workflowId: randomUUID(), args: [4096] }),
+    await client.workflow.start(externalStorageParentChildOffload, {
+      taskQueue,
+      workflowId: randomUUID(),
+      args: [4096],
+    }),
+  ];
+  const [echoed, ...lengths] = await worker.runUntil(Promise.all(handles.map((handle) => handle.result())));
+  t.deepEqual(echoed, data);
+  t.deepEqual(lengths, [4096, 4096, 4096]);
+
+  for (const handle of handles) {
+    const history = await handle.fetchHistory();
+    const payloads = await historyPayloads(history);
+    t.true(payloads.some(isReferencePayload), `${handle.workflowId} should hold a reference`);
+    t.false(payloads.some(hasReferenceMarker), `${handle.workflowId} should hold only plain references`);
+    await runReplayHistory({ dataConverter }, history);
+  }
+  t.is(codec.referenceContexts.size, 0, 'the codec should not encode a plain reference');
+  t.is(codec.decodedReferences.length, 0, 'the codec should not decode a plain reference');
 });

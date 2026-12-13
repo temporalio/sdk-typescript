@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // Quiet, CI-friendly wrapper around `ava`.
 //
 // This wraps ava and prints only:
@@ -8,7 +9,7 @@
 // It also writes a machine-readable `<pkg>.json` that scripts/ci-run-summary.ts
 // aggregates (across all matrix cells) into the single GitHub Actions job summary.
 //
-// Usage (from a package's `test` script): tsx ../../scripts/ava-ci.ts <ava args>
+// Usage (from a package's `test` script): ava-ci <ava args>
 
 import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -197,9 +198,10 @@ const heartbeat = setInterval(() => {
 }, 30_000);
 heartbeat.unref?.();
 
-// Launch ava under the requested runtime. Default is Node (via pnpm exec). When
-// AVA_RUNTIME=bun, run ava under Bun — mirroring `bun run -b ava` — so the Bun test
-// matrix still exercises the SDK under Bun while sharing this wrapper's quiet output.
+// Launch ava under the requested runtime. Default is Node (via pnpm exec, which keeps
+// npm_execpath pointing at pnpm; npx would replace it with npm's). When AVA_RUNTIME=bun,
+// run ava under Bun — mirroring `bun run -b ava` — so the Bun test matrix still exercises
+// the SDK under Bun while sharing this wrapper's quiet output.
 const forwarded = process.argv.slice(2);
 const [cmd, cmdArgs]: [string, string[]] =
   process.env.AVA_RUNTIME === 'bun'

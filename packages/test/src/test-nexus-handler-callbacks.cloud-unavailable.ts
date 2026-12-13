@@ -121,6 +121,11 @@ function startsWorkflow<O>(workflowFn: (input: string) => Promise<O>) {
   );
 }
 
+function requireSourceContext<T>(sourceContext: T | undefined): T {
+  if (sourceContext == null) throw new Error('expected source context');
+  return sourceContext;
+}
+
 function makeHandlers() {
   // Keyed by label so redelivered callbacks don't count twice
   const requests = new Map<string, OnCompleteRequest<unknown, CallbackContext>>();
@@ -136,7 +141,7 @@ function makeHandlers() {
       }),
       nexus.serviceHandler(notificationService, {
         async onComplete(_ctx, input) {
-          requests.set(input.sourceContext.label, input);
+          requests.set(requireSourceContext(input.sourceContext).label, input);
           return {};
         },
       }),
@@ -148,7 +153,7 @@ function makeRawHandler() {
   const requests = new Map<string, OnCompleteRequest<RawValue, CallbackContext>>();
   const handler = nexus.serviceHandler(rawNotificationService, {
     async onComplete(_ctx, input) {
-      requests.set(input.sourceContext.label, input);
+      requests.set(requireSourceContext(input.sourceContext).label, input);
       return {};
     },
   });
@@ -403,9 +408,10 @@ test('on-complete operation can start an activity', async (t) => {
     >({
       async start(_ctx, client, input) {
         if (input.result.tag !== 'success') throw new Error('expected a successful result');
+        const sourceContext = requireSourceContext(input.sourceContext);
         return await client.typedActivity<typeof activities>().startActivity('recordCompletionActivity', {
-          id: `on-complete-${input.sourceContext.label}`,
-          args: [input.sourceContext.label, input.result.value],
+          id: `on-complete-${sourceContext.label}`,
+          args: [sourceContext.label, input.result.value],
           scheduleToCloseTimeout: '10s',
         });
       },
@@ -454,7 +460,7 @@ test('on-complete operation can start a workflow linked to the callback', async 
       async start(_ctx, client, input) {
         if (input.result.tag !== 'success') throw new Error('expected a successful result');
         return await client.startWorkflow(recordCompletion, {
-          workflowId: `on-complete-${input.sourceContext.label}`,
+          workflowId: `on-complete-${requireSourceContext(input.sourceContext).label}`,
           args: [input.result.value],
         });
       },
@@ -607,7 +613,7 @@ test('completion callback applies source context TypeInfo', async (t) => {
   const sourceContexts: number[] = [];
   const typedHandler = nexus.serviceHandler(typedNotificationService, {
     async onComplete(_ctx, input) {
-      sourceContexts.push(input.sourceContext);
+      sourceContexts.push(requireSourceContext(input.sourceContext));
       return {};
     },
   });
