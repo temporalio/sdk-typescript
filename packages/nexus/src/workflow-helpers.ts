@@ -473,7 +473,7 @@ async function startActivity<R>(
 /**
  * Brand and payload key shared by loaded copies of {@link TemporalOperationResult}.
  */
-const operationResult: unique symbol = Symbol.for('@temporalio/nexus/TemporalOperationResult');
+const operationResult: unique symbol = Symbol.for('__temporal_nexus_operation_result__');
 
 /**
  * A result produced by a {@link TemporalOperationHandler}. Construct via
