@@ -22,9 +22,11 @@ async function main(): Promise<void> {
   const { tarballDir, sdkVersion, publishTimeoutMs, match } = parseArguments();
   const workdir = mkdtempSync(join(tmpdir(), 'temporal-test-e2e-'));
   // The registry runs in this process, so the tests must not block the event loop.
+  // Start Ava with pnpm exec, not npx. On Windows with Node 26, the Ava bin shim that npx started
+  // did not find the Ava CLI.
   const runTests = (env: NodeJS.ProcessEnv) =>
     waitOnChild(
-      spawn(shell ? 'npx.cmd' : 'npx', ['ava', './lib/test-*.js', ...match.flatMap((m) => ['--match', m])], {
+      spawn('pnpm', ['exec', 'ava', './lib/test-*.js', ...match.flatMap((m) => ['--match', m])], {
         cwd: packageRoot,
         env: { ...process.env, ...env },
         stdio: 'inherit',
