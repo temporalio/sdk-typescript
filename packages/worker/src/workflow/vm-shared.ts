@@ -15,6 +15,7 @@ import type { SinkCall, StackTraceFileLocation } from '@temporalio/workflow';
 import type * as internals from '@temporalio/workflow/internal/worker-interface';
 import { type Activator, SdkFlags } from '@temporalio/workflow/internal';
 import { UnhandledRejectionError } from '../errors';
+import { isBun } from './bun';
 import type { Workflow } from './interface';
 import type { WorkflowBundleWithSourceMapAndFilename } from './workflow-worker-thread/input';
 
@@ -190,6 +191,27 @@ export function injectGlobals(context: vm.Context): void {
   );
 }
 
+// Bun may accept a host hook but never call it for promises in a Workflow VM.
+// Probe the same realm boundary and stack formatter once per Worker thread.
+function canCaptureWorkflowStacks(): boolean {
+  const initialized = new WeakSet<Promise<unknown>>();
+  const settled = new WeakSet<Promise<unknown>>();
+  const stop = v8.promiseHooks.createHook({
+    init: (promise) => initialized.add(promise),
+    settled: (promise) => settled.add(promise),
+  });
+  try {
+    const { promise, error } = vm.runInNewContext('({ promise: Promise.resolve(), error: new Error() })') as {
+      promise: Promise<void>;
+      error: UnformattedStackTraceError;
+    };
+    error[unformattedStackTraceSymbol] = true;
+    return initialized.has(promise) && settled.has(promise) && Array.isArray(error.stack);
+  } finally {
+    stop();
+  }
+}
+
 /**
  * Global handlers for overriding stack trace preparation and promise hooks
  */
@@ -236,6 +258,7 @@ export class GlobalHandlers {
    */
   uninstall(): void {
     this.stopPromiseHook();
+    this.promiseHookInstalled = false;
     Error.prepareStackTrace = this.origPrepareStackTrace;
     this.installed = false;
   }
@@ -300,6 +323,10 @@ export class GlobalHandlers {
 
     // This also is set globally for the isolate (worker thread), which is insignificant unless the worker is run in debug mode
     try {
+      if (isBun && !canCaptureWorkflowStacks()) {
+        console.warn('Disabling stack traces because the runtime cannot capture stacks in a Workflow VM.');
+        return;
+      }
       this.stopPromiseHook = v8.promiseHooks.createHook({
         init: (promise: Promise<unknown>, parent: Promise<unknown>) => {
           // Only run in workflow context

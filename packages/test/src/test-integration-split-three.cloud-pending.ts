@@ -153,10 +153,12 @@ if ('promiseHooks' in v8 && !isBun) {
     const worker = await createWorkerWithDefaults(t);
     const handle = await startWorkflow(workflows.unblockOrCancel);
     await worker.runUntil(async () => {
-      await t.throwsAsync(handle.query('__stack_trace'), {
-        instanceOf: QueryNotRegisteredError,
-        message: /Workflow stack traces are not enabled on this worker/,
-      });
+      for (const query of ['__stack_trace', '__enhanced_stack_trace']) {
+        await t.throwsAsync(handle.query(query), {
+          instanceOf: QueryNotRegisteredError,
+          message: /Workflow stack traces are not enabled on this worker/,
+        });
+      }
       await handle.signal(workflows.unblockSignal);
       await handle.result();
     });
