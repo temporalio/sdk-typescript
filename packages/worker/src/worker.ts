@@ -1742,17 +1742,18 @@ export class Worker {
               schedule.input = undefined;
             }
           }
+          const currentWorkflow: StorageDriverTargetInfo = {
+            kind: 'workflow',
+            namespace,
+            id: workflowCodecRunner.workflowContext.workflowId,
+            runId: activation.runId,
+            type: workflow.info.workflowType,
+          };
           const visitorOptions = externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
-            initialTarget: {
-              kind: 'workflow',
-              namespace,
-              id: workflowCodecRunner.workflowContext.workflowId,
-              runId: activation.runId,
-              type: workflow.info.workflowType,
-            },
-            deriveContext: workflowCommandStoreTarget(namespace, workflow.info, (message) =>
+            initialTarget: currentWorkflow,
+            deriveContext: workflowCommandStoreTarget(namespace, workflow.info, currentWorkflow, (message) =>
               workflowCodecRunner.completionMessageContext(encodedCompletion, message)
             ),
             metrics: uploadMetrics,
@@ -2692,11 +2693,13 @@ async function extractActivityInfo({
 }
 
 /**
+ * @param currentWorkflow the target of the Workflow producing the completion
  * @param encodingContext the context that a message of the completion was encoded with
  */
 function workflowCommandStoreTarget(
   namespace: string,
   info: WorkflowInfo,
+  currentWorkflow: StorageDriverTargetInfo,
   encodingContext: (message: object) => SerializationContext | undefined
 ): (
   message: object,
@@ -2724,6 +2727,9 @@ function workflowCommandStoreTarget(
           type: child.workflowType ?? undefined,
         };
       }
+      case 'temporal.api.sdk.v1.EventGroupMarker':
+        // The server keeps a command's Event Group markers only on this Workflow's event
+        return currentWorkflow;
       case 'coresdk.workflow_commands.ScheduleNexusOperation': {
         const command = message as coresdk.workflow_commands.IScheduleNexusOperation;
         // No registered endpoint stands behind a System Nexus operation. One that declares a target

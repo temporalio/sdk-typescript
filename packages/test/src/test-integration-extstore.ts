@@ -6,7 +6,12 @@ import type { ExecutionContext } from 'ava';
 import type { ConnectionLike } from '@temporalio/client';
 import { Client, InMemoryPayloadCache } from '@temporalio/client';
 import type { Payload, PayloadCodec, SerializationContext } from '@temporalio/common';
-import { ExternalStorage, METADATA_ENCODING_KEY, type StorageDriverTargetInfo } from '@temporalio/common';
+import {
+  defaultPayloadConverter,
+  ExternalStorage,
+  METADATA_ENCODING_KEY,
+  type StorageDriverTargetInfo,
+} from '@temporalio/common';
 import { decode, encode } from '@temporalio/common/encoding';
 import {
   decodeReferencePayload,
@@ -265,24 +270,38 @@ test('child workflow input and result are offloaded in both directions', async (
   });
 });
 
-test('a child workflow summary is stored with the child', async (t) => {
+test('a child workflow summary is stored with the child, and its Event Group label with the parent', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
 
   const driver = makeFakeDriver();
-  const externalStorage = new ExternalStorage({ drivers: [driver], payloadSizeThreshold: 1024 });
+  // Low enough to store the label, which the server limits to 400 bytes
+  const externalStorage = new ExternalStorage({ drivers: [driver], payloadSizeThreshold: 256 });
   const worker = await createWorker({ activities, dataConverter: { externalStorage }, payloadCache: false });
 
   const childWorkflowId = `child-${randomUUID()}`;
-  const handle = await startWorkflow(externalStorageChildSummaryOffload, { args: [childWorkflowId, 4096] });
+  const summary = 's'.repeat(4096);
+  const label = 'l'.repeat(300);
+  const handle = await startWorkflow(externalStorageChildSummaryOffload, {
+    args: [childWorkflowId, summary.length, label],
+  });
   await worker.runUntil(handle.result());
 
-  // The server copies the summary into the child's start event
-  t.is(driver.storeCalls.length, 1);
-  t.deepEqual(driver.storeCalls[0]!.context.target, {
+  const targets = new Map(
+    driver.storeCalls.flatMap(({ context, payloads }) =>
+      payloads.map((payload) => [defaultPayloadConverter.fromPayload(payload), context.target])
+    )
+  );
+  const namespace = t.context.env.client.options.namespace;
+  t.is(targets.size, 2);
+  // The server copies the summary into the child's start event, but keeps Event Group markers only on
+  // the parent's
+  t.deepEqual(targets.get(summary), { kind: 'workflow', namespace, id: childWorkflowId, type: 'externalStorageEcho' });
+  t.deepEqual(targets.get(label), {
     kind: 'workflow',
-    namespace: t.context.env.client.options.namespace,
-    id: childWorkflowId,
-    type: 'externalStorageEcho',
+    namespace,
+    id: handle.workflowId,
+    runId: handle.firstExecutionRunId,
+    type: 'externalStorageChildSummaryOffload',
   });
 });
 
