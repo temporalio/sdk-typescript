@@ -229,7 +229,7 @@ test('signal-with-start externally stores payloads nested in its request envelop
     'external storage should receive the codec-encoded payload'
   );
   t.deepEqual(
-    driver.storeCalls.map((call) => call.context.target?.id),
+    driver.storeCalls.map(({ context: { target } }) => (target?.kind === 'workflow' ? target.id : undefined)),
     [targetWorkflowId, targetWorkflowId, targetWorkflowId]
   );
 });
