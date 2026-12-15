@@ -9,10 +9,9 @@ export {
   log,
   getClient,
   metricMeter,
+  cancellationSignal,
   operationInfo,
   type OperationInfo,
-  type TemporalCancelOperationContext,
-  type TemporalStartOperationContext,
 } from './context';
 
 export {
