@@ -1,1 +1,1 @@
-With `reuseV8Context` enabled, calling `clearTimeout` in one Workflow run no longer cancels a timer in another run that shares the same V8 context.
+Fix a bug where `clearTimeout` could cancel another concurrent Workflow run's global `setTimeout` timer when the runs shared a reused V8 context (`reuseV8Context: true`) and allocated the same timer handle. Timers created by `sleep()` or `condition()` were not affected. This fix prevents new cross-run timer corruption but does not repair histories already corrupted by this bug, which may still fail replay.
