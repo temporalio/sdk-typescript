@@ -89,17 +89,26 @@ const runThenUpdateService = nexus.service('runThenUpdateService', {
   startThenUpdate: nexus.operation<{ workflowId: string }, number>(),
 });
 
-function runThenUpdateServiceHandler() {
+function runThenUpdateServiceHandler(onGuardError: (message: string) => void) {
   const handlers: nexus.ServiceHandlerFor<typeof runThenUpdateService.operations> = {
     startThenUpdate: new temporalnexus.WorkflowRunOperationHandler(async (ctx, input: { workflowId: string }) => {
       const handle = await temporalnexus.startWorkflow(ctx, counterWorkflow, { workflowId: input.workflowId });
       // `update` is deliberately absent from the type of a handle returned by startWorkflow; cast to
       // reach the runtime guard the way an untyped JavaScript caller would.
-      await (handle as temporalnexus.UpdatableWorkflowHandle<number>).update(addUpdate, {
-        waitForStage: 'ACCEPTED',
-        args: [5, 0],
-      });
-      return handle;
+      try {
+        await (handle as temporalnexus.UpdatableWorkflowHandle<number>).update(addUpdate, {
+          waitForStage: 'ACCEPTED',
+          args: [5, 0],
+        });
+      } catch (err) {
+        if (err instanceof nexus.HandlerError && err.type === 'INTERNAL') {
+          onGuardError(err.message);
+          await handle.signal(doneSignal);
+          return handle;
+        }
+        throw err;
+      }
+      throw new nexus.HandlerError('INTERNAL', 'expected the Update to be rejected');
     }),
   };
   return nexus.serviceHandler(runThenUpdateService, handlers);
@@ -318,16 +327,15 @@ test('UpdateWorkflow Nexus operation - update on a startWorkflow handle is rejec
   const { createWorker, executeWorkflow, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const counterWorkflowId = 'counter-' + randomUUID();
+  let guardMessage: string | undefined;
 
   const worker = await createWorker({
-    nexusServices: [runThenUpdateServiceHandler()],
+    nexusServices: [runThenUpdateServiceHandler((message) => (guardMessage = message))],
   });
 
   await worker.runUntil(async () => {
-    const err = await t.throwsAsync(() =>
-      executeWorkflow(runThenUpdateCaller, { args: [endpointName, counterWorkflowId] })
-    );
-    // BAD_REQUEST is non-retryable, so the operation fails rather than retrying until the timeout.
-    t.regex(causeChainMessages(err), /Only one async operation can be started/);
+    // The rejected Update never ran, so the counter is still 0.
+    t.is(await executeWorkflow(runThenUpdateCaller, { args: [endpointName, counterWorkflowId] }), 0);
+    t.regex(guardMessage ?? '', /Only one async operation can be started/);
   });
 });

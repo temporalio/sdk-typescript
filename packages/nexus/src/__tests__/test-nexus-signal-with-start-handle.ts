@@ -74,14 +74,14 @@ test('the handle returned by signalWithStartWorkflow can query', async (t) => {
 
 test('the handle returned by signalWithStartWorkflow rejects update with a handler error', async (t) => {
   // The Workflow run this handle refers to already backs the operation, so starting an Update-backed
-  // operation from it is a caller error. It must surface as a BAD_REQUEST handler error rather than a
+  // operation from it is a mistake in handler code. It must surface as an INTERNAL handler error rather than a
   // TypeError from calling a method the cast only pretended to provide. A callback URL is supplied so
   // the earlier callback-URL guard passes and the reservation is what rejects.
   await withSignalWithStartHandle(
     async (handle) => {
       const err = await t.throwsAsync(() => (handle as any).update('someUpdate', { waitForStage: 'ACCEPTED' }));
       t.true(err instanceof nexus.HandlerError);
-      t.is((err as nexus.HandlerError).type, 'BAD_REQUEST');
+      t.is((err as nexus.HandlerError).type, 'INTERNAL');
       t.regex(err?.message ?? '', /already backs it/);
     },
     { callbackUrl: 'http://localhost/callback' }
