@@ -635,14 +635,16 @@ export class Worker {
           workflowBundle,
           compiledOptions.isolateExecutionTimeoutMs,
           registeredActivityNames,
-          patchActivationCallback
+          patchActivationCallback,
+          compiledOptions.enableStackTraceQueries
         );
       }
       return await VMWorkflowCreator.create(
         workflowBundle,
         compiledOptions.isolateExecutionTimeoutMs,
         registeredActivityNames,
-        patchActivationCallback
+        patchActivationCallback,
+        compiledOptions.enableStackTraceQueries
       );
     } else {
       return await ThreadedVMWorkflowCreator.create({
@@ -650,6 +652,7 @@ export class Worker {
         threadPoolSize: compiledOptions.workflowThreadPoolSize,
         isolateExecutionTimeoutMs: compiledOptions.isolateExecutionTimeoutMs,
         reuseV8Context: compiledOptions.reuseV8Context ?? true,
+        enableStackTraceQueries: compiledOptions.enableStackTraceQueries,
         registeredActivityNames,
         logger,
         patchActivationCallback: compiledOptions.patchActivationCallback,

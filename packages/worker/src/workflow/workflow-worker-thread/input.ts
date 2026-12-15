@@ -18,6 +18,7 @@ export interface Init {
   workflowBundle: WorkflowBundleWithSourceMapAndFilename;
   registeredActivityNames: Set<string>;
   reuseV8Context: boolean;
+  enableStackTraceQueries: boolean;
   hasPatchActivationCallback: boolean;
 }
 

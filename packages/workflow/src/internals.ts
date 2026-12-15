@@ -541,7 +541,7 @@ export class Activator implements ActivationHandler {
 
   public readonly workflowSandboxDestructors: (() => void)[] = [];
 
-  protected readonly stackTracesEnabled: boolean;
+  public readonly stackTracesEnabled: boolean;
 
   private readonly patchActivationCallback?: (workflowInfo: WorkflowInfo, patchId: string) => boolean;
   public typeInfo?: PayloadTypeInfo;
