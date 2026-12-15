@@ -530,7 +530,7 @@ export class Worker {
   protected readonly numInFlightNexusOperationsSubject = new BehaviorSubject<number>(0);
   protected readonly numCachedWorkflowsSubject = new BehaviorSubject<number>(0);
   protected readonly numHeartbeatingActivitiesSubject = new BehaviorSubject<number>(0);
-  protected readonly evictionsEmitter = new EventEmitter();
+  protected readonly evictionsEmitter: EventEmitter = new EventEmitter();
 
   private readonly taskTokenToNexusHandler = new Map<string, NexusHandler>();
 
