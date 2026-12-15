@@ -1,5 +1,6 @@
 import assert from 'assert';
 import { randomUUID } from 'crypto';
+import type { ExecutionContext } from 'ava';
 import * as nexus from 'nexus-rpc';
 import { ApplicationFailure, CancelledFailure, NexusOperationFailure } from '@temporalio/common';
 import type { ActivityClientInterceptor } from '@temporalio/client';
@@ -19,7 +20,8 @@ import {
 } from '@temporalio/nexus/internal';
 import * as workflow from '@temporalio/workflow';
 import { Context } from '@temporalio/activity';
-import { helpers, makeTestFunction } from './helpers-integration';
+import type { Worker } from '@temporalio/worker';
+import { type Context as IntegrationContext, helpers, makeTestFunction } from './helpers-integration';
 import { innermostHandlerError } from './helpers-nexus';
 import { waitUntil } from './helpers';
 import { echo, throwAnError } from './activities';
@@ -670,10 +672,35 @@ test('Worker registers Temporal service handlers alongside Nexus RPC service han
   });
 });
 
-test('TemporalOperationHandler default cancelWorkflowRun cancels backing workflow', async (t) => {
-  const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
-  const { endpointName } = await registerNexusEndpoint();
+async function assertCallerCancellationCancelsBackingWorkflow(
+  t: ExecutionContext<IntegrationContext>,
+  worker: Worker,
+  endpointName: string,
+  targetWorkflowStarted: Promise<void>
+): Promise<void> {
+  const { startWorkflow } = helpers(t);
   const targetWorkflowId = randomUUID();
+
+  await worker.runUntil(async () => {
+    const callerHandle = await startWorkflow(temporalDefaultCancelWorkflowCaller, {
+      args: [endpointName, targetWorkflowId],
+    });
+
+    await targetWorkflowStarted;
+
+    const targetHandle = t.context.env.client.workflow.getHandle(targetWorkflowId);
+    t.is((await targetHandle.describe()).status.name, 'RUNNING');
+
+    await callerHandle.cancel();
+
+    await waitUntil(async () => (await callerHandle.describe()).status.name === 'CANCELLED', 4000);
+    await waitUntil(async () => (await targetHandle.describe()).status.name === 'CANCELLED', 4000);
+  });
+}
+
+test('TemporalOperationHandler default cancelWorkflowRun cancels backing workflow', async (t) => {
+  const { createWorker, registerNexusEndpoint } = helpers(t);
+  const { endpointName } = await registerNexusEndpoint();
   const [targetWorkflowStarted, markTargetWorkflowStarted] = createDeferred();
 
   const worker = await createWorker({
@@ -692,27 +719,12 @@ test('TemporalOperationHandler default cancelWorkflowRun cancels backing workflo
     ],
   });
 
-  await worker.runUntil(async () => {
-    const callerHandle = await startWorkflow(temporalDefaultCancelWorkflowCaller, {
-      args: [endpointName, targetWorkflowId],
-    });
-
-    await targetWorkflowStarted;
-
-    const targetHandle = t.context.env.client.workflow.getHandle(targetWorkflowId);
-    t.is((await targetHandle.describe()).status.name, 'RUNNING');
-
-    await callerHandle.cancel();
-
-    await waitUntil(async () => (await callerHandle.describe()).status.name === 'CANCELLED', 4000);
-    await waitUntil(async () => (await targetHandle.describe()).status.name === 'CANCELLED', 4000);
-  });
+  await assertCallerCancellationCancelsBackingWorkflow(t, worker, endpointName, targetWorkflowStarted);
 });
 
 test('Temporal service handler functions cancel the backing workflow by default', async (t) => {
-  const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
+  const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
-  const targetWorkflowId = randomUUID();
   const [targetWorkflowStarted, markTargetWorkflowStarted] = createDeferred();
 
   const worker = await createWorker({
@@ -727,21 +739,7 @@ test('Temporal service handler functions cancel the backing workflow by default'
     ],
   });
 
-  await worker.runUntil(async () => {
-    const callerHandle = await startWorkflow(temporalDefaultCancelWorkflowCaller, {
-      args: [endpointName, targetWorkflowId],
-    });
-
-    await targetWorkflowStarted;
-
-    const targetHandle = t.context.env.client.workflow.getHandle(targetWorkflowId);
-    t.is((await targetHandle.describe()).status.name, 'RUNNING');
-
-    await callerHandle.cancel();
-
-    await waitUntil(async () => (await callerHandle.describe()).status.name === 'CANCELLED', 4000);
-    await waitUntil(async () => (await targetHandle.describe()).status.name === 'CANCELLED', 4000);
-  });
+  await assertCallerCancellationCancelsBackingWorkflow(t, worker, endpointName, targetWorkflowStarted);
 });
 
 test('TemporalOperationHandler workflow run has Nexus-Operation-Token Header', async (t) => {

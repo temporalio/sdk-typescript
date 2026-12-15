@@ -20,7 +20,7 @@ import type { native } from '@temporalio/core-bridge';
 import { throwIfReservedName } from '@temporalio/common/internal/internal-workflow';
 import type { TemporalServiceHandler } from '@temporalio/nexus';
 import {
-  compileTemporalServiceHandler,
+  createNexusServiceHandler,
   temporalServiceHandlerBrand,
   withNexusActivityLinking,
   withNexusWorkflowSerializationContext,
@@ -1221,7 +1221,7 @@ function nexusServiceHandlersFromOptions(opts: WorkerOptions): Map<string, nexus
     if (services.has(name)) {
       throw new TypeError(`Duplicate registration of nexus service '${name}'`);
     }
-    services.set(name, temporalServiceHandlerBrand in s ? compileTemporalServiceHandler(s) : s);
+    services.set(name, temporalServiceHandlerBrand in s ? createNexusServiceHandler(s) : s);
   }
   return services;
 }

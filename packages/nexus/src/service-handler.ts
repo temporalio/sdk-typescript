@@ -44,7 +44,7 @@ export function serviceHandler<Ops extends nexus.OperationMap>(
 }
 
 /** @internal */
-export function compileTemporalServiceHandler<Ops extends nexus.OperationMap>({
+export function createNexusServiceHandler<Ops extends nexus.OperationMap>({
   definition,
   handlers,
 }: TemporalServiceHandler<Ops>): nexus.ServiceHandler<Ops> {

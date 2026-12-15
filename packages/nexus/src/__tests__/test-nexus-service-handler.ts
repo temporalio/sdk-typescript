@@ -21,8 +21,8 @@ test('serviceHandler checks function types against the service contract', (t) =>
       notify: async () => {},
     });
     const _registration: TemporalServiceHandler<typeof definition.operations> = registered;
-    // @ts-expect-error - The Worker compiles Temporal service handlers at registration.
-    const _compiled: nexus.ServiceHandler<typeof definition.operations> = registered;
+    // @ts-expect-error - The Worker creates the Nexus RPC service handler from the Temporal registration.
+    const _rpcHandler: nexus.ServiceHandler<typeof definition.operations> = registered;
 
     serviceHandler(definition, {
       // @ts-expect-error - The service operation takes an object, not a string.
