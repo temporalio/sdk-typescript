@@ -44,10 +44,12 @@ export function serviceHandler<Ops extends nexus.OperationMap>(
 }
 
 /** @internal */
-export function createNexusServiceHandler<Ops extends nexus.OperationMap>({
-  definition,
-  handlers,
-}: TemporalServiceHandler<Ops>): nexus.ServiceHandler<Ops> {
+export function createNexusServiceHandler<Ops extends nexus.OperationMap>(
+  registration: TemporalServiceHandler<Ops>
+): nexus.ServiceHandler<Ops> {
+  const definition = registration.definition;
+  const handlers = registration.handlers;
+
   function wrapTemporalOperationHandler<I, O>(
     handler: TemporalOperationStartHandler<I, O> | TemporalOperationHandler<I, O>
   ): nexus.OperationHandler<I, O> {
