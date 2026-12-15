@@ -275,12 +275,12 @@ const nexusStartedService = nexus.service('extstoreNexusStartedService', {
 function nexusStartedServiceHandler() {
   return nexus.serviceHandler(nexusStartedService, {
     startWorkflow: new temporalnexus.TemporalOperationHandler<NexusStartedInput, string>({
-      async start(_ctx, client, input) {
+      async start(client, input) {
         return await client.startWorkflow(extstoreNexusStartedWorkflow, { workflowId: input.id, args: [input] });
       },
     }),
     startActivity: new temporalnexus.TemporalOperationHandler<NexusStartedInput, string>({
-      async start(_ctx, client, input) {
+      async start(client, input) {
         return await client.startActivity('extstoreNexusStartedActivity', {
           id: input.id,
           args: [input],
@@ -290,7 +290,7 @@ function nexusStartedServiceHandler() {
       },
     }),
     updateWorkflow: new temporalnexus.TemporalOperationHandler<{ workflowId: string; updateId: string }, string>({
-      async start(_ctx, client, input) {
+      async start(client, input) {
         return await client.getWorkflowHandle(input.workflowId).update(extstoreNexusUpdate, {
           updateId: input.updateId,
           waitForStage: WorkflowUpdateStage.ACCEPTED,
