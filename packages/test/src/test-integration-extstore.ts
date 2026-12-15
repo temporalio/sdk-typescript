@@ -288,7 +288,7 @@ test('a child workflow summary is stored with the child, and its Event Group lab
 
   const targets = new Map(
     driver.storeCalls.flatMap(({ context, payloads }) =>
-      payloads.map((payload) => [defaultPayloadConverter.fromPayload(payload), context.target])
+      payloads.map((payload) => [defaultPayloadConverter.fromPayload<string>(payload), context.target])
     )
   );
   const namespace = t.context.env.client.options.namespace;
