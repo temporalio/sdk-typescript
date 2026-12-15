@@ -66,7 +66,8 @@ export class NexusHandler {
     workerLogger: Logger,
     workerMetricMeter: MetricMeter,
     interceptors: NexusInterceptorsFactory[],
-    private readonly codecHeaders = false
+    private readonly codecHeaders = false,
+    private readonly sourceAwareCallback = false
   ) {
     this.logger = LoggerWithComposedMetadata.compose(workerLogger, this.getLogAttributes.bind(this));
     this.metricMeter = MetricMeterWithComposedTags.compose(workerMetricMeter, this.getMetricTags.bind(this));
@@ -119,7 +120,14 @@ export class NexusHandler {
   ): Promise<coresdk.nexus.INexusTaskCompletion> {
     try {
       const handler = this.getOperationHandler(ctx);
-      const input = await decodePayload(this.dataConverter, payload, handler.inputType, context, this.codecHeaders);
+      const input = await decodePayload(
+        this.dataConverter,
+        payload,
+        handler.inputType,
+        context,
+        this.codecHeaders,
+        this.sourceAwareCallback
+      );
 
       const executeNextHandler = async (interceptorInput: NexusStartOperationInput) => {
         const result = await this.invokeUserCode(

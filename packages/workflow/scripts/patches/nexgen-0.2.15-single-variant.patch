@@ -1,0 +1,16 @@
+--- a/src/generator/proto/typescript.rs
++++ b/src/generator/proto/typescript.rs
+@@ -508,8 +508,12 @@
+             case.tag, oneof.wire_group, case.wire_name, case.wire_name,
+         ));
+     }
++    output.push_str(&format!("{indent}  default:\n"));
++    if oneof.cases.len() > 1 {
++        output.push_str(&format!("{indent}    {name} satisfies never;\n"));
++    }
+     output.push_str(&format!(
+-        "{indent}  default:\n{indent}    {name} satisfies never;\n{indent}    throw new Error(\"invalid oneof tag for {owner}.{field}\");\n{indent}}}\n"
++        "{indent}    throw new Error(\"invalid oneof tag for {owner}.{field}\");\n{indent}}}\n"
+     ));
+     if !oneof.required {
+         output.push_str("  }\n");

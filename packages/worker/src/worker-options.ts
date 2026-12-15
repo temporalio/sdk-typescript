@@ -134,6 +134,13 @@ export interface WorkerOptions {
    *
    */
   nexusServices?: nexus.ServiceHandler<any>[];
+  /**
+   * Receiving service and operation pairs that decode completion outcomes with the source
+   * Nexus serialization context. Requires Server support for completion source descriptors.
+   *
+   * @experimental
+   */
+  nexusCompletionSourceOperations?: ReadonlyArray<{ service: string; operation: string }>;
 
   /**
    * Path to look up workflows in, any function exported in this path will be registered as a Workflows in this Worker.

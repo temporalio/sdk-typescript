@@ -470,9 +470,11 @@ export interface CompletionCallback<in O = unknown> {
   readonly taskQueue: string;
   /**
    * Value that the on-complete operation receives with the outcome.
-   * The client encodes it with the serialization context of the source operation.
+   * By default the client encodes it with the context of the source operation.
    */
   readonly sourceContext: unknown;
+  /** Select the receiver context for a worker that opts in to completion-source decoding. */
+  readonly sourceContextSerialization?: 'receiving-callback';
   /** Type information for converting {@link sourceContext}. */
   readonly sourceContextType?: TypeInfo<unknown, unknown>;
   // Type-only member so callbacks for different output types are not interchangeable.
@@ -532,6 +534,7 @@ export function createCompletionCallback<
   service: S;
   operation: R;
   taskQueue: string;
+  sourceContextSerialization?: 'receiving-callback';
   sourceContext: OnCompleteSourceContext<ResolveOperation<S, R>>;
   sourceContextType?: TypeInfo<OnCompleteSourceContext<ResolveOperation<S, R>>, any>;
 }): OnCompleteCallback<ResolveOperation<S, R>>;
@@ -539,6 +542,7 @@ export function createCompletionCallback<C>(options: {
   service: string;
   operation: string;
   taskQueue: string;
+  sourceContextSerialization?: 'receiving-callback';
   sourceContext: C;
   sourceContextType?: TypeInfo<NoInfer<C>, unknown>;
 }): CompletionCallback;
@@ -546,10 +550,11 @@ export function createCompletionCallback(options: {
   service: string | nexus.ServiceDefinition;
   operation: string | nexus.OperationDefinition<unknown, unknown>;
   taskQueue: string;
+  sourceContextSerialization?: 'receiving-callback';
   sourceContext: unknown;
   sourceContextType?: TypeInfo<unknown, unknown>;
 }): CompletionCallback {
-  const { service, operation, taskQueue, sourceContext, sourceContextType } = options;
+  const { service, operation, taskQueue, sourceContext, sourceContextType, sourceContextSerialization } = options;
   let serviceName: string;
   let operationName: string;
   if (typeof service === 'string') {
@@ -569,7 +574,14 @@ export function createCompletionCallback(options: {
   if (!serviceName || !operationName || !taskQueue) {
     throw new TypeError('Service, operation, and task queue must not be empty');
   }
-  return { service: serviceName, operation: operationName, taskQueue, sourceContext, sourceContextType };
+  return {
+    service: serviceName,
+    operation: operationName,
+    taskQueue,
+    sourceContext,
+    sourceContextType,
+    sourceContextSerialization,
+  };
 }
 
 /**

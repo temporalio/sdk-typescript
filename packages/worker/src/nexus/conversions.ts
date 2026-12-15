@@ -23,9 +23,11 @@ import {
 } from '@temporalio/common/internal/internal-non-workflow';
 import type { temporal } from '@temporalio/proto';
 import {
+  completionOutcomeContext,
   decodeSystemNexusEnvelope,
   encodeSystemNexusEnvelope,
   fromSystemNexusPayload,
+  isCompletionNotification,
   isKnownSystemNexusRequestType,
   isSystemNexusEnvelope,
   systemNexusRequestType,
@@ -58,14 +60,24 @@ export async function decodePayload(
   payload: temporal.api.common.v1.IPayload | undefined,
   typeInfo?: TypeInfo,
   context?: NexusSerializationContext,
-  codecHeaders = false
+  codecHeaders = false,
+  sourceAwareCallback = false
 ): Promise<unknown> {
   const isSystemPayload = payload != null && isSystemNexusEnvelope(payload);
   let decoded: Payload | undefined | null;
+  let outcomeContext: NexusSerializationContext | undefined;
   try {
-    decoded = isSystemPayload
-      ? await decodeSystemNexus(dataConverter, payload, context, codecHeaders)
-      : await decodeOptionalSingle(dataConverter.payloadCodecs, payload, context);
+    if (isSystemPayload) {
+      ({ payload: decoded, outcomeContext } = await decodeSystemNexus(
+        dataConverter,
+        payload,
+        context,
+        codecHeaders,
+        sourceAwareCallback
+      ));
+    } else {
+      decoded = await decodeOptionalSingle(dataConverter.payloadCodecs, payload, context);
+    }
   } catch (err) {
     if (isPayloadValidationFailure(err)) {
       throw new nexus.HandlerError('BAD_REQUEST', `Invalid operation input`, {
@@ -84,7 +96,7 @@ export async function decodePayload(
 
   try {
     return isSystemPayload
-      ? fromSystemNexusPayload(decoded, dataConverter, typeInfo, context)
+      ? fromSystemNexusPayload(decoded, dataConverter, typeInfo, context, outcomeContext)
       : fromPayloadWithTypeInfo(dataConverter.payloadConverter, decoded, context, typeInfo);
   } catch (err) {
     if (isPayloadValidationFailure(err)) {
@@ -105,8 +117,9 @@ async function decodeSystemNexus(
   dataConverter: LoadedDataConverter,
   payload: Payload,
   context: NexusSerializationContext | undefined,
-  codecHeaders: boolean
-): Promise<Payload> {
+  codecHeaders: boolean,
+  sourceAwareCallback: boolean
+): Promise<{ payload: Payload; outcomeContext?: NexusSerializationContext }> {
   const messageType = systemNexusRequestType(payload);
   if (!isKnownSystemNexusRequestType(messageType)) {
     // Retryable: a newer server may send a request type this SDK version does not know yet.
@@ -122,7 +135,29 @@ async function decodeSystemNexus(
     throw new nexus.HandlerError('BAD_REQUEST', 'Invalid System Nexus request', { cause: err });
   }
 
-  if (dataConverter.payloadCodecs.length === 0) return payload;
+  let outcomeContext: NexusSerializationContext | undefined;
+  if (sourceAwareCallback && isCompletionNotification(payload)) {
+    const notification = message as temporal.api.notificationservice.v1.IOnCompleteRequest;
+    outcomeContext = completionOutcomeContext(notification);
+    if (outcomeContext == null) {
+      throw new nexus.HandlerError(
+        'BAD_REQUEST',
+        'Worker callback requires the original Nexus endpoint, service and operation',
+        { retryableOverride: false }
+      );
+    }
+    const tracking = notification.sourceContext;
+    await visit(message, walkPayloadsInMessage, {
+      transformPayload: async (nested, sourceContext) =>
+        (await decode(dataConverter.payloadCodecs, [nested], nested === tracking ? context : sourceContext))[0]!,
+      transformPayloads: (nested, sourceContext) => decode(dataConverter.payloadCodecs, nested, sourceContext),
+      initialContext: outcomeContext,
+      skipHeaders: !codecHeaders,
+      skipSearchAttributes: true,
+    });
+    return { payload: encodeSystemNexusEnvelope(payload, message), outcomeContext };
+  }
+  if (dataConverter.payloadCodecs.length === 0) return { payload };
   await visit(message, walkPayloadsInMessage, {
     transformPayload: async (nestedPayload, nestedContext) =>
       (await decode(dataConverter.payloadCodecs, [nestedPayload], nestedContext))[0]!,
@@ -133,7 +168,7 @@ async function decodeSystemNexus(
     skipHeaders: !codecHeaders,
     skipSearchAttributes: true,
   });
-  return encodeSystemNexusEnvelope(payload, message);
+  return { payload: encodeSystemNexusEnvelope(payload, message) };
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -1432,14 +1432,16 @@ export class Worker {
               }
               try {
                 const { externalStorage, payloadCodecs } = this.options.loadedDataConverter;
+                const sourceAware = this.usesNexusCompletionSource(task.task.request);
                 if (payloadCodecs.length > 0) {
                   await visitNexusTask(
                     task,
                     externalStorageReferenceDecodeVisitOptions({
                       externalStorage,
                       codecs: payloadCodecs,
-                      initialContext: nexusTaskSerializationContext(task),
-                    })
+                      initialContext: nexusTaskSerializationContext(task, sourceAware),
+                    }),
+                    sourceAware ? (context) => context : undefined
                   );
                 }
                 await visitNexusTask(
@@ -1562,7 +1564,8 @@ export class Worker {
         this.logger,
         this.metricMeter,
         this.options.interceptors.nexus,
-        this.options.codecHeaders
+        this.options.codecHeaders,
+        this.usesNexusCompletionSource(task.request)
       );
       this.taskTokenToNexusHandler.set(base64TaskToken, nexusHandler);
       this.numInFlightNexusOperationsSubject.next(this.numInFlightNexusOperationsSubject.value + 1);
@@ -2428,6 +2431,19 @@ export class Worker {
     return runWorker(this);
   }
 
+  private usesNexusCompletionSource(request?: temporal.api.nexus.v1.IRequest | null): boolean {
+    const start = request?.startOperation;
+    return (
+      !request?.endpoint &&
+      start != null &&
+      isSystemNexusEnvelope(start.payload) &&
+      (this.options.nexusCompletionSourceOperations?.some(
+        ({ service, operation }) => service === start.service && operation === start.operation
+      ) ??
+        false)
+    );
+  }
+
   private async runInternal(): Promise<void> {
     if (this.state !== 'INITIALIZED') {
       throw new IllegalStateError('Poller was already started');
@@ -2786,12 +2802,15 @@ async function decodeActivityTaskReferences(
 
 /**
  * The serialization context the Nexus handler decodes a task's operation input with. Payloads inside
- * a System Nexus envelope are decoded without one.
+ * a System Nexus envelope use the receiving context for a source-aware callback.
  */
-function nexusTaskSerializationContext(task: coresdk.nexus.INexusTask): NexusSerializationContext | undefined {
+function nexusTaskSerializationContext(
+  task: coresdk.nexus.INexusTask,
+  sourceAware: boolean
+): NexusSerializationContext | undefined {
   const request = task.task?.request;
   const start = request?.startOperation;
-  if (start == null || (start.payload != null && isSystemNexusEnvelope(start.payload))) return undefined;
+  if (start == null || (!sourceAware && isSystemNexusEnvelope(start.payload))) return undefined;
   return {
     type: 'nexus',
     endpoint: request?.endpoint ?? '',

@@ -12,6 +12,15 @@ function requiredField<T>(value: T | null | undefined, owner: string, field: str
 }
 
 /**
+ * The type of operation that produced a completion outcome.
+ */
+export type CompletionSourceKind =
+  /**
+   * The outcome belongs to a Nexus operation.
+   */
+  { tag: 'nexus'; value: NexusCompletionSource };
+
+/**
  * The successful output or failure of the source operation.
  *
  * @experimental This API is experimental and subject to change.
@@ -27,6 +36,114 @@ export type OnCompleteRequestResult<OutputT> =
    */
   | { tag: 'failure'; value: Error };
 
+export interface CompletionSource {
+  /**
+   * The type and identity of the original operation.
+   */
+  kind: CompletionSourceKind;
+}
+
+function completionSourceFromProto(proto: temporal.api.notificationservice.v1.ICompletionSource): CompletionSource {
+  let result: CompletionSourceKind;
+  switch (proto.kind) {
+    case 'nexus':
+      result = {
+        tag: 'nexus',
+        value: nexusCompletionSourceFromProto(requiredField(proto.nexus, 'CompletionSource', 'nexus')),
+      };
+      break;
+    case undefined:
+      throw new Error('missing required field CompletionSource.kind');
+    default:
+      proto.kind satisfies never;
+      throw new Error('invalid oneof discriminator for CompletionSource.kind');
+  }
+  return {
+    kind: result,
+  };
+}
+
+function completionSourceToProto(model: CompletionSource): temporal.api.notificationservice.v1.ICompletionSource {
+  const proto: temporal.api.notificationservice.v1.ICompletionSource = {};
+  const result = requiredField(model.kind, 'CompletionSource', 'kind');
+  switch (result.tag) {
+    case 'nexus':
+      proto.kind = 'nexus';
+      proto.nexus = nexusCompletionSourceToProto(result.value);
+      break;
+    default:
+      throw new Error('invalid oneof tag for CompletionSource.kind');
+  }
+  return proto;
+}
+
+export const completionSourceTransferTypeConverter = {
+  fromTransferType(value: temporal.api.notificationservice.v1.ICompletionSource): CompletionSource {
+    return completionSourceFromProto(value);
+  },
+
+  toTransferType(value: CompletionSource): temporal.api.notificationservice.v1.ICompletionSource {
+    return completionSourceToProto(value);
+  },
+};
+export interface NexusCompletionSource {
+  /**
+   * The endpoint that received the original Nexus operation.
+   */
+  endpoint: string;
+  /**
+   * The original Nexus service.
+   */
+  service: string;
+  /**
+   * The original Nexus operation name.
+   */
+  operation: string;
+  /**
+   * The identifier of the original Nexus operation.
+   */
+  operationId: string;
+}
+
+function nexusCompletionSourceFromProto(
+  proto: temporal.api.notificationservice.v1.INexusCompletionSource
+): NexusCompletionSource {
+  return {
+    endpoint: requiredField(proto.endpoint === '' ? undefined : proto.endpoint, 'NexusCompletionSource', 'endpoint'),
+    service: requiredField(proto.service === '' ? undefined : proto.service, 'NexusCompletionSource', 'service'),
+    operation: requiredField(
+      proto.operation === '' ? undefined : proto.operation,
+      'NexusCompletionSource',
+      'operation'
+    ),
+    operationId: requiredField(
+      proto.operationId === '' ? undefined : proto.operationId,
+      'NexusCompletionSource',
+      'operationId'
+    ),
+  };
+}
+
+function nexusCompletionSourceToProto(
+  model: NexusCompletionSource
+): temporal.api.notificationservice.v1.INexusCompletionSource {
+  return {
+    endpoint: requiredField(model.endpoint, 'NexusCompletionSource', 'endpoint'),
+    service: requiredField(model.service, 'NexusCompletionSource', 'service'),
+    operation: requiredField(model.operation, 'NexusCompletionSource', 'operation'),
+    operationId: requiredField(model.operationId, 'NexusCompletionSource', 'operationId'),
+  };
+}
+
+export const nexusCompletionSourceTransferTypeConverter = {
+  fromTransferType(value: temporal.api.notificationservice.v1.INexusCompletionSource): NexusCompletionSource {
+    return nexusCompletionSourceFromProto(value);
+  },
+
+  toTransferType(value: NexusCompletionSource): temporal.api.notificationservice.v1.INexusCompletionSource {
+    return nexusCompletionSourceToProto(value);
+  },
+};
 /**
  * @experimental This API is experimental and subject to change.
  */
@@ -39,6 +156,10 @@ export interface OnCompleteRequest<OutputT, SourceContextT> {
    * User-supplied data associated with the source invocation, if provided.
    */
   sourceContext?: SourceContextT;
+  /**
+   * The operation that produced the outcome, when present.
+   */
+  source?: CompletionSource;
 }
 
 function onCompleteRequestFromProto<OutputT, SourceContextT>(
@@ -77,6 +198,7 @@ function onCompleteRequestFromProto<OutputT, SourceContextT>(
       proto.sourceContext == null
         ? undefined
         : support.payloadToValue<SourceContextT>(proto.sourceContext, typeInfo.sourceContextT),
+    source: proto.source == null ? undefined : completionSourceFromProto(proto.source),
   };
 }
 
@@ -104,6 +226,7 @@ function onCompleteRequestToProto<OutputT, SourceContextT>(
   }
   proto.sourceContext =
     model.sourceContext == null ? undefined : support.valueToPayload(model.sourceContext, typeInfo.sourceContextT);
+  proto.source = model.source == null ? undefined : completionSourceToProto(model.source);
   return proto;
 }
 

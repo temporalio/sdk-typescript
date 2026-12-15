@@ -18,7 +18,8 @@ import {
   walkPayloadsInMessage,
 } from '@temporalio/common/internal/internal-non-workflow';
 import * as protoRoot from '@temporalio/proto';
-import type { coresdk } from '@temporalio/proto';
+import type { coresdk, temporal } from '@temporalio/proto';
+import type { NexusSerializationContext } from '@temporalio/common';
 import { operationRegistry } from '@temporalio/workflow/internal/nexus/system/generated/registry';
 
 const protobufPayloadConverter = new ProtobufBinaryPayloadConverter(protoRoot);
@@ -71,13 +72,52 @@ export function encodeSystemNexusEnvelope(envelope: Payload, message: Record<str
   return { ...envelope, data: encoded.data };
 }
 
+export function isCompletionNotification(payload: Payload): boolean {
+  return systemNexusRequestType(payload) === onCompleteRequestType;
+}
+
+export function completionOutcomeContext(
+  message: temporal.api.notificationservice.v1.IOnCompleteRequest
+): NexusSerializationContext | undefined {
+  const source = message.source?.nexus;
+  if (!source?.endpoint || !source.service || !source.operation) return undefined;
+  return { type: 'nexus', endpoint: source.endpoint, service: source.service, operation: source.operation };
+}
+
 /** Converts a System Nexus request and applies the operation's input TypeInfo. */
 export function fromSystemNexusPayload(
   payload: Payload,
   dataConverter: SystemNexusDataConverter,
   typeInfo: TypeInfo | undefined,
-  context: SerializationContext | undefined
+  context: SerializationContext | undefined,
+  outcomeContext?: NexusSerializationContext
 ): unknown {
+  if (outcomeContext != null) {
+    let tracking: Payload | null | undefined;
+    const inner = dataConverter.payloadConverter;
+    const payloadConverter: typeof inner = {
+      toPayload: inner.toPayload.bind(inner),
+      fromPayload: (nested, innerContext, hint) =>
+        inner.fromPayload(nested, nested === tracking ? context : innerContext, hint),
+    };
+    return withSystemNexusPayloadConversion(
+      { payloadConverter, failureConverter: dataConverter.failureConverter },
+      outcomeContext,
+      () =>
+        fromPayloadWithTypeInfo(
+          {
+            fromPayload<T>(outer: Payload): T {
+              const message = protobufPayloadConverter.fromPayload<T>(outer);
+              tracking = (message as temporal.api.notificationservice.v1.IOnCompleteRequest).sourceContext;
+              return message;
+            },
+          },
+          payload,
+          undefined,
+          typeInfo
+        )
+    );
+  }
   return withSystemNexusPayloadConversion(dataConverter, context, () =>
     fromPayloadWithTypeInfo(protobufPayloadConverter, payload, undefined, typeInfo)
   );
@@ -138,7 +178,11 @@ export async function transformEncodedSystemNexusEnvelope<Ctx>(
  *
  * An envelope that cannot be parsed is left untouched for input decoding to reject.
  */
-export async function visitNexusTask<Ctx>(task: coresdk.nexus.INexusTask, options: VisitOptions<Ctx>): Promise<void> {
+export async function visitNexusTask<Ctx>(
+  task: coresdk.nexus.INexusTask,
+  options: VisitOptions<Ctx>,
+  mapOutcomeContext?: (context: NexusSerializationContext) => Ctx
+): Promise<void> {
   const start = task.task?.request?.startOperation;
   const envelope = start?.payload;
   if (start == null || envelope == null || !isSystemNexusEnvelope(envelope)) {
@@ -151,8 +195,21 @@ export async function visitNexusTask<Ctx>(task: coresdk.nexus.INexusTask, option
   } catch {
     return;
   }
-  // The start operation payload is the only payload in a Nexus task, so walking the nested request covers the task.
-  await visit(message, walkPayloadsInMessage, options);
+  if (mapOutcomeContext != null && isCompletionNotification(envelope)) {
+    const notification = message as temporal.api.notificationservice.v1.IOnCompleteRequest;
+    const outcomeContext = completionOutcomeContext(notification);
+    // Input decoding reports a malformed or missing source as a bad request.
+    if (outcomeContext == null) return;
+    const tracking = notification.sourceContext;
+    await visit(message, walkPayloadsInMessage, {
+      ...options,
+      initialContext: mapOutcomeContext(outcomeContext),
+      transformPayload: (payload, ctx, signal) =>
+        options.transformPayload(payload, payload === tracking ? (options.initialContext as Ctx) : ctx, signal),
+    });
+  } else {
+    await visit(message, walkPayloadsInMessage, options);
+  }
   start.payload = encodeSystemNexusEnvelope(envelope, message);
 }
 

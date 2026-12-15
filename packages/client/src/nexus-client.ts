@@ -430,7 +430,6 @@ export class NexusClient extends BaseClient {
       searchAttributes,
       nexusHeader: input.headers ?? {},
       userMetadata,
-      // Callback source contexts use the started operation's serialization context, like the rest of the request.
       completionCallbacks: await Promise.all(
         (input.completionCallbacks ?? []).map(async (callback) => ({
           nexusHandler: {
@@ -440,7 +439,9 @@ export class NexusClient extends BaseClient {
             sourceContext: await encodeToPayload(
               this.dataConverter,
               callback.sourceContext,
-              context,
+              callback.sourceContextSerialization === 'receiving-callback'
+                ? { type: 'nexus', endpoint: '', service: callback.service, operation: callback.operation }
+                : context,
               callback.sourceContextType
             ),
           },

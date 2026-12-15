@@ -52,9 +52,9 @@ function defaultAsyncCompletionClientOptions(): WithDefaults<AsyncCompletionClie
  */
 export interface AsyncCompletionOperationOptions {
   /**
-   * Serialization context to use when converting payloads and failures for task-token operations.
+   * Serialization context used to convert payloads and failures.
    *
-   * By-ID operations infer their Activity serialization context from the supplied IDs.
+   * By-ID operations infer their Activity serialization context when no Nexus context is supplied.
    *
    * A standalone Activity started by a Nexus operation handler encodes its result, failure and
    * heartbeat details with the handler's {@link NexusSerializationContext}. To complete or heartbeat
@@ -154,6 +154,7 @@ export class AsyncCompletionClient extends BaseClient {
     taskTokenOrFullActivityId: Uint8Array | FullActivityId,
     options?: AsyncCompletionOperationOptions
   ): ActivitySerializationContext | NexusSerializationContext | undefined {
+    if (options?.serializationContext?.type === 'nexus') return options.serializationContext;
     return taskTokenOrFullActivityId instanceof Uint8Array
       ? options?.serializationContext
       : activityContextFromFullActivityId(this.options.namespace, taskTokenOrFullActivityId);
@@ -228,6 +229,7 @@ export class AsyncCompletionClient extends BaseClient {
       const externalStorage = this.dataConverter.externalStorage;
       if (taskTokenOrFullActivityId instanceof Uint8Array) {
         const req: temporal.api.workflowservice.v1.IRespondActivityTaskCompletedRequest = {
+          propagatedNexusSerializationContext: context?.type === 'nexus' ? context : undefined,
           identity: this.options.identity,
           namespace: this.options.namespace,
           taskToken: taskTokenOrFullActivityId,
@@ -252,6 +254,7 @@ export class AsyncCompletionClient extends BaseClient {
         await this.workflowService.respondActivityTaskCompleted(req);
       } else {
         const req: temporal.api.workflowservice.v1.IRespondActivityTaskCompletedByIdRequest = {
+          propagatedNexusSerializationContext: context?.type === 'nexus' ? context : undefined,
           identity: this.options.identity,
           namespace: this.options.namespace,
           ...taskTokenOrFullActivityId,
@@ -300,6 +303,7 @@ export class AsyncCompletionClient extends BaseClient {
       const externalStorage = this.dataConverter.externalStorage;
       if (taskTokenOrFullActivityId instanceof Uint8Array) {
         const req: temporal.api.workflowservice.v1.IRespondActivityTaskFailedRequest = {
+          propagatedNexusSerializationContext: context?.type === 'nexus' ? context : undefined,
           identity: this.options.identity,
           namespace: this.options.namespace,
           taskToken: taskTokenOrFullActivityId,
@@ -324,6 +328,7 @@ export class AsyncCompletionClient extends BaseClient {
         await this.workflowService.respondActivityTaskFailed(req);
       } else {
         const req: temporal.api.workflowservice.v1.IRespondActivityTaskFailedByIdRequest = {
+          propagatedNexusSerializationContext: context?.type === 'nexus' ? context : undefined,
           identity: this.options.identity,
           namespace: this.options.namespace,
           ...taskTokenOrFullActivityId,
@@ -376,6 +381,7 @@ export class AsyncCompletionClient extends BaseClient {
       const externalStorage = this.dataConverter.externalStorage;
       if (taskTokenOrFullActivityId instanceof Uint8Array) {
         const req: temporal.api.workflowservice.v1.IRespondActivityTaskCanceledRequest = {
+          propagatedNexusSerializationContext: context?.type === 'nexus' ? context : undefined,
           identity: this.options.identity,
           namespace: this.options.namespace,
           taskToken: taskTokenOrFullActivityId,
@@ -400,6 +406,7 @@ export class AsyncCompletionClient extends BaseClient {
         await this.workflowService.respondActivityTaskCanceled(req);
       } else {
         const req: temporal.api.workflowservice.v1.IRespondActivityTaskCanceledByIdRequest = {
+          propagatedNexusSerializationContext: context?.type === 'nexus' ? context : undefined,
           identity: this.options.identity,
           namespace: this.options.namespace,
           ...taskTokenOrFullActivityId,
@@ -451,6 +458,7 @@ export class AsyncCompletionClient extends BaseClient {
       const externalStorage = this.dataConverter.externalStorage;
       if (taskTokenOrFullActivityId instanceof Uint8Array) {
         const req: temporal.api.workflowservice.v1.IRecordActivityTaskHeartbeatRequest = {
+          propagatedNexusSerializationContext: context?.type === 'nexus' ? context : undefined,
           identity: this.options.identity,
           namespace: this.options.namespace,
           taskToken: taskTokenOrFullActivityId,
@@ -478,6 +486,7 @@ export class AsyncCompletionClient extends BaseClient {
         reset = !!response.activityReset;
       } else {
         const req: temporal.api.workflowservice.v1.IRecordActivityTaskHeartbeatByIdRequest = {
+          propagatedNexusSerializationContext: context?.type === 'nexus' ? context : undefined,
           identity: this.options.identity,
           namespace: this.options.namespace,
           ...taskTokenOrFullActivityId,
