@@ -1,7 +1,27 @@
 import test from 'ava';
+import * as nexus from 'nexus-rpc';
+import * as temporalnexus from '@temporalio/nexus';
 import { Runtime, type WorkerOptions } from '@temporalio/worker';
 import { compileWorkerOptions, toNativeWorkerOptions } from '@temporalio/worker/internal';
 import { defaultOptions } from './mock-native-worker';
+
+test('compiles a Temporal service registration even when it has a getOperationHandler property', (t) => {
+  const definition = nexus.service('lookup', { getOperationHandler: nexus.operation<void, void>() });
+  const registration = {
+    ...temporalnexus.serviceHandler(definition, { async getOperationHandler() {} }),
+    getOperationHandler: 'application metadata',
+  };
+  const runtime = Runtime.instance();
+  const compiled = compileWorkerOptions(
+    { ...defaultOptions, nexusServices: [registration] },
+    runtime.logger,
+    runtime.metricMeter
+  );
+  t.is(
+    compiled.nexusServiceHandlers?.get('lookup')?.getOperationHandler('getOperationHandler').name,
+    'getOperationHandler'
+  );
+});
 
 test('forwards the eager activity reservation limit to Core', (t) => {
   const runtime = Runtime.instance();

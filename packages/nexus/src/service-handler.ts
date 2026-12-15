@@ -1,6 +1,9 @@
 import * as nexus from 'nexus-rpc';
 import { TemporalOperationHandler, type TemporalOperationStartHandler } from './workflow-helpers';
 
+/** @internal */
+export const temporalServiceHandlerBrand: unique symbol = Symbol.for('__temporal_nexus_service_handler__');
+
 /**
  * The Nexus service contract passed to {@link serviceHandler}. Create it with `service` from `nexus-rpc`.
  *
@@ -20,6 +23,7 @@ type TemporalServiceHandlerFor<Ops extends nexus.OperationMap> = {
  * @experimental
  */
 export interface TemporalServiceHandler<Ops extends nexus.OperationMap = nexus.OperationMap> {
+  readonly [temporalServiceHandlerBrand]: true;
   readonly definition: TemporalServiceDef<Ops>;
   readonly handlers: TemporalServiceHandlerFor<Ops>;
 }
@@ -36,7 +40,7 @@ export function serviceHandler<Ops extends nexus.OperationMap>(
   service: TemporalServiceDef<Ops>,
   handlers: TemporalServiceHandlerFor<NoInfer<Ops>>
 ): TemporalServiceHandler<Ops> {
-  return { definition: service, handlers };
+  return { [temporalServiceHandlerBrand]: true, definition: service, handlers };
 }
 
 /** @internal */
@@ -44,17 +48,19 @@ export function compileTemporalServiceHandler<Ops extends nexus.OperationMap>({
   definition,
   handlers,
 }: TemporalServiceHandler<Ops>): nexus.ServiceHandler<Ops> {
-  const names = Object.keys(definition.operations) as (keyof Ops & string)[];
-  type Operation = Ops[keyof Ops & string];
-  const wrapped = Object.fromEntries(
-    names.map((name) => {
-      const handler = handlers[name];
-      const operationHandler: nexus.OperationHandler<
-        nexus.OperationInput<Operation>,
-        nexus.OperationOutput<Operation>
-      > = typeof handler === 'function' ? new TemporalOperationHandler({ start: handler.bind(handlers) }) : handler;
-      return [name, operationHandler] as const;
-    })
-  ) as nexus.ServiceHandlerFor<Ops>;
-  return nexus.serviceHandler(definition, wrapped);
+  function wrapTemporalOperationHandler<I, O>(
+    handler: TemporalOperationStartHandler<I, O> | TemporalOperationHandler<I, O>
+  ): nexus.OperationHandler<I, O> {
+    return typeof handler === 'function' ? new TemporalOperationHandler({ start: handler.bind(handlers) }) : handler;
+  }
+
+  const wrapped: {
+    [K in keyof Ops & string]?: nexus.OperationHandler<nexus.OperationInput<Ops[K]>, nexus.OperationOutput<Ops[K]>>;
+  } = Object.create(null);
+  for (const name in definition.operations) {
+    if (Object.hasOwn(definition.operations, name)) {
+      wrapped[name] = wrapTemporalOperationHandler(handlers[name]);
+    }
+  }
+  return nexus.serviceHandler(definition, wrapped as nexus.ServiceHandlerFor<Ops>);
 }

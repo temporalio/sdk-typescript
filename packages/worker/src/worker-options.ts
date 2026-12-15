@@ -21,6 +21,7 @@ import { throwIfReservedName } from '@temporalio/common/internal/internal-workfl
 import type { TemporalServiceHandler } from '@temporalio/nexus';
 import {
   compileTemporalServiceHandler,
+  temporalServiceHandlerBrand,
   withNexusActivityLinking,
   withNexusWorkflowSerializationContext,
 } from '@temporalio/nexus/internal';
@@ -1220,7 +1221,7 @@ function nexusServiceHandlersFromOptions(opts: WorkerOptions): Map<string, nexus
     if (services.has(name)) {
       throw new TypeError(`Duplicate registration of nexus service '${name}'`);
     }
-    services.set(name, 'getOperationHandler' in s ? s : compileTemporalServiceHandler(s));
+    services.set(name, temporalServiceHandlerBrand in s ? compileTemporalServiceHandler(s) : s);
   }
   return services;
 }
