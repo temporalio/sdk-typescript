@@ -5,7 +5,7 @@ import { Runtime, type WorkerOptions } from '@temporalio/worker';
 import { compileWorkerOptions, toNativeWorkerOptions } from '@temporalio/worker/internal';
 import { defaultOptions } from './mock-native-worker';
 
-test('compiles a branded Temporal registration even when it has a getOperationHandler property', (t) => {
+test('does not mistake a branded Temporal registration with getOperationHandler for a compiled RPC handler', (t) => {
   const definition = nexus.service('lookup', { getOperationHandler: nexus.operation<void, void>() });
   const registration = {
     ...temporalnexus.serviceHandler(definition, { async getOperationHandler() {} }),
