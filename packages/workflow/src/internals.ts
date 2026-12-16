@@ -21,6 +21,7 @@ import type {
   TypeInfo,
 } from '@temporalio/common';
 import {
+  CancelledFailure,
   defaultFailureConverter,
   arrayFromPayloads,
   defaultPayloadConverter,
@@ -36,6 +37,7 @@ import {
   fromPayloadWithTypeInfo,
   fromPayloadsAtIndex,
   toPayloadWithTypeInfo,
+  toPayloadsWithContext,
   RawValue,
 } from '@temporalio/common';
 import {
@@ -1417,7 +1419,13 @@ export class Activator implements ActivationHandler {
    */
   handleWorkflowFailure(error: unknown): void {
     if (this.cancelled && isCancellation(error)) {
-      this.pushCommand({ cancelWorkflowExecution: {} }, true);
+      const cancelWorkflowExecution: coresdk.workflow_commands.ICancelWorkflowExecution = {};
+      if (error instanceof CancelledFailure && error.details.length > 0) {
+        cancelWorkflowExecution.details = {
+          payloads: toPayloadsWithContext(this.payloadConverter, this.resultSerializationContext(), error.details),
+        };
+      }
+      this.pushCommand({ cancelWorkflowExecution }, true);
     } else if (error instanceof ContinueAsNew) {
       this.pushCommand(
         {
