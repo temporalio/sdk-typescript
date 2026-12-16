@@ -225,11 +225,11 @@ type AsyncOperationStartReservation = <T>(fn: () => Promise<T>) => Promise<T>;
  * Reservation for handles whose Nexus Operation is already backed by an async operation — namely the
  * Workflow run that produced the handle, as returned by the standalone {@link startWorkflow} helper.
  * That run has already consumed the invocation's single slot, so starting an Update-backed operation
- * from such a handle is a caller error and is rejected rather than passed through.
+ * from such a handle is a mistake in the handler code and is rejected rather than passed through.
  */
 const alreadyBackedReservation: AsyncOperationStartReservation = () => {
   throw new nexus.HandlerError(
-    nexus.HandlerErrorType.BAD_REQUEST,
+    nexus.HandlerErrorType.INTERNAL,
     'Only one async operation can be started per operation handler invocation, and the Workflow run this handle refers to already backs it. Use TemporalNexusClient.client for additional Workflow interactions'
   );
 };
@@ -579,7 +579,7 @@ export interface TemporalNexusClient {
    *
    * The signal carries the operation's request ID so a retried Nexus task does not deliver it twice. Only one signal
    * may be sent per invocation in total through this method and {@link getWorkflowHandle}'s `signal()`; a second one
-   * throws a `BAD_REQUEST` handler error unless an earlier one already failed. Signals sent through {@link client} are
+   * throws an error unless an earlier one already failed. Signals sent through {@link client} are
    * not limited or deduplicated.
    *
    * @experimental Temporal Operation handlers are experimental.
@@ -642,7 +642,7 @@ class TemporalNexusClientImpl implements TemporalNexusClient {
   private readonly withAsyncOperationStartReservation = async <T>(fn: () => Promise<T>): Promise<T> => {
     if (this.asyncOperationStarted) {
       throw new nexus.HandlerError(
-        'BAD_REQUEST',
+        'INTERNAL',
         'Only one async operation can be started per operation handler invocation. Use TemporalNexusClient.client for additional workflow interactions'
       );
     }
@@ -662,7 +662,7 @@ class TemporalNexusClientImpl implements TemporalNexusClient {
   private readonly withSignalReservation: SignalReservation = async (fn) => {
     if (this.signalSent) {
       throw new nexus.HandlerError(
-        'BAD_REQUEST',
+        'INTERNAL',
         'Only one signal can be sent per operation handler invocation. Use TemporalNexusClient.client for additional signals'
       );
     }

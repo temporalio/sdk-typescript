@@ -1,0 +1,1 @@
+**Experimental**: In a Temporal operation handler, a second async operation start or a second signal in one invocation now throws a retryable `INTERNAL` handler error instead of a non-retryable `BAD_REQUEST`, since these are mistakes in handler code rather than invalid caller requests.

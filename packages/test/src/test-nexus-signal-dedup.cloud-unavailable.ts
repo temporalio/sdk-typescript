@@ -62,7 +62,7 @@ function doubleSignalServiceHandler(taskQueue: string) {
         try {
           await client.getWorkflowHandle(second).signal(pingSignal, 'second');
         } catch (err) {
-          if (err instanceof nexus.HandlerError && err.type === 'BAD_REQUEST') {
+          if (err instanceof nexus.HandlerError && err.type === 'INTERNAL') {
             return temporalnexus.TemporalOperationResult.sync(err.message);
           }
           throw err;

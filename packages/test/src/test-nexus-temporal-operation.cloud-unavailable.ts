@@ -52,7 +52,7 @@ const test = makeTestFunction({
 const temporalOpService = nexus.service('temporalOperationService', {
   asyncOp: nexus.operation<string, string>(),
   syncOp: nexus.operation<string, string>(),
-  doubleStartOp: nexus.operation<string, void>(),
+  doubleStartOp: nexus.operation<string, string>(),
   retryAfterFailedStartOp: nexus.operation<string, string>(),
   echoActivity: nexus.operation<string, string>(),
   failingActivity: nexus.operation<string, void>(),
@@ -110,7 +110,7 @@ export async function temporalSyncOpCaller(endpoint: string): Promise<string> {
   return await client.executeOperation('syncOp', 'hello');
 }
 
-export async function temporalDoubleStartOpCaller(endpoint: string): Promise<void> {
+export async function temporalDoubleStartOpCaller(endpoint: string): Promise<string> {
   const client = workflow.createNexusServiceClient({ endpoint, service: temporalOpService });
   return await client.executeOperation('doubleStartOp', 'hello');
 }
@@ -349,10 +349,17 @@ for (const { name, first, second } of multipleAsyncStartCases) {
       activities,
       nexusServices: [
         makeTemporalOpServiceHandler({
-          doubleStartOp: new temporalnexus.TemporalOperationHandler<string, void>({
+          doubleStartOp: new temporalnexus.TemporalOperationHandler<string, string>({
             async start(client, input) {
               await first(client, input);
-              await second(client, input); // guard trips here
+              try {
+                await second(client, input); // guard trips here
+              } catch (err) {
+                if (err instanceof nexus.HandlerError && err.type === 'INTERNAL') {
+                  return temporalnexus.TemporalOperationResult.sync(err.message);
+                }
+                throw err;
+              }
               throw new nexus.HandlerError('INTERNAL', 'expected previous error to be thrown');
             },
           }),
@@ -361,20 +368,10 @@ for (const { name, first, second } of multipleAsyncStartCases) {
     });
 
     await worker.runUntil(async () => {
-      const err = await t.throwsAsync(
-        () =>
-          executeWorkflow(temporalDoubleStartOpCaller, {
-            args: [endpointName],
-          }),
-        {
-          instanceOf: WorkflowFailedError,
-        }
-      );
-      assert(err?.cause instanceof NexusOperationFailure);
-      assert(err.cause.cause instanceof nexus.HandlerError);
-      const inner = innermostHandlerError(err.cause.cause);
-      t.is(inner.type, 'BAD_REQUEST');
-      t.regex(inner.message, /Only one async operation can be started per operation handler invocation/);
+      const message = await executeWorkflow(temporalDoubleStartOpCaller, {
+        args: [endpointName],
+      });
+      t.regex(message, /Only one async operation can be started per operation handler invocation/);
     });
   });
 }
