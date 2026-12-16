@@ -405,6 +405,7 @@ export class WorkflowCodecRunner {
             return this.nexusOperationContext(schedule, isSystemNexus(schedule)) ?? context;
           }
           if (
+            typeName === 'coresdk.workflow_commands.CancelWorkflowExecution' ||
             typeName === 'coresdk.workflow_commands.CompleteWorkflowExecution' ||
             typeName === 'coresdk.workflow_commands.FailWorkflowExecution'
           ) {
