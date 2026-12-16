@@ -776,28 +776,35 @@ export type ScheduleOptionsAction = ScheduleOptionsStartWorkflowAction<Workflow>
 export type ScheduleOptionsStartWorkflowAction<W extends Workflow> = {
   type: 'startWorkflow';
   workflowType: string | W;
-} & Pick<
-  WorkflowStartOptions<W>,
-  | 'taskQueue'
-  | 'args'
-  | 'memo'
-  | 'searchAttributes'
-  | 'typedSearchAttributes'
-  | 'retry'
-  | 'workflowExecutionTimeout'
-  | 'workflowRunTimeout'
-  | 'workflowTaskTimeout'
-  | 'staticDetails'
-  | 'staticSummary'
-> & {
-    /**
-     * Workflow id to use when starting. Assign a meaningful business id.
-     * This ID can be used to ensure starting Workflows is idempotent.
-     *
-     * @default `${scheduleId}-workflow`
-     */
-    workflowId?: string;
-  };
+} & {
+  // The fields of Pick<WorkflowStartOptions<W>, ...> with their modifiers. Reading an optional field of a generic
+  // WorkflowStartOptions<W> includes undefined under exactOptionalPropertyTypes; NonNullable removes it, so that the
+  // action of a generic workflow type still satisfies ScheduleOptionsAction.
+  [
+    K in keyof Pick<
+      WorkflowStartOptions<W>,
+      | 'taskQueue'
+      | 'args'
+      | 'memo'
+      | 'searchAttributes'
+      | 'typedSearchAttributes'
+      | 'retry'
+      | 'workflowExecutionTimeout'
+      | 'workflowRunTimeout'
+      | 'workflowTaskTimeout'
+      | 'staticDetails'
+      | 'staticSummary'
+    >
+  ]: NonNullable<WorkflowStartOptions<W>[K]>;
+} & {
+  /**
+   * Workflow id to use when starting. Assign a meaningful business id.
+   * This ID can be used to ensure starting Workflows is idempotent.
+   *
+   * @default `${scheduleId}-workflow`
+   */
+  workflowId?: string;
+};
 
 export type ScheduleSummaryAction = ScheduleSummaryStartWorkflowAction;
 
