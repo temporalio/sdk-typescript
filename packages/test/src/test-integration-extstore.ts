@@ -6,7 +6,12 @@ import type { ExecutionContext } from 'ava';
 import type { ConnectionLike } from '@temporalio/client';
 import { Client, InMemoryPayloadCache } from '@temporalio/client';
 import type { Payload, PayloadCodec, SerializationContext } from '@temporalio/common';
-import { ExternalStorage, METADATA_ENCODING_KEY, type StorageDriverTargetInfo } from '@temporalio/common';
+import {
+  defaultPayloadConverter,
+  ExternalStorage,
+  METADATA_ENCODING_KEY,
+  type StorageDriverTargetInfo,
+} from '@temporalio/common';
 import { decode, encode } from '@temporalio/common/encoding';
 import {
   decodeReferencePayload,
@@ -25,6 +30,7 @@ import { helpers, makeTestFunction } from './helpers-integration';
 import {
   externalStorageActivityInputOffload,
   externalStorageByteFidelity,
+  externalStorageChildSummaryOffload,
   externalStorageContinueAsNewSource,
   externalStorageEcho,
   externalStorageHeartbeatDetailsOffload,
@@ -169,7 +175,9 @@ test('driverSelector routes offloaded payloads to the chosen driver', async (t) 
     driverSelector: (context) => {
       observedTarget = context.target;
       observedNamespace = context.namespace;
-      return context.target?.type === 'externalStorageOffload' ? driverB : driverA;
+      return context.target?.kind === 'workflow' && context.target.type === 'externalStorageOffload'
+        ? driverB
+        : driverA;
     },
     payloadSizeThreshold: 1024,
   });
@@ -180,7 +188,7 @@ test('driverSelector routes offloaded payloads to the chosen driver', async (t) 
 
   t.is(len, payloadSize);
   t.is(observedTarget?.kind, 'workflow');
-  t.is(observedTarget?.type, 'externalStorageOffload');
+  t.is(observedTarget?.kind === 'workflow' ? observedTarget.type : undefined, 'externalStorageOffload');
   t.is(observedNamespace, t.context.env.client.options.namespace);
   t.is(driverA.storeCalls.length, 0);
   t.is(driverB.storeCalls.length, 1);
@@ -230,7 +238,7 @@ test('large heartbeat details are offloaded and recovered on retry', async (t) =
   // The heartbeat store carried the owning workflow as its target (the activity is workflow-bound).
   const target = requireDefined(driver.storeCalls[0], 'expected a heartbeat store call').context.target;
   t.is(target?.kind, 'workflow');
-  t.is(target?.type, 'externalStorageHeartbeatDetailsOffload');
+  t.is(target?.kind === 'workflow' ? target.type : undefined, 'externalStorageHeartbeatDetailsOffload');
 });
 
 test('child workflow input and result are offloaded in both directions', async (t) => {
@@ -251,13 +259,49 @@ test('child workflow input and result are offloaded in both directions', async (
   // The parent's own final result stays inline.
   t.is(driver.storeCalls.length, 2);
   t.is(driver.retrieveCalls.length, 2);
-  t.is(driver.storeCalls[0].context.target?.kind, 'workflow');
-  t.is(driver.storeCalls[0].context.target?.type, 'externalStorageEcho');
+  const childInputTarget = driver.storeCalls[0].context.target;
+  t.is(childInputTarget?.kind, 'workflow');
+  t.is(childInputTarget?.kind === 'workflow' ? childInputTarget.type : undefined, 'externalStorageEcho');
   t.deepEqual(driver.storeCalls[1].context.target, {
     kind: 'workflow',
     namespace: t.context.env.client.options.namespace,
     id: handle.workflowId,
     runId: handle.firstExecutionRunId,
+  });
+});
+
+test('a child workflow summary is stored with the child, and its Event Group label with the parent', async (t) => {
+  const { createWorker, startWorkflow } = helpers(t);
+
+  const driver = makeFakeDriver();
+  // Low enough to store the label, which the server limits to 400 bytes
+  const externalStorage = new ExternalStorage({ drivers: [driver], payloadSizeThreshold: 256 });
+  const worker = await createWorker({ activities, dataConverter: { externalStorage }, payloadCache: false });
+
+  const childWorkflowId = `child-${randomUUID()}`;
+  const summary = 's'.repeat(4096);
+  const label = 'l'.repeat(300);
+  const handle = await startWorkflow(externalStorageChildSummaryOffload, {
+    args: [childWorkflowId, summary.length, label],
+  });
+  await worker.runUntil(handle.result());
+
+  const targets = new Map(
+    driver.storeCalls.flatMap(({ context, payloads }) =>
+      payloads.map((payload) => [defaultPayloadConverter.fromPayload<string>(payload), context.target])
+    )
+  );
+  const namespace = t.context.env.client.options.namespace;
+  t.is(targets.size, 2);
+  // The server copies the summary into the child's start event, but keeps Event Group markers only on
+  // the parent's
+  t.deepEqual(targets.get(summary), { kind: 'workflow', namespace, id: childWorkflowId, type: 'externalStorageEcho' });
+  t.deepEqual(targets.get(label), {
+    kind: 'workflow',
+    namespace,
+    id: handle.workflowId,
+    runId: handle.firstExecutionRunId,
+    type: 'externalStorageChildSummaryOffload',
   });
 });
 
@@ -782,7 +826,7 @@ test('schedule create offloads a large memo and describe retrieves it', async (t
   t.true(isReferencePayload(createReq!.memo!.fields!.blob), 'schedule memo should be offloaded on create');
   const target = driver.storeCalls[0].context.target;
   t.is(target?.kind, 'workflow');
-  t.is(target?.namespace, t.context.env.client.options.namespace);
+  t.is(target?.kind === 'workflow' ? target.namespace : undefined, t.context.env.client.options.namespace);
   t.is(target?.kind === 'workflow' ? target.type : undefined, 'w');
 
   const description = await handle.describe();

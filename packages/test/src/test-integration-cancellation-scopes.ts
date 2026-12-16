@@ -1,5 +1,7 @@
 import * as activity from '@temporalio/activity';
+import type { WorkflowHandle } from '@temporalio/client';
 import { msToNumber, tsToMs } from '@temporalio/common/time';
+import { condition, defineSignal, setHandler } from '@temporalio/workflow';
 import {
   cancelAbandonActivityBeforeStarted,
   cancellableScopesExtensiveChecksHelper,
@@ -8,6 +10,7 @@ import {
   nonCancellableScopesBeforeAndAfterWorkflow,
 } from './integration-workflows-common';
 import { helpers, makeTestFunction } from './helpers-integration';
+import { waitUntil } from './helpers';
 
 export * from './integration-workflows-common';
 
@@ -223,4 +226,45 @@ test('Abandon activity cancel before started works', async (t) => {
   await worker.runUntil(handle.result());
 
   t.pass();
+});
+
+const clearTimerSignal = defineSignal('clearTimer');
+
+export async function setTimeoutThenClearOnSignal(): Promise<void> {
+  let shouldClear = false;
+  setHandler(clearTimerSignal, () => void (shouldClear = true));
+  const handle = setTimeout(() => undefined, 86_400_000);
+  await condition(() => shouldClear);
+  clearTimeout(handle);
+}
+
+// Regression test for #2785: with a shared V8 context, timer seq numbers from concurrent runs collide.
+test('clearTimeout only cancels the timer of the calling workflow run when reusing V8 context', async (t) => {
+  const { createWorker, startWorkflow, runReplayHistory } = helpers(t);
+  const worker = await createWorker({ reuseV8Context: true });
+  await worker.runUntil(async () => {
+    const timerStarted = async (handle: WorkflowHandle) =>
+      (await handle.fetchHistory()).events?.some((ev) => ev.timerStartedEventAttributes) ?? false;
+
+    // Both runs allocate timer seq 1 in the same V8 context.
+    const handleA = await startWorkflow(setTimeoutThenClearOnSignal);
+    await waitUntil(() => timerStarted(handleA), 10_000);
+    const handleB = await startWorkflow(setTimeoutThenClearOnSignal);
+    await waitUntil(() => timerStarted(handleB), 10_000);
+
+    await handleA.signal(clearTimerSignal);
+    await handleA.result();
+    const historyA = await handleA.fetchHistory();
+    t.is(historyA.events?.filter((ev) => ev.timerCanceledEventAttributes).length, 1);
+    await t.notThrowsAsync(runReplayHistory({}, historyA));
+
+    // B's timer must still be pending
+    t.false((await handleB.fetchHistory()).events?.some((ev) => ev.timerCanceledEventAttributes));
+
+    await handleB.signal(clearTimerSignal);
+    await handleB.result();
+    const historyB = await handleB.fetchHistory();
+    t.is(historyB.events?.filter((ev) => ev.timerCanceledEventAttributes).length, 1);
+    await t.notThrowsAsync(runReplayHistory({}, historyB));
+  });
 });

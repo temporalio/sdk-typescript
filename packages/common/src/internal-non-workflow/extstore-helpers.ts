@@ -5,7 +5,8 @@ import { ExternalStorageReferenceError, ValueError } from '../errors';
 import type { Payload } from '../interfaces';
 import { ProtobufJsonPayloadConverter } from '../converter/protobuf-payload-converters';
 import { encodingTypes, METADATA_ENCODING_KEY, METADATA_MESSAGE_TYPE_KEY } from '../converter/types';
-import type { ExternalStorage, StorageDriverClaim } from '../converter/extstore';
+import type { ExternalStorage, StorageDriverClaim, StorageDriverNexusInfo } from '../converter/extstore';
+import type { NexusSerializationContext } from '../converter/serialization-context';
 
 const ExternalStorageReferenceProto = proto.temporal.api.sdk.v1.ExternalStorageReference;
 const PayloadProto = proto.temporal.api.common.v1.Payload;
@@ -21,6 +22,22 @@ const EXTSTORE_CACHE_KEY_PREFIX = 'v0/temporal/extstore/';
  */
 const EXTSTORE_REFERENCE_MARKER_KEY = '__temporal_external_storage_reference';
 const EXTSTORE_REFERENCE_MARKER_VALUE = 'true';
+
+/**
+ * The endpoint is empty when the server did not tell the handler which endpoint the task was
+ * addressed to.
+ *
+ * @internal
+ * @experimental
+ */
+export function nexusStorageTarget(context: NexusSerializationContext): StorageDriverNexusInfo {
+  return {
+    kind: 'nexus',
+    endpoint: context.endpoint || undefined,
+    service: context.service || undefined,
+    operation: context.operation || undefined,
+  };
+}
 
 /**
  * A marked payload may be encoded by a payload codec and must be decoded before it is read as a

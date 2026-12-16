@@ -1,4 +1,4 @@
-import events from 'node:events';
+import { EventEmitter } from 'node:events';
 import type * as activity from '@temporalio/activity';
 import type { ActivityFunction, Logger, MetricMeter } from '@temporalio/common';
 import {
@@ -30,7 +30,7 @@ export interface MockActivityEnvironmentOptions {
  * environment. Consequently, once `cancel()` is called, any further activity that gets executed in this environment
  * will immediately be in a cancelled state.
  */
-export class MockActivityEnvironment extends events.EventEmitter {
+export class MockActivityEnvironment extends EventEmitter {
   public cancel: (reason?: CancelReason, details?: ActivityCancellationDetails) => void = () => undefined;
   public readonly context: activity.Context;
   private readonly activity: Activity;

@@ -21,6 +21,7 @@ import type {
   TypeInfo,
 } from '@temporalio/common';
 import {
+  CancelledFailure,
   defaultFailureConverter,
   arrayFromPayloads,
   defaultPayloadConverter,
@@ -36,6 +37,7 @@ import {
   fromPayloadWithTypeInfo,
   fromPayloadsAtIndex,
   toPayloadWithTypeInfo,
+  toPayloadsWithContext,
   RawValue,
 } from '@temporalio/common';
 import {
@@ -50,6 +52,7 @@ import {
 import type { coresdk, temporal } from '@temporalio/proto';
 import type { RNG } from './alea';
 import { alea } from './alea';
+import type { CancellationScope } from './cancellation-scope';
 import { RootCancellationScope } from './cancellation-scope';
 import { composeInterceptors } from './interceptor-composition';
 import { AsyncLocalStorage, UpdateScope } from './update-scope';
@@ -204,6 +207,14 @@ export class Activator implements ActivationHandler {
     signalWorkflow: new Map<number, Completion<void, WorkflowSerializationContext>>(),
     cancelWorkflow: new Map<number, Completion<void, WorkflowSerializationContext>>(),
   };
+
+  /**
+   * Cancellation scopes of pending timers created with the global `setTimeout`, keyed by timer seq.
+   *
+   * Kept per Activator because timer seqs restart at 1 for each run, and with `reuseV8Context`
+   * runs share the same global `setTimeout` and `clearTimeout` overrides.
+   */
+  readonly timeoutCancellationScopes = new Map<number, CancellationScope>();
 
   /** System Nexus operation metadata retained until its response is decoded. */
   readonly systemNexusOperationContexts = new Map<
@@ -1408,7 +1419,13 @@ export class Activator implements ActivationHandler {
    */
   handleWorkflowFailure(error: unknown): void {
     if (this.cancelled && isCancellation(error)) {
-      this.pushCommand({ cancelWorkflowExecution: {} }, true);
+      const cancelWorkflowExecution: coresdk.workflow_commands.ICancelWorkflowExecution = {};
+      if (error instanceof CancelledFailure && error.details.length > 0) {
+        cancelWorkflowExecution.details = {
+          payloads: toPayloadsWithContext(this.payloadConverter, this.resultSerializationContext(), error.details),
+        };
+      }
+      this.pushCommand({ cancelWorkflowExecution }, true);
     } else if (error instanceof ContinueAsNew) {
       this.pushCommand(
         {

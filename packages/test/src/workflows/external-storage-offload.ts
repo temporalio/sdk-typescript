@@ -1,5 +1,6 @@
 import {
   condition,
+  createEventGroup,
   defineQuery,
   defineSignal,
   executeChild,
@@ -74,6 +75,20 @@ export async function externalStorageHeartbeatDetailsOffload(sizeBytes: number):
 export async function externalStorageParentChildOffload(sizeBytes: number): Promise<number> {
   const result = await executeChild(externalStorageEcho, { args: [new Uint8Array(sizeBytes)] });
   return result.length;
+}
+
+/** Parent workflow that starts a child with a large static summary, an Event Group label and a small argument. */
+export async function externalStorageChildSummaryOffload(
+  childWorkflowId: string,
+  summarySize: number,
+  eventGroupLabel: string
+): Promise<void> {
+  await executeChild(externalStorageEcho, {
+    workflowId: childWorkflowId,
+    args: [new Uint8Array(0)],
+    staticSummary: 's'.repeat(summarySize),
+    eventGroups: [createEventGroup('child-start', { label: eventGroupLabel })],
+  });
 }
 
 /**

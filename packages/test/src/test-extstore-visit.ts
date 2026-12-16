@@ -125,7 +125,9 @@ test('workflow store applies a per-command derived target', async (t) => {
     })
   );
 
-  const targets = driver.storeCalls.map((call) => call.context.target?.id);
+  const targets = driver.storeCalls.map(({ context: { target } }) =>
+    target?.kind === 'workflow' ? target.id : undefined
+  );
   t.true(targets.includes('wf-1'), 'workflow result stored against the workflow');
   t.true(targets.includes('child-1'), 'child input stored against the child workflow');
 });

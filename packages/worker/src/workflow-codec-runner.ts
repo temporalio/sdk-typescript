@@ -5,6 +5,7 @@ import type {
   NexusSerializationContext,
   PayloadCodec,
   SerializationContext,
+  StorageDriverTargetInfo,
   WorkflowSerializationContext,
 } from '@temporalio/common';
 import type { ContextDeriver, Decoded, Encoded, VisitOptions } from '@temporalio/common/internal/internal-non-workflow';
@@ -40,7 +41,13 @@ const MAX_CONCURRENT_CODEC_OPERATIONS = 20;
  */
 type PendingNexusContext =
   | { kind: 'nexus'; context: NexusSerializationContext }
-  | { kind: 'system-nexus'; service: string; operation: string; context: SerializationContext };
+  | {
+      kind: 'system-nexus';
+      service: string;
+      operation: string;
+      context: SerializationContext;
+      storageTarget?: StorageDriverTargetInfo;
+    };
 
 /**
  * Helper class for decoding Workflow activations and encoding Workflow completions.
@@ -93,6 +100,11 @@ export class WorkflowCodecRunner {
     const entry = seq == null ? undefined : this.pendingCompletionContexts.nexusOperation.get(seq);
     if (entry?.kind !== 'system-nexus') return undefined;
     return entry.context.type === 'nexus' ? undefined : entry.context;
+  }
+
+  public systemNexusOperationStorageTarget(seq: number | null | undefined): StorageDriverTargetInfo | undefined {
+    const entry = seq == null ? undefined : this.pendingCompletionContexts.nexusOperation.get(seq);
+    return entry?.kind === 'system-nexus' ? entry.storageTarget : undefined;
   }
 
   /** Looks up a pending context, removing it when `take` is set because its command has resolved. */
@@ -393,6 +405,7 @@ export class WorkflowCodecRunner {
             return this.nexusOperationContext(schedule, isSystemNexus(schedule)) ?? context;
           }
           if (
+            typeName === 'coresdk.workflow_commands.CancelWorkflowExecution' ||
             typeName === 'coresdk.workflow_commands.CompleteWorkflowExecution' ||
             typeName === 'coresdk.workflow_commands.FailWorkflowExecution'
           ) {
@@ -489,10 +502,22 @@ export class WorkflowCodecRunner {
           service: input.command.service!,
           operation: input.command.operation!,
           context: encoded.context ?? this.workflowContext,
+          storageTarget: encoded.storageTarget,
         });
       }
     }
     return encodedCompletion as Encoded<coresdk.workflow_completion.IWorkflowActivationCompletion>;
+  }
+
+  /**
+   * Returns the context that {@link encodeCompletion} encoded `message` of `completion` with. An
+   * Update's pending context is dropped once its response is encoded, before the completion is stored.
+   */
+  public completionMessageContext(
+    completion: coresdk.workflow_completion.IWorkflowActivationCompletion,
+    message: object
+  ): SerializationContext | undefined {
+    return this.completionContexts.get(completion)?.get(message);
   }
 
   /**

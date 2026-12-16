@@ -46,11 +46,31 @@ export interface StorageDriverActivityInfo {
 }
 
 /**
- * Identity of the workflow or activity that produced the payloads being stored.
+ * Nexus operation identity information passed to a storage driver. It carries no namespace: the
+ * caller and the handler of an operation can be in different namespaces.
  *
  * @experimental
  */
-export type StorageDriverTargetInfo = StorageDriverWorkflowInfo | StorageDriverActivityInfo;
+export interface StorageDriverNexusInfo {
+  readonly kind: 'nexus';
+  /**
+   * The Nexus endpoint name, if available. A handler is not always told the endpoint, for example
+   * on a server before 1.30.0.
+   */
+  readonly endpoint?: string;
+  /** The Nexus service name, if available. */
+  readonly service?: string;
+  /** The Nexus operation name, if available. */
+  readonly operation?: string;
+}
+
+/**
+ * Identity of the workflow, activity or Nexus operation that the payloads being stored belong to.
+ * More kinds may be added, so handle a target of an unknown kind.
+ *
+ * @experimental
+ */
+export type StorageDriverTargetInfo = StorageDriverWorkflowInfo | StorageDriverActivityInfo | StorageDriverNexusInfo;
 
 /**
  * Bounds how many external storage operations all drivers used by a single client or worker may
@@ -78,11 +98,11 @@ export interface StorageDriverLimiter<Item> {
 export interface StorageDriverStoreContext {
   /** Aborts the in-flight operation; siblings are cancelled on first error. */
   abortSignal?: AbortSignal;
-  /** Identity of the workflow / activity that produced the payloads. */
+  /** Identity of the workflow, activity or Nexus operation that the payloads belong to. */
   target?: StorageDriverTargetInfo;
   /**
    * Namespace of the client or worker performing the operation, or undefined when unknown.
-   * Drivers should prefer the target's namespace when a target is present.
+   * Drivers should prefer the target's namespace when the target has one.
    */
   namespace?: string;
   /** Drivers should wrap each store request in {@link StorageDriverLimiter.permit}. */
@@ -97,11 +117,11 @@ export interface StorageDriverStoreContext {
 export interface StorageDriverSelectContext {
   /** Aborts the in-flight operation; siblings are cancelled on first error. */
   abortSignal?: AbortSignal;
-  /** Identity of the workflow / activity that produced the payloads. */
+  /** Identity of the workflow, activity or Nexus operation that the payloads belong to. */
   target?: StorageDriverTargetInfo;
   /**
    * Namespace of the client or worker performing the operation, or undefined when unknown.
-   * Drivers should prefer the target's namespace when a target is present.
+   * Drivers should prefer the target's namespace when the target has one.
    */
   namespace?: string;
 }
