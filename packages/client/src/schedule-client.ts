@@ -253,7 +253,7 @@ export class ScheduleClient extends BaseClient {
           : undefined,
       initialPatch: {
         triggerImmediately: opts.state?.triggerImmediately
-          ? { overlapPolicy: temporal.api.enums.v1.ScheduleOverlapPolicy.SCHEDULE_OVERLAP_POLICY_ALLOW_ALL }
+          ? { overlapPolicy: encodeScheduleOverlapPolicy(opts.policies?.overlap) }
           : undefined,
         backfillRequest: opts.state?.backfill
           ? opts.state.backfill.map((x) => ({
