@@ -234,7 +234,8 @@ test('concurrent signal-with-start destinations select their own storage drivers
     payloadSizeThreshold: 1,
     driverSelector(context) {
       selections.push(context);
-      return drivers[ids.indexOf(context.target?.id ?? '')] ?? null;
+      const workflowId = context.target?.kind === 'workflow' ? context.target.id : undefined;
+      return drivers[ids.indexOf(workflowId ?? '')] ?? null;
     },
   });
   const worker = await createWorker({ dataConverter: { externalStorage }, payloadCache: false });
