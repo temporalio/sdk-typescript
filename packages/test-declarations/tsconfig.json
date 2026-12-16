@@ -1,0 +1,16 @@
+{
+  // Type-checks the SDK declarations as a consumer sees them: skipLibCheck off, and the @types/node of this
+  // package (a later major than the workspace's). tsconfig.exact.json adds exactOptionalPropertyTypes, and the
+  // tsconfig.augmentation*.json programs check a module augmentation of ScheduleOptions on its own, so that it does
+  // not apply to the other files. Run by `pnpm test:typescript-compatibility`.
+  "compilerOptions": {
+    "strict": true,
+    "skipLibCheck": false,
+    "noEmit": true,
+    "target": "es2022",
+    "module": "node16",
+    "moduleResolution": "node16",
+    "types": ["node"]
+  },
+  "files": ["src/schedules.ts", "src/schedules-loose.ts", "src/worker.ts"]
+}

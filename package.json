@@ -42,7 +42,7 @@
     "test": "pnpm --recursive --parallel --workspace-concurrency=1 --stream run test",
     "test:cloud": "node ./scripts/run-cloud-tests.ts",
     "test:watch": "pnpm --recursive --stream run test:watch",
-    "test:typescript-compatibility": "node node_modules/typescript-compat/bin/tsc -p packages/test/tsconfig.compatibility.json",
+    "test:typescript-compatibility": "node node_modules/typescript-compat/bin/tsc -p packages/test/tsconfig.compatibility.json && node node_modules/typescript-compat/bin/tsc -p packages/test-declarations/tsconfig.json && node node_modules/typescript-compat/bin/tsc -p packages/test-declarations/tsconfig.exact.json && node node_modules/typescript-compat/bin/tsc -p packages/test-declarations/tsconfig.augmentation.json && node node_modules/typescript-compat/bin/tsc -p packages/test-declarations/tsconfig.augmentation-exact.json",
     "ci-stress": "node ./packages/test/lib/load/run-all-stress-ci-scenarios.js",
     "ci-nightly": "node ./packages/test/lib/load/run-all-nightly-scenarios.js",
     "lint": "oxlint --fix && oxfmt --write . && pnpm --recursive --stream run lint",
