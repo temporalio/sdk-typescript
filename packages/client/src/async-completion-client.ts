@@ -181,7 +181,7 @@ export class AsyncCompletionClient extends BaseClient {
    * An Activity started from a Nexus operation handler returns its outcome to the Nexus caller. Its
    * heartbeat details never reach the caller: they go back to the Activity's own next attempt.
    */
-  protected completionStorageTargetFor(
+  private completionStorageTargetFor(
     taskTokenOrFullActivityId: Uint8Array | FullActivityId,
     context: ActivitySerializationContext | NexusSerializationContext | undefined
   ): StorageDriverTargetInfo {
