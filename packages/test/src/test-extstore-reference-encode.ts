@@ -23,7 +23,10 @@ import {
   walkWorkflowActivationCompletion,
 } from '@temporalio/common/internal/internal-non-workflow';
 import { decode, encode } from '@temporalio/common/encoding';
-import { encodeSystemNexusEnvelopeBytes } from '@temporalio/common/internal/internal-workflow';
+import {
+  encodeSystemNexusEnvelopeBytes,
+  SYSTEM_NEXUS_STORAGE_TARGET_METADATA_KEY,
+} from '@temporalio/common/internal/internal-workflow';
 import { ProtobufBinaryPayloadConverter } from '@temporalio/common/protobufs';
 import * as protoRoot from '@temporalio/proto';
 import { temporal } from '@temporalio/proto';
@@ -346,6 +349,9 @@ test('System Nexus input references are encoded with the context the input was e
     ...envelope.metadata,
     __temporal_system_payload: encode('true'),
     __temporal_system_context: encode(JSON.stringify(targetContext)),
+    [SYSTEM_NEXUS_STORAGE_TARGET_METADATA_KEY]: encode(
+      JSON.stringify({ kind: 'workflow', namespace: 'target-ns', id: 'target-id' })
+    ),
   };
   const encoded = await runner.encodeCompletion({
     runId: 'run-1',
