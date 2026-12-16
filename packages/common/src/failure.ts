@@ -320,9 +320,6 @@ export function createPayloadValidationError(details: unknown): ApplicationFailu
  * your Workflow/Activity Execution will not receive further Cancellation requests.
  *
  * When a Workflow or Activity has been successfully cancelled, a `CancelledFailure` will be the `cause`.
- *
- * A Workflow handling its own cancellation request can throw a new `CancelledFailure` with details
- * to include them in its cancellation result.
  */
 @SymbolBasedInstanceOfError('CancelledFailure')
 export class CancelledFailure extends TemporalFailure {

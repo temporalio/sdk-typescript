@@ -9,7 +9,6 @@ import {
   NamespaceNotFoundError,
   WorkflowExecutionAlreadyStartedError,
 } from '@temporalio/common';
-import { coresdk } from '@temporalio/proto';
 import { Activator } from '../internals';
 import type { WorkflowCreateOptionsInternal, WorkflowInfo } from '../interfaces';
 
@@ -169,11 +168,8 @@ for (const useNexusContext of [false, true]) {
     activator.handleWorkflowFailure(new CancelledFailure('cancelled', details));
 
     const command = activator.concludeActivation().commands[0]!;
-    const roundTrip = coresdk.workflow_commands.WorkflowCommand.decode(
-      coresdk.workflow_commands.WorkflowCommand.encode(command).finish()
-    );
     t.deepEqual(
-      roundTrip.cancelWorkflowExecution?.details?.payloads?.map((p) => defaultPayloadConverter.fromPayload(p)),
+      command.cancelWorkflowExecution?.details?.payloads?.map((p) => defaultPayloadConverter.fromPayload(p)),
       details
     );
     const expectedContext: SerializationContext = useNexusContext

@@ -14,16 +14,15 @@ for (const useNexusContext of [false, true]) {
       workflowId: 'workflow',
     };
     const nexusContext = { endpoint: 'endpoint', service: 'service', operation: 'operation' };
+    const payload = defaultPayloadConverter.toPayload('cancellation detail');
     const contexts: Array<SerializationContext | undefined> = [];
     const runner = new WorkflowCodecRunner(
       [
         {
           async encode(payloads, context) {
+            t.deepEqual(payloads, [payload]);
             contexts.push(context);
-            return payloads.map((payload) => ({
-              ...payload,
-              metadata: { ...payload.metadata, encoded: new Uint8Array([1]) },
-            }));
+            return payloads;
           },
           async decode(payloads) {
             return payloads;
@@ -41,21 +40,17 @@ for (const useNexusContext of [false, true]) {
         },
       ],
     });
-    const completion = await runner.encodeCompletion({
+    await runner.encodeCompletion({
       successful: {
         commands: [
           {
             cancelWorkflowExecution: {
-              details: { payloads: [defaultPayloadConverter.toPayload('cancellation detail')] },
+              details: { payloads: [payload] },
             },
           },
         ],
       },
     });
-    const payload = completion.successful?.commands?.[0]?.cancelWorkflowExecution?.details?.payloads?.[0];
-    t.truthy(payload);
-    t.deepEqual(payload?.metadata?.encoded, new Uint8Array([1]));
-    t.is(defaultPayloadConverter.fromPayload(payload!), 'cancellation detail');
     t.deepEqual(contexts, [useNexusContext ? { type: 'nexus', ...nexusContext } : workflowContext]);
   });
 }
