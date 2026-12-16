@@ -207,3 +207,28 @@ test.serial('Exporting OTEL metrics using OTLP/HTTP from Core works', async (t) 
     await Runtime._instance?.shutdown();
   }
 });
+
+test.serial('Core accepts exponential histogram options and custom histogram recordings', async (t) => {
+  try {
+    await withHttpServer(async (port) => {
+      const runtime = Runtime.install({
+        telemetryOptions: {
+          metrics: {
+            otel: {
+              url: `http://127.0.0.1:${port}/v1/metrics`,
+              http: true,
+              histogramAggregation: { type: 'exponential', maxSize: 80, maxScale: 0, nameSuffix: '_exp' },
+            },
+          },
+        },
+      });
+
+      t.notThrows(() => {
+        runtime.metricMeter.createHistogram('custom_int_histogram').record(42);
+        runtime.metricMeter.createHistogram('custom_float_histogram', 'float').record(0.5);
+      });
+    });
+  } finally {
+    await Runtime._instance?.shutdown();
+  }
+});
