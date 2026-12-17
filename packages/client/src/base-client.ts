@@ -49,13 +49,11 @@ export interface BaseClientOptions {
 }
 
 export type WithDefaults<Options extends BaseClientOptions> = //
-  Required<Omit<Options, 'connection' | 'payloadCache'>> & Pick<Options, 'connection'>;
+  Required<Omit<Options, 'connection'>> & Pick<Options, 'connection'>;
 
 export type LoadedWithDefaults<Options extends BaseClientOptions> = //
   WithDefaults<Options> & {
     loadedDataConverter: LoadedDataConverter;
-    /** Payload cache used by this client, or `false` when payload caching is disabled. */
-    payloadCache: PayloadCache | false;
   };
 
 export function defaultBaseClientOptions(): WithDefaults<BaseClientOptions> {
@@ -63,6 +61,7 @@ export function defaultBaseClientOptions(): WithDefaults<BaseClientOptions> {
     dataConverter: {},
     identity: `${process.pid}@${os.hostname()}`,
     namespace: 'default',
+    payloadCache: false,
   };
 }
 
