@@ -37,7 +37,7 @@ import {
   ExternalStorageError,
   isActivityFunctionWithOptions,
 } from '@temporalio/common';
-import type { Decoded } from '@temporalio/common/internal/internal-non-workflow';
+import type { Decoded, NamespacedPayloadCache } from '@temporalio/common/internal/internal-non-workflow';
 import { historyFromJSON } from '@temporalio/common/lib/proto-utils';
 import {
   decodeArrayFromPayloads,
@@ -61,6 +61,7 @@ import {
   walkWorkflowActivation,
   walkWorkflowActivationCompletion,
   type ConcurrencyLimit,
+  withPayloadCacheMetrics,
 } from '@temporalio/common/internal/internal-non-workflow';
 import type { Duration } from '@temporalio/common/lib/time';
 import {
@@ -516,6 +517,12 @@ export class Worker {
 
   protected _client?: Client;
 
+  /**
+   * Payload cache from {@link options} wrapped with this Worker's metrics and paired with its namespace, or `false`
+   * when payload caching is disabled.
+   */
+  protected readonly payloadCache: NamespacedPayloadCache | false;
+
   protected readonly numInFlightActivationsSubject = new BehaviorSubject<number>(0);
   protected readonly numInFlightActivitiesSubject = new BehaviorSubject<number>(0);
   protected readonly numInFlightNonLocalActivitiesSubject = new BehaviorSubject<number>(0);
@@ -890,6 +897,9 @@ export class Worker {
     protected _connection?: NativeConnection,
     protected readonly isReplayWorker: boolean = false
   ) {
+    this.payloadCache = options.payloadCache
+      ? { cache: withPayloadCacheMetrics(options.payloadCache, metricMeter), namespace: options.namespace }
+      : false;
     // A worker does not share its client's limit, even when built from that client.
     this.driverOperationLimit = newDriverOperationLimit(options.loadedDataConverter?.externalStorage);
   }
@@ -1162,7 +1172,7 @@ export class Worker {
                       walkActivityTask,
                       externalStorageRetrieveVisitOptions({
                         externalStorage: loadedDataConverter.externalStorage,
-                        payloadCache: this.options.payloadCache,
+                        payloadCache: this.payloadCache,
                         driverOperationLimit: this.driverOperationLimit,
                         logger: this.logger,
                       })
@@ -1374,7 +1384,7 @@ export class Worker {
                     externalStorage,
                     namespace: this.options.namespace,
                     initialTarget,
-                    payloadCache: this.options.payloadCache,
+                    payloadCache: this.payloadCache,
                     logger: this.logger,
                     driverOperationLimit: this.driverOperationLimit,
                   })
@@ -1449,7 +1459,7 @@ export class Worker {
                   task,
                   externalStorageRetrieveVisitOptions({
                     externalStorage: this.options.loadedDataConverter.externalStorage,
-                    payloadCache: this.options.payloadCache,
+                    payloadCache: this.payloadCache,
                     driverOperationLimit: this.driverOperationLimit,
                     logger: this.logger,
                   })
@@ -1506,7 +1516,7 @@ export class Worker {
                 externalStorage,
                 namespace: this.options.namespace,
                 initialTarget: context ? nexusStorageTarget(context) : undefined,
-                payloadCache: this.options.payloadCache,
+                payloadCache: this.payloadCache,
                 logger: this.logger,
                 driverOperationLimit: this.driverOperationLimit,
               })
@@ -1706,7 +1716,7 @@ export class Worker {
         externalStorageRetrieveVisitOptions({
           externalStorage,
           metrics: downloadMetrics,
-          payloadCache: this.options.payloadCache,
+          payloadCache: this.payloadCache,
           driverOperationLimit: this.driverOperationLimit,
           logger: this.logger,
         })
@@ -1757,7 +1767,7 @@ export class Worker {
               workflowCodecRunner.completionMessageContext(encodedCompletion, message)
             ),
             metrics: uploadMetrics,
-            payloadCache: this.options.payloadCache,
+            payloadCache: this.payloadCache,
             logger: this.logger,
             driverOperationLimit: this.driverOperationLimit,
           });
@@ -2128,7 +2138,7 @@ export class Worker {
                       externalStorage,
                       namespace: this.options.namespace,
                       initialTarget: activityStorageTarget(info),
-                      payloadCache: this.options.payloadCache,
+                      payloadCache: this.payloadCache,
                       logger: this.logger,
                       driverOperationLimit: this.driverOperationLimit,
                     })

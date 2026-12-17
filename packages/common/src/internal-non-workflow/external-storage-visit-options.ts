@@ -8,10 +8,9 @@ import type { SerializationContext } from '../converter/serialization-context';
 import { ExternalStorageNotConfiguredError, ValueError } from '../errors';
 import type { Payload } from '../interfaces';
 import type { Logger } from '../logger';
-import type { PayloadCache } from '../payload-cache';
 import { decode, encode } from './codec-helpers';
 import type { ExternalStorageMetricsAccumulator } from './external-storage-metrics';
-import { ExternalStorageRunner } from './external-storage-runner';
+import { ExternalStorageRunner, type NamespacedPayloadCache } from './external-storage-runner';
 import {
   encodesExternalStorageReferences,
   hasReferenceMarker,
@@ -43,7 +42,7 @@ export interface ExternalStorageStoreVisitOptions {
   /** Collects metrics for store operations performed during the walk. */
   metrics?: ExternalStorageMetricsAccumulator;
   /** Cache shared across visits, or `false` to disable caching. */
-  payloadCache: PayloadCache | false;
+  payloadCache: NamespacedPayloadCache | false;
   logger?: Logger;
   /** The driver operation limit of the client or worker running the walk. */
   driverOperationLimit: ConcurrencyLimit;
@@ -90,7 +89,7 @@ export interface ExternalStorageRetrieveVisitOptions {
   /** Collects metrics for retrieve operations performed during the walk. */
   metrics?: ExternalStorageMetricsAccumulator;
   /** Cache shared across visits, or `false` to disable caching. */
-  payloadCache: PayloadCache | false;
+  payloadCache: NamespacedPayloadCache | false;
   logger?: Logger;
   /** The driver operation limit of the client or worker running the walk. */
   driverOperationLimit: ConcurrencyLimit;
