@@ -450,6 +450,11 @@ export class Activator implements ActivationHandler {
   public completed = false;
 
   /**
+   * Has an activation that produced a terminal command already been concluded (i.e. handed to Core)?
+   */
+  public terminalCommandConcluded = false;
+
+  /**
    * Was this Workflow cancelled?
    */
   protected cancelled = false;
@@ -663,7 +668,8 @@ export class Activator implements ActivationHandler {
   /**
    * Buffer a Workflow command to be collected at the end of the current activation.
    *
-   * Prevents commands from being added after Workflow completion.
+   * Commands buffered after a terminal command was already handed to Core in an earlier activation
+   * are discarded by {@link concludeActivation}.
    */
   pushCommand(cmd: coresdk.workflow_commands.IWorkflowCommand, complete = false): void {
     this.commands.push(cmd);
@@ -673,8 +679,21 @@ export class Activator implements ActivationHandler {
   }
 
   concludeActivation(): ActivationCompletion {
+    let commands = this.commands.splice(0);
+    if (this.terminalCommandConcluded) {
+      // Core only reorders the commands of a single activation so that the terminal one comes last.
+      // Everything produced by a later activation of the same Workflow Task (e.g. the response of an
+      // Update handler that finishes once its Activity was cancelled together with the Workflow)
+      // would follow the terminal command, which the server rejects, failing the Workflow Task
+      // completion and leaving the Workflow running. The Workflow is over; only Query responses,
+      // which Core handles separately, are still meaningful.
+      commands = commands.filter((cmd) => cmd.respondToQuery != null);
+    }
+    if (this.completed) {
+      this.terminalCommandConcluded = true;
+    }
     return {
-      commands: this.commands.splice(0),
+      commands,
       usedInternalFlags: [...this.knownFlags],
       versioningBehavior: this.versioningBehavior,
     };

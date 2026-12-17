@@ -209,3 +209,27 @@ test('CancelledFailure without a Workflow cancellation request still fails the W
   t.truthy(command.failWorkflowExecution);
   t.is(command.cancelWorkflowExecution, undefined);
 });
+
+test('concludeActivation drops commands produced after a terminal command was concluded, except query responses', (t) => {
+  const activator = makeActivator();
+  activator.pushCommand({ cancelWorkflowExecution: {} }, true);
+  t.false(activator.terminalCommandConcluded);
+  t.deepEqual(activator.concludeActivation().commands, [{ cancelWorkflowExecution: {} }]);
+  t.true(activator.terminalCommandConcluded);
+
+  // A later activation of the same Workflow Task: an Update handler finishes, a second terminal
+  // command and a timer are produced, and a query is answered.
+  activator.pushCommand({ updateResponse: { protocolInstanceId: 'u1', completed: {} } });
+  activator.pushCommand({ completeWorkflowExecution: {} }, true);
+  activator.pushCommand({ startTimer: { seq: 1 } });
+  activator.pushCommand({ respondToQuery: { queryId: 'q1' } });
+  t.deepEqual(activator.concludeActivation().commands, [{ respondToQuery: { queryId: 'q1' } }]);
+  t.deepEqual(activator.concludeActivation().commands, []);
+});
+
+test('concludeActivation keeps the commands of the activation that produced the terminal command', (t) => {
+  const activator = makeActivator();
+  activator.pushCommand({ updateResponse: { protocolInstanceId: 'u1', completed: {} } });
+  activator.pushCommand({ completeWorkflowExecution: {} }, true);
+  t.is(activator.concludeActivation().commands.length, 2);
+});
