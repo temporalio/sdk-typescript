@@ -10,7 +10,7 @@ import { ExportResultCode } from '@opentelemetry/core';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-grpc';
 import * as opentelemetry from '@opentelemetry/sdk-node';
 import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
-import { SEMRESATTRS_SERVICE_NAME } from '@opentelemetry/semantic-conventions';
+import { ATTR_SERVICE_NAME } from '@opentelemetry/semantic-conventions';
 import test from 'ava';
 import * as nexus from 'nexus-rpc';
 import { Subject, firstValueFrom } from 'rxjs';
@@ -149,7 +149,7 @@ if (RUN_INTEGRATION_TESTS) {
       const spans = Array<opentelemetry.tracing.ReadableSpan>();
 
       const staticResource = new opentelemetry.resources.Resource({
-        [SEMRESATTRS_SERVICE_NAME]: 'ts-test-otel-worker',
+        [ATTR_SERVICE_NAME]: 'ts-test-otel-worker',
       });
       const traceExporter: opentelemetry.tracing.SpanExporter = {
         export(spans_, resultCallback) {
@@ -304,7 +304,7 @@ if (RUN_INTEGRATION_TESTS) {
     try {
       const spans = Array<opentelemetry.tracing.ReadableSpan>();
       const staticResource = new opentelemetry.resources.Resource({
-        [SEMRESATTRS_SERVICE_NAME]: 'ts-test-otel-nexus-worker',
+        [ATTR_SERVICE_NAME]: 'ts-test-otel-nexus-worker',
       });
       const traceExporter: opentelemetry.tracing.SpanExporter = {
         export(spans_, resultCallback) {
@@ -443,7 +443,7 @@ if (RUN_INTEGRATION_TESTS) {
       const oTelUrl = 'http://127.0.0.1:4317';
       const exporter = new OTLPTraceExporter({ url: oTelUrl });
       const staticResource = new opentelemetry.resources.Resource({
-        [SEMRESATTRS_SERVICE_NAME]: 'ts-test-otel-worker',
+        [ATTR_SERVICE_NAME]: 'ts-test-otel-worker',
       });
       const otel = new OtelSdkContext({ resource: staticResource, traceExporter: exporter });
       otel.start();
@@ -643,7 +643,7 @@ if (RUN_INTEGRATION_TESTS) {
 
   test('executeUpdateWithStart works correctly with OTEL interceptors', async (t) => {
     const staticResource = new opentelemetry.resources.Resource({
-      [SEMRESATTRS_SERVICE_NAME]: 'ts-test-otel-worker',
+      [ATTR_SERVICE_NAME]: 'ts-test-otel-worker',
     });
     const traceExporter: opentelemetry.tracing.SpanExporter = {
       export(_spans, resultCallback) {
@@ -709,7 +709,7 @@ if (RUN_INTEGRATION_TESTS) {
       });
 
       const resource = new opentelemetry.resources.Resource(
-        { [SEMRESATTRS_SERVICE_NAME]: serviceName },
+        { [ATTR_SERVICE_NAME]: serviceName },
         asyncAttributesPromise
       );
 
@@ -758,7 +758,7 @@ if (RUN_INTEGRATION_TESTS) {
       await worker.runUntil(client.execute(workflows.successString, { taskQueue, workflowId: randomUUID() }));
 
       t.deepEqual(spans[0]!.resource.attributes, {
-        [SEMRESATTRS_SERVICE_NAME]: serviceName,
+        [ATTR_SERVICE_NAME]: serviceName,
         // If not using a span processor, then we do not expect the async attr to be present
         ...(useSpanProcessor ? { 'async.attr': 'resolved' } : {}),
       });
@@ -771,7 +771,7 @@ if (RUN_INTEGRATION_TESTS) {
       const spans = Array<opentelemetry.tracing.ReadableSpan>();
 
       const staticResource = new opentelemetry.resources.Resource({
-        [SEMRESATTRS_SERVICE_NAME]: 'ts-test-otel-prebundled-worker',
+        [ATTR_SERVICE_NAME]: 'ts-test-otel-prebundled-worker',
       });
       const traceExporter: opentelemetry.tracing.SpanExporter = {
         export(spans_, resultCallback) {
@@ -853,7 +853,7 @@ if (RUN_INTEGRATION_TESTS) {
 
     await withFakeGrpcServer(async (port) => {
       const staticResource = new opentelemetry.resources.Resource({
-        [SEMRESATTRS_SERVICE_NAME]: 'test-tracestate-issue-1738',
+        [ATTR_SERVICE_NAME]: 'test-tracestate-issue-1738',
       });
 
       const traceExporter = new OTLPTraceExporter({ url: `http://127.0.0.1:${port}` });
