@@ -1,20 +1,12 @@
 import { randomUUID } from 'crypto';
 import test from 'ava';
 import * as nexus from 'nexus-rpc';
-import type { Client } from '@temporalio/client';
 import type { ProtoFailure } from '@temporalio/common';
-import { noopMetricMeter } from '@temporalio/common';
-import { loadDataConverter } from '@temporalio/common/internal/internal-non-workflow';
 import type { temporal } from '@temporalio/proto';
-import { DefaultLogger } from '@temporalio/worker';
-import { NexusHandler } from '@temporalio/worker/internal';
+import { ENDPOINT, SERVICE, OPERATION, makeHandler } from './helpers-nexus-handler';
 import { nexusCtx } from './payload-converters/serialization-context-converter';
 
 const converterPath = require.resolve('./payload-converters/serialization-context-converter');
-
-const ENDPOINT = 'my-endpoint';
-const SERVICE = 'my-service';
-const OPERATION = 'my-operation';
 
 /** A service whose cancel always fails, to exercise the cancel task's own failure path. */
 const cancelThrowsService = nexus.service(SERVICE, {
@@ -36,35 +28,14 @@ cancelThrowsHandler.set(
   })
 );
 
-function makeHandler(services: Map<string, nexus.ServiceHandler<any>>): NexusHandler {
-  const abortController = new AbortController();
-  return new NexusHandler(
-    new Uint8Array([1, 2, 3]),
-    'default',
-    'my-task-queue',
-    {
-      service: SERVICE,
-      operation: OPERATION,
-      headers: {},
-      abortSignal: abortController.signal,
-      requestDeadline: undefined,
-    } as nexus.OperationContext,
-    // `run` only uses the client to tie outbound calls to the abort signal.
-    { withAbortSignal: (_signal: AbortSignal, fn: () => unknown) => fn() } as unknown as Client,
-    abortController,
-    services,
-    loadDataConverter({ payloadConverterPath: converterPath, failureConverterPath: converterPath }),
-    new DefaultLogger('ERROR'),
-    noopMetricMeter,
-    []
-  );
-}
-
 async function runTask(
   request: temporal.api.nexus.v1.IRequest,
   services: Map<string, nexus.ServiceHandler<any>> = new Map()
 ): Promise<ProtoFailure | undefined> {
-  const completion = await makeHandler(services).run({ taskToken: new Uint8Array([1, 2, 3]), request });
+  const worker = makeHandler(services, {
+    dataConverter: { payloadConverterPath: converterPath, failureConverterPath: converterPath },
+  });
+  const completion = await worker.run({ taskToken: worker.taskToken, request });
   return (completion.failure ?? undefined) as ProtoFailure | undefined;
 }
 

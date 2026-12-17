@@ -22,7 +22,7 @@ import {
 } from '@temporalio/common/internal/internal-non-workflow';
 import { encode } from '@temporalio/common/encoding';
 import { temporal } from '@temporalio/proto';
-import { makeFakeDriver } from './extstore-fake-driver';
+import { testDriverOperationLimit, makeFakeDriver } from './extstore-fake-driver';
 
 const PayloadProto = temporal.api.common.v1.Payload;
 
@@ -230,10 +230,12 @@ test('separate visits share a payload cache without sharing a runner', async (t)
     namespace: 'ns',
     externalStorage,
     payloadCache,
+    driverOperationLimit: testDriverOperationLimit(),
   }).transformPayload(original, undefined);
   const restored = await externalStorageRetrieveVisitOptions({
     externalStorage,
     payloadCache,
+    driverOperationLimit: testDriverOperationLimit(),
   }).transformPayload(reference, undefined);
 
   assertPayloadEqual(t, restored, original);
@@ -244,7 +246,14 @@ function runnerWith(cache: PayloadCache | false) {
   const driver = makeFakeDriver({ name: 's3' });
   const externalStorage = new ExternalStorage({ drivers: [driver], payloadSizeThreshold: 96 });
   const payloadCache = cache && { cache, namespace: 'ns' };
-  return { driver, externalStorage, runner: new ExternalStorageRunner(externalStorage, { payloadCache }) };
+  return {
+    driver,
+    externalStorage,
+    runner: new ExternalStorageRunner(externalStorage, {
+      payloadCache,
+      driverOperationLimit: testDriverOperationLimit(),
+    }),
+  };
 }
 
 test('store populates the cache so a later retrieve skips the driver', async (t) => {
@@ -264,6 +273,7 @@ test('a cold-cache retrieve falls back to the driver, then warms the cache', asy
   // Fresh runner with an empty cache: the store-side population did not reach it.
   const cold = new ExternalStorageRunner(new ExternalStorage({ drivers: [driver], payloadSizeThreshold: 96 }), {
     payloadCache: { cache: new InMemoryPayloadCache(), namespace: 'ns' },
+    driverOperationLimit: testDriverOperationLimit(),
   });
   await cold.retrieve([reference]);
   t.is(driver.retrieveCalls.length, 1); // miss -> one driver fetch
@@ -274,7 +284,10 @@ test('a cold-cache retrieve falls back to the driver, then warms the cache', asy
 
 test('a mixed-cache retrieve only sends misses to the driver', async (t) => {
   const { driver, externalStorage } = runnerWith(false);
-  const writer = new ExternalStorageRunner(externalStorage, { payloadCache: false });
+  const writer = new ExternalStorageRunner(externalStorage, {
+    payloadCache: false,
+    driverOperationLimit: testDriverOperationLimit(),
+  });
   const originalPayloads = [makePayload(256, 3), makePayload(256, 7)];
   const references = await writer.store(originalPayloads, { namespace: 'ns' });
 
@@ -285,7 +298,10 @@ test('a mixed-cache retrieve only sends misses to the driver', async (t) => {
     originalPayloads[0]!
   );
 
-  const reader = new ExternalStorageRunner(externalStorage, { payloadCache: { cache, namespace: 'ns' } });
+  const reader = new ExternalStorageRunner(externalStorage, {
+    payloadCache: { cache, namespace: 'ns' },
+    driverOperationLimit: testDriverOperationLimit(),
+  });
   const restoredPayloads = await reader.retrieve(references);
 
   for (const [index, payload] of restoredPayloads.entries()) {
@@ -299,8 +315,14 @@ test('a payload cached under one namespace is not found by a runner for another 
   const driver = makeFakeDriver({ name: 's3' });
   const externalStorage = new ExternalStorage({ drivers: [driver], payloadSizeThreshold: 96 });
   const cache = new InMemoryPayloadCache();
-  const writer = new ExternalStorageRunner(externalStorage, { payloadCache: { cache, namespace: 'ns-a' } });
-  const reader = new ExternalStorageRunner(externalStorage, { payloadCache: { cache, namespace: 'ns-b' } });
+  const writer = new ExternalStorageRunner(externalStorage, {
+    payloadCache: { cache, namespace: 'ns-a' },
+    driverOperationLimit: testDriverOperationLimit(),
+  });
+  const reader = new ExternalStorageRunner(externalStorage, {
+    payloadCache: { cache, namespace: 'ns-b' },
+    driverOperationLimit: testDriverOperationLimit(),
+  });
   const original = makePayload(256, 7);
   const [reference] = await writer.store([original], { namespace: 'ns-a' });
 

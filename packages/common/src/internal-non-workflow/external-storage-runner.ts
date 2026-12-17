@@ -20,6 +20,7 @@ import type {
 } from '../converter/extstore';
 import {
   ExternalStorageDriverError,
+  ExternalStorageDriverSelectorError,
   ExternalStorageReferenceError,
   ExternalStorageUnregisteredDriverError,
 } from '../errors';
@@ -39,19 +40,14 @@ import {
 const PayloadProto = temporal.api.common.v1.Payload;
 
 /**
- * The map that holds extstore operation limits for each {@link ExternalStorage} instance.
- * Each time an {@link ExternalStorageRunner} is created, it retrieves the limit from this
- * based on the `ExternalStorage` config it's passed.
+ * Creates the limit a single client or worker applies to its own driver operations.
+ *
+ * @internal
+ * @experimental
  */
-const driverOperationLimits = new WeakMap<ExternalStorage, ConcurrencyLimit>();
-
-function driverOperationLimitFor(externalStorage: ExternalStorage): ConcurrencyLimit {
-  let operationLimit = driverOperationLimits.get(externalStorage);
-  if (operationLimit === undefined) {
-    operationLimit = limit(externalStorage.concurrency.maxDriverOperations);
-    driverOperationLimits.set(externalStorage, operationLimit);
-  }
-  return operationLimit;
+export function newDriverOperationLimit(externalStorage: ExternalStorage | undefined): ConcurrencyLimit {
+  // Without External Storage nothing runs through this limit, so its size does not matter.
+  return limit(externalStorage?.concurrency.maxDriverOperations ?? 1);
 }
 
 /** @internal @experimental */
@@ -101,6 +97,8 @@ export interface NamespacedPayloadCache {
 export interface ExternalStorageRunnerOptions {
   payloadCache: NamespacedPayloadCache | false;
   logger?: Logger;
+  /** The driver operation limit of the client or worker running this runner. */
+  driverOperationLimit: ConcurrencyLimit;
 }
 
 /**
@@ -117,10 +115,10 @@ export class ExternalStorageRunner {
 
   constructor(
     private readonly externalStorage: ExternalStorage,
-    { payloadCache, logger }: ExternalStorageRunnerOptions
+    { payloadCache, logger, driverOperationLimit }: ExternalStorageRunnerOptions
   ) {
     this.messageLimit = limit(externalStorage.concurrency.maxOperationsPerMessage);
-    this.driverOperationLimit = driverOperationLimitFor(externalStorage);
+    this.driverOperationLimit = driverOperationLimit;
     this.payloadCache = payloadCache;
     this.logger = logger;
   }
@@ -227,7 +225,12 @@ export class ExternalStorageRunner {
       const size = payloadProtoSize(payload);
       if (size < payloadSizeThreshold) continue;
 
-      const selected = driverSelector(selectCtx, payload);
+      let selected: StorageDriver | null;
+      try {
+        selected = driverSelector(selectCtx, payload);
+      } catch (cause) {
+        throw new ExternalStorageDriverSelectorError('Storage driver selector failed', { cause });
+      }
       if (selected === null) continue;
       if (this.externalStorage.getDriver(selected.name) !== selected) {
         throw new ExternalStorageUnregisteredDriverError(

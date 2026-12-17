@@ -913,16 +913,11 @@ mod tls_verifier {
         // the bundle are skipped, and the process default provider wins when installed.
         let mut roots = RootCertStore::empty();
         roots.add_parsable_certificates(certs);
-        let provider = CryptoProvider::get_default().cloned().unwrap_or_else(|| {
-            #[cfg(feature = "fips")]
-            {
-                Arc::new(rustls::crypto::aws_lc_rs::default_provider())
-            }
-            #[cfg(not(feature = "fips"))]
-            {
-                Arc::new(rustls::crypto::ring::default_provider())
-            }
-        });
+        // The process default provider if one is installed, else aws-lc-rs.
+        // A `fips` build makes that provider the FIPS module.
+        let provider = CryptoProvider::get_default()
+            .cloned()
+            .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
         let inner = WebPkiServerVerifier::builder_with_provider(roots.into(), provider)
             .build()
             .map_err(|err| type_error(format!("failed building certificate verifier: {err}")))?;

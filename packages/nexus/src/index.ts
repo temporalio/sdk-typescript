@@ -9,11 +9,12 @@ export {
   log,
   getClient,
   metricMeter,
+  cancellationSignal,
   operationInfo,
   type OperationInfo,
-  type TemporalCancelOperationContext,
-  type TemporalStartOperationContext,
 } from './context';
+
+export { serviceHandler, type TemporalServiceDef, type TemporalServiceHandler } from './service-handler';
 
 export {
   startWorkflow,

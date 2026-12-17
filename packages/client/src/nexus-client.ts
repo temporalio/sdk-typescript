@@ -17,9 +17,11 @@ import {
   decodeExternalStorageReferences,
   decodeOptionalFailureToOptionalError,
   decodeOptionalSinglePayload,
+  encodeExternalStorageReferences,
   encodeToPayload,
   externalStorageRetrieveVisitOptions,
   externalStorageStoreVisitOptions,
+  nexusStorageTarget,
   visit,
   walkDescribeNexusOperationExecutionResponse,
   walkListNexusOperationExecutionsResponse,
@@ -459,9 +461,17 @@ export class NexusClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            initialTarget: nexusStorageTarget(context),
             payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
           })
         );
+        await encodeExternalStorageReferences(req, walkStartNexusOperationExecutionRequest, this.dataConverter, {
+          initialContext: context,
+          // User metadata carries no operation context.
+          deriveContext: (_message, typeName, current) =>
+            typeName === 'temporal.api.sdk.v1.UserMetadata' ? undefined : current,
+        });
       }
       res = await this.connection.workflowService.startNexusOperationExecution(req);
     } catch (err: unknown) {
@@ -567,6 +577,7 @@ export class NexusClient extends BaseClient {
           externalStorageRetrieveVisitOptions({
             externalStorage: this.dataConverter.externalStorage,
             payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
           })
         );
       } catch (err: unknown) {
@@ -618,6 +629,7 @@ export class NexusClient extends BaseClient {
         externalStorageRetrieveVisitOptions({
           externalStorage: this.dataConverter.externalStorage,
           payloadCache: this.payloadCache,
+          driverOperationLimit: this.driverOperationLimit,
         })
       );
     } catch (err: unknown) {
@@ -679,6 +691,7 @@ export class NexusClient extends BaseClient {
           externalStorageRetrieveVisitOptions({
             externalStorage: this.dataConverter.externalStorage,
             payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
           })
         );
       } catch (err: unknown) {

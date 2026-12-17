@@ -11,6 +11,7 @@ import {
 } from '@temporalio/common/internal/internal-workflow';
 import {
   decodeExternalStorageReferences,
+  encodeExternalStorageReferences,
   encodeMapToPayloads,
   externalStorageRetrieveVisitOptions,
   externalStorageStoreVisitOptions,
@@ -251,7 +252,7 @@ export class ScheduleClient extends BaseClient {
           : undefined,
       initialPatch: {
         triggerImmediately: opts.state?.triggerImmediately
-          ? { overlapPolicy: temporal.api.enums.v1.ScheduleOverlapPolicy.SCHEDULE_OVERLAP_POLICY_ALLOW_ALL }
+          ? { overlapPolicy: encodeScheduleOverlapPolicy(opts.policies?.overlap) }
           : undefined,
         backfillRequest: opts.state?.backfill
           ? opts.state.backfill.map((x) => ({
@@ -272,6 +273,7 @@ export class ScheduleClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
@@ -281,6 +283,9 @@ export class ScheduleClient extends BaseClient {
             payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(req, walkCreateScheduleRequest, this.dataConverter, {
+          deriveContext: workflowContextDeriver(this.options.namespace),
+        });
       }
       const res = await this.workflowService.createSchedule(req);
       return { conflictToken: res.conflictToken };
@@ -313,6 +318,7 @@ export class ScheduleClient extends BaseClient {
         externalStorageRetrieveVisitOptions({
           externalStorage: this.dataConverter.externalStorage,
           payloadCache: this.payloadCache,
+          driverOperationLimit: this.driverOperationLimit,
         })
       );
       return response;
@@ -357,6 +363,7 @@ export class ScheduleClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
@@ -366,6 +373,9 @@ export class ScheduleClient extends BaseClient {
             payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(req, walkUpdateScheduleRequest, this.dataConverter, {
+          deriveContext: workflowContextDeriver(this.options.namespace),
+        });
       }
       return await this.workflowService.updateSchedule(req);
     } catch (err: any) {
@@ -444,6 +454,7 @@ export class ScheduleClient extends BaseClient {
           externalStorageRetrieveVisitOptions({
             externalStorage: this.dataConverter.externalStorage,
             payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
           })
         );
       } catch (e) {

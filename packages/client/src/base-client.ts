@@ -4,6 +4,8 @@ import { type DataConverter, type LoadedDataConverter, type PayloadCache, noopMe
 import {
   isLoadedDataConverter,
   loadDataConverter,
+  newDriverOperationLimit,
+  type ConcurrencyLimit,
   type NamespacedPayloadCache,
   withPayloadCacheMetrics,
 } from '@temporalio/common/internal/internal-non-workflow';
@@ -82,6 +84,9 @@ export class BaseClient {
    */
   protected readonly payloadCache: NamespacedPayloadCache | false;
 
+  /** Limits the external storage operations this client's drivers run at once. */
+  protected readonly driverOperationLimit: ConcurrencyLimit;
+
   protected constructor(options?: BaseClientOptions) {
     this.connection = options?.connection ?? Connection.lazy();
     const dataConverter = options?.dataConverter ?? {};
@@ -95,6 +100,7 @@ export class BaseClient {
           namespace,
         }
       : false;
+    this.driverOperationLimit = newDriverOperationLimit(this.loadedDataConverter.externalStorage);
   }
 
   /**

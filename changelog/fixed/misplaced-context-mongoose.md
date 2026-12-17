@@ -1,0 +1,1 @@
+**Experimental**: When External Storage fails to store an Activity or Nexus Operation result, the Worker now encodes the resulting failure with the Activity's or Nexus Operation's serialization context instead of none.

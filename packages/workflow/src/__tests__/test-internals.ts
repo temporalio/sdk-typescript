@@ -1,6 +1,10 @@
 import test from 'ava';
 import {
+  ActivityFailure,
   CancelledFailure,
+  defaultPayloadConverter,
+  RetryState,
+  type SerializationContext,
   InvalidVersioningOverrideError,
   NamespaceNotFoundError,
   WorkflowExecutionAlreadyStartedError,
@@ -142,4 +146,66 @@ test('cancelled child Workflow start removes its completion', (t) => {
   t.false(activator.completions.childWorkflowStart.has(targetSeq));
   t.false(activator.completions.childWorkflowComplete.has(targetSeq));
   t.true(activator.completions.childWorkflowComplete.has(unrelatedSeq));
+});
+
+for (const useNexusContext of [false, true]) {
+  test(`Workflow cancellation preserves details with ${useNexusContext ? 'Nexus' : 'Workflow'} context`, (t) => {
+    const activator = makeActivator();
+    const nexusContext = { endpoint: 'endpoint', service: 'service', operation: 'operation' };
+    activator.initializeWorkflow({
+      propagatedNexusSerializationContext: useNexusContext ? nexusContext : undefined,
+    });
+    const contexts: Array<SerializationContext | undefined> = [];
+    activator.payloadConverter = {
+      toPayload(value, context) {
+        contexts.push(context);
+        return defaultPayloadConverter.toPayload(value, context);
+      },
+      fromPayload: defaultPayloadConverter.fromPayload.bind(defaultPayloadConverter),
+    };
+    const details = [{ reason: 'shutdown' }, 42, null];
+    activator.cancelWorkflow({});
+    activator.handleWorkflowFailure(new CancelledFailure('cancelled', details));
+
+    const command = activator.concludeActivation().commands[0]!;
+    t.deepEqual(
+      command.cancelWorkflowExecution?.details?.payloads?.map((p) => defaultPayloadConverter.fromPayload(p)),
+      details
+    );
+    const expectedContext: SerializationContext = useNexusContext
+      ? { type: 'nexus', ...nexusContext }
+      : { type: 'workflow', namespace: 'default', workflowId: 'parent-workflow' };
+    t.deepEqual(
+      contexts,
+      details.map(() => expectedContext)
+    );
+    t.true(activator.completed);
+  });
+}
+
+for (const wrapped of [false, true]) {
+  test(`Workflow cancellation keeps an empty command for ${wrapped ? 'wrapped' : 'empty'} cancellation`, (t) => {
+    const activator = makeActivator();
+    activator.cancelWorkflow({});
+    const error = wrapped
+      ? new ActivityFailure(
+          'cancelled',
+          'activity',
+          'id',
+          RetryState.CANCEL_REQUESTED,
+          undefined,
+          new CancelledFailure('activity cancelled', ['activity detail'])
+        )
+      : new CancelledFailure('cancelled');
+    activator.handleWorkflowFailure(error);
+    t.deepEqual(activator.concludeActivation().commands, [{ cancelWorkflowExecution: {} }]);
+  });
+}
+
+test('CancelledFailure without a Workflow cancellation request still fails the Workflow', (t) => {
+  const activator = makeActivator();
+  activator.handleWorkflowFailure(new CancelledFailure('not requested', ['detail']));
+  const command = activator.concludeActivation().commands[0]!;
+  t.truthy(command.failWorkflowExecution);
+  t.is(command.cancelWorkflowExecution, undefined);
 });

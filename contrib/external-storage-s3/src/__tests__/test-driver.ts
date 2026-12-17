@@ -191,6 +191,38 @@ test('an unrecognized target kind falls back to the namespace of the storing cli
   t.regex(claim.claimData.key, /^v0\/ns\/team-a\/d\/sha256\/[0-9a-f]{64}$/);
 });
 
+test('a Nexus target scopes the key by endpoint, service and operation', async (t) => {
+  const driver = new S3StorageDriver({ client: new FakeS3Client(), bucket: 'b' });
+
+  const [claim] = await driver.store(
+    {
+      target: { kind: 'nexus', endpoint: 'my endpoint', service: 'billing/v1', operation: 'charge' },
+      namespace: 'caller-ns',
+      limiter: passthroughLimiter(),
+    },
+    [makePayload('"x"')]
+  );
+  assert(claim?.claimData.key);
+
+  t.regex(claim.claimData.key, /^v0\/ep\/my%20endpoint\/sv\/billing%2Fv1\/op\/charge\/d\/sha256\/[0-9a-f]{64}$/);
+});
+
+test('a Nexus target without an endpoint falls back to the namespace of the storing client or worker', async (t) => {
+  const driver = new S3StorageDriver({ client: new FakeS3Client(), bucket: 'b' });
+
+  const [claim] = await driver.store(
+    {
+      target: { kind: 'nexus', service: 'billing', operation: 'charge' },
+      namespace: 'handler-ns',
+      limiter: passthroughLimiter(),
+    },
+    [makePayload('"x"')]
+  );
+  assert(claim?.claimData.key);
+
+  t.regex(claim.claimData.key, /^v0\/ns\/handler-ns\/d\/sha256\/[0-9a-f]{64}$/);
+});
+
 test('a target namespace takes precedence over the namespace of the storing client or worker', async (t) => {
   const driver = new S3StorageDriver({ client: new FakeS3Client(), bucket: 'b' });
 

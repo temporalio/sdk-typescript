@@ -5,7 +5,8 @@ import { ExternalStorageReferenceError, ValueError } from '../errors';
 import type { Payload } from '../interfaces';
 import { ProtobufJsonPayloadConverter } from '../converter/protobuf-payload-converters';
 import { encodingTypes, METADATA_ENCODING_KEY, METADATA_MESSAGE_TYPE_KEY } from '../converter/types';
-import type { StorageDriverClaim } from '../converter/extstore';
+import type { ExternalStorage, StorageDriverClaim, StorageDriverNexusInfo } from '../converter/extstore';
+import type { NexusSerializationContext } from '../converter/serialization-context';
 
 const ExternalStorageReferenceProto = proto.temporal.api.sdk.v1.ExternalStorageReference;
 const PayloadProto = proto.temporal.api.common.v1.Payload;
@@ -23,6 +24,22 @@ const EXTSTORE_REFERENCE_MARKER_KEY = '__temporal_external_storage_reference';
 const EXTSTORE_REFERENCE_MARKER_VALUE = 'true';
 
 /**
+ * The endpoint is empty when the server did not tell the handler which endpoint the task was
+ * addressed to.
+ *
+ * @internal
+ * @experimental
+ */
+export function nexusStorageTarget(context: NexusSerializationContext): StorageDriverNexusInfo {
+  return {
+    kind: 'nexus',
+    endpoint: context.endpoint || undefined,
+    service: context.service || undefined,
+    operation: context.operation || undefined,
+  };
+}
+
+/**
  * A marked payload may be encoded by a payload codec and must be decoded before it is read as a
  * reference.
  *
@@ -31,6 +48,48 @@ const EXTSTORE_REFERENCE_MARKER_VALUE = 'true';
  */
 export function hasReferenceMarker(payload: Payload): boolean {
   return readMetadataString(payload, EXTSTORE_REFERENCE_MARKER_KEY) === EXTSTORE_REFERENCE_MARKER_VALUE;
+}
+
+/**
+ * Returns a copy of `payload` marked as an External Storage reference.
+ *
+ * @internal
+ * @experimental
+ */
+export function markReferencePayload(payload: Payload): Payload {
+  return {
+    ...payload,
+    metadata: { ...payload.metadata, [EXTSTORE_REFERENCE_MARKER_KEY]: encode(EXTSTORE_REFERENCE_MARKER_VALUE) },
+  };
+}
+
+const plainReferenceStorages = new WeakSet<ExternalStorage>();
+
+/**
+ * Turns on or off the payload codec encoding of the references written with `externalStorage`. On
+ * by default. SDK releases that predate encoded references cannot read them: TypeScript before
+ * v1.28.0, Go before v1.53.0, Java before v1.42.0, Python before 1.38.0, .NET before 1.23.0, Ruby
+ * before v1.13.0 and Rust before v1.4.0.
+ *
+ * @internal
+ * @experimental
+ */
+export function setExternalStorageReferenceEncoding(externalStorage: ExternalStorage, enabled: boolean): void {
+  if (enabled) {
+    plainReferenceStorages.delete(externalStorage);
+  } else {
+    plainReferenceStorages.add(externalStorage);
+  }
+}
+
+/**
+ * Whether the references written with `externalStorage` are encoded with the payload codec.
+ *
+ * @internal
+ * @experimental
+ */
+export function encodesExternalStorageReferences(externalStorage: ExternalStorage | undefined): boolean {
+  return externalStorage !== undefined && !plainReferenceStorages.has(externalStorage);
 }
 
 /**

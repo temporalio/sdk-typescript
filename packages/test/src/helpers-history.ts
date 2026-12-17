@@ -17,6 +17,8 @@ export interface WorkflowHistoryTestOptions extends Omit<HelperTestBundleOptions
   sdkVersion: string;
   filename: string;
   workerOptions?: Pick<WorkerOptions, 'activities' | 'dataConverter'>;
+  /** For histories that were already non-replayable on the producing SDK. */
+  expectedReplayError?: RegExp;
   generate: (client: Client, taskQueue: string) => Promise<History>;
 }
 
@@ -62,11 +64,16 @@ export function testWorkflowHistory(opts: WorkflowHistoryTestOptions): void {
     });
   } else {
     test(`replay ${opts.title} SDK ${opts.sdkVersion}`, async (t) => {
-      await Worker.runReplayHistory(
+      const replay = Worker.runReplayHistory(
         { workflowBundle: await createBundle(), dataConverter: opts.workerOptions?.dataConverter },
         await loadHistory(opts.filename)
       );
-      t.pass();
+      if (opts.expectedReplayError) {
+        await t.throwsAsync(replay, { message: opts.expectedReplayError });
+      } else {
+        await replay;
+        t.pass();
+      }
     });
   }
 }
