@@ -100,6 +100,8 @@ From a release preparation branch, run:
 pnpm release:prepare 1.25.0 --date 2026-10-08
 ```
 
+The version is the next minor (`1.28.0`), the next patch of one minor line (`1.27.1`), or an `-rc` of either (`1.28.0-rc.1`). A skipped number is refused. `main` is refused once `releases/X.Y.x` exists, and a patch has to be prepared from the minor that checkout already carries. `--force` continues only when that version is already published or its tag already exists.
+
 The TypeScript adapter updates versioned package manifests under `packages/`,
 `contrib/`, and `scripts/`, refreshes `pnpm-lock.yaml`, then invokes Core's shared
 `prepare` command to write the dated changelog and consume fragments. The date
@@ -138,7 +140,16 @@ from that run. It releases the branch head unless `-f commit=<sha>` selects an
 earlier commit on the branch. To recover from a failed attempt, merge the fix, wait
 for its merge-to-main build to pass, and dispatch again; the draft is replaced
 until it is published. Publishing that release runs **Release Publish**, which
-publishes the tarballs to npm.
+stages every tarball with `npm stage publish`. A maintainer approves each version
+on npm with 2FA before it can be installed. The trusted publisher for this
+workflow allows stage publish only. A package that has never been published is
+created with the stage-only `NPM_STAGE_TOKEN`, because a trusted publisher can be
+attached only after the package exists; after the first approval, attach it for
+`release-publish.yml` and the `npm-release` environment. The smoke test installs
+from npm, so after staging it waits up to four hours for the approval, then tests
+the released packages. If the wait runs out, approve the versions and re-run the
+failed job. `npm view` does not list a staged version; a rerun of the whole
+workflow checks `npm stage list`.
 
 ## Things to Avoid
 
@@ -218,7 +229,7 @@ release with its `advanced` feature using an up-to-date stable Rust toolchain (t
 toolchain cannot compile it), and ensure `protoc` is on your `PATH`:
 
 ```sh
-cargo +stable install nexgen --version '=0.2.13' --locked --features advanced
+cargo +stable install nexgen --version '=0.2.15' --locked --features advanced
 pnpm --filter @temporalio/workflow run gen:system-nexus
 ```
 

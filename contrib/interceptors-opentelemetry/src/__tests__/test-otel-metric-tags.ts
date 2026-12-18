@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import * as otelApi from '@opentelemetry/api';
 import * as opentelemetry from '@opentelemetry/sdk-node';
 import { InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
-import { SEMRESATTRS_SERVICE_NAME } from '@opentelemetry/semantic-conventions';
+import { ATTR_SERVICE_NAME } from '@opentelemetry/semantic-conventions';
 import test from 'ava';
 import { MetricsBuffer, Runtime, Worker } from '@temporalio/worker';
 import {
@@ -27,7 +27,7 @@ metricTagsTest('OpenTelemetryPlugin does not attach trace context to metric tags
 
   const traceExporter = new InMemorySpanExporter();
   const staticResource = new opentelemetry.resources.Resource({
-    [SEMRESATTRS_SERVICE_NAME]: 'ts-test-otel-metric-tags-worker',
+    [ATTR_SERVICE_NAME]: 'ts-test-otel-metric-tags-worker',
   });
   const otel = new opentelemetry.NodeSDK({ resource: staticResource, traceExporter });
   let env: TestWorkflowEnvironment | undefined;

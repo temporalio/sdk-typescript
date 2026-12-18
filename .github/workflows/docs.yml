@@ -7,7 +7,7 @@ on:
         required: true
         type: string
         description: |
-          Whether to publish the docs. Set to either 'prod' or 'draft', or leave unset to skip publishing.
+          Whether to publish a preview of the docs. Set to 'draft', or leave unset to skip publishing.
     secrets:
       ALGOLIA_API_KEY:
         required: false
@@ -52,20 +52,8 @@ jobs:
         env:
           ALGOLIA_API_KEY: ${{ secrets.ALGOLIA_API_KEY }}
 
-      - name: Publish production docs
-        if: ${{ inputs.publish_target == 'prod' }}
-        env:
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-        run: |
-          pnpm dlx vercel deploy packages/docs/build \
-            -t "$VERCEL_TOKEN" \
-            --yes \
-            --prod
-
       - name: Publish preview docs
-        if: ${{ inputs.publish_target && inputs.publish_target != 'prod' && github.event.pull_request.user.login != 'dependabot[bot]' }}
+        if: ${{ inputs.publish_target == 'draft' && github.event.pull_request.user.login != 'dependabot[bot]' }}
         env:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}

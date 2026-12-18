@@ -45,12 +45,7 @@ import {
   loadWorkflowRunOperationToken,
   OperationTokenType,
 } from './token';
-import {
-  getClient,
-  getHandlerContext,
-  type TemporalCancelOperationContext,
-  type TemporalStartOperationContext,
-} from './context';
+import { getClient, getHandlerContext } from './context';
 import { pushResponseLink, requestLinksToTemporalLinks } from './operation-links';
 
 declare const isNexusWorkflowHandle: unique symbol;
@@ -230,11 +225,11 @@ type AsyncOperationStartReservation = <T>(fn: () => Promise<T>) => Promise<T>;
  * Reservation for handles whose Nexus Operation is already backed by an async operation — namely the
  * Workflow run that produced the handle, as returned by the standalone {@link startWorkflow} helper.
  * That run has already consumed the invocation's single slot, so starting an Update-backed operation
- * from such a handle is a caller error and is rejected rather than passed through.
+ * from such a handle is a mistake in the handler code and is rejected rather than passed through.
  */
 const alreadyBackedReservation: AsyncOperationStartReservation = () => {
   throw new nexus.HandlerError(
-    nexus.HandlerErrorType.BAD_REQUEST,
+    nexus.HandlerErrorType.INTERNAL,
     'Only one async operation can be started per operation handler invocation, and the Workflow run this handle refers to already backs it. Use TemporalNexusClient.client for additional Workflow interactions'
   );
 };
@@ -423,7 +418,7 @@ export type ActivityOptionsFor<T, N extends ActivityName<T>> = Replace<
  * @experimental Nexus support in Temporal SDK is experimental.
  */
 async function startActivity<R>(
-  ctx: TemporalStartOperationContext,
+  ctx: nexus.StartOperationContext,
   activity: string,
   activityOptions: ActivityOptions
 ): Promise<ActivityHandle<R>> {
@@ -476,9 +471,9 @@ async function startActivity<R>(
 }
 
 /**
- * Module-private brand and payload key for {@link TemporalOperationResult}.
+ * Brand and payload key shared by loaded copies of {@link TemporalOperationResult}.
  */
-const operationResult: unique symbol = Symbol('temporal_nexus_TemporalOperationResult');
+const operationResult: unique symbol = Symbol.for('__temporal_nexus_operation_result__');
 
 /**
  * A result produced by a {@link TemporalOperationHandler}. Construct via
@@ -584,7 +579,7 @@ export interface TemporalNexusClient {
    *
    * The signal carries the operation's request ID so a retried Nexus task does not deliver it twice. Only one signal
    * may be sent per invocation in total through this method and {@link getWorkflowHandle}'s `signal()`; a second one
-   * throws a `BAD_REQUEST` handler error unless an earlier one already failed. Signals sent through {@link client} are
+   * throws an error unless an earlier one already failed. Signals sent through {@link client} are
    * not limited or deduplicated.
    *
    * @experimental Temporal Operation handlers are experimental.
@@ -635,7 +630,7 @@ class TemporalNexusClientImpl implements TemporalNexusClient {
   // second signal could be dropped as a duplicate, so only one is allowed per invocation.
   private signalSent = false;
 
-  constructor(private readonly startOperationContext: TemporalStartOperationContext) {}
+  constructor(private readonly startOperationContext: nexus.StartOperationContext) {}
 
   /**
    * Reserves the single async-backing-operation slot for this invocation, runs `fn`, and releases the
@@ -647,7 +642,7 @@ class TemporalNexusClientImpl implements TemporalNexusClient {
   private readonly withAsyncOperationStartReservation = async <T>(fn: () => Promise<T>): Promise<T> => {
     if (this.asyncOperationStarted) {
       throw new nexus.HandlerError(
-        'BAD_REQUEST',
+        'INTERNAL',
         'Only one async operation can be started per operation handler invocation. Use TemporalNexusClient.client for additional workflow interactions'
       );
     }
@@ -667,7 +662,7 @@ class TemporalNexusClientImpl implements TemporalNexusClient {
   private readonly withSignalReservation: SignalReservation = async (fn) => {
     if (this.signalSent) {
       throw new nexus.HandlerError(
-        'BAD_REQUEST',
+        'INTERNAL',
         'Only one signal can be sent per operation handler invocation. Use TemporalNexusClient.client for additional signals'
       );
     }
@@ -864,14 +859,15 @@ async function updateWorkflowOperation<Ret, Args extends any[]>(
 
 /**
  * A handler function for the {@link TemporalOperationHandler} constructor.
+ * Return the output directly to complete the operation synchronously, or return an explicit
+ * {@link TemporalOperationResult}. Use {@link operationInfo} to access invocation metadata.
  *
  * @experimental Temporal Operation handlers are experimental.
  */
 export type TemporalOperationStartHandler<I, O> = (
-  ctx: TemporalStartOperationContext,
   client: TemporalNexusClient,
   input: I
-) => Promise<TemporalOperationResult<O>>;
+) => Promise<O | TemporalOperationResult<O>>;
 
 /**
  * Options passed to a {@link TemporalOperationHandlerOptions.cancelWorkflowRun} handler describing
@@ -936,7 +932,7 @@ export interface TemporalOperationHandlerOptions {
   /**
    * Handler invoked to cancel a workflow-run-backed operation. Defaults to canceling the workflow.
    */
-  cancelWorkflowRun?: (ctx: TemporalCancelOperationContext, options: CancelWorkflowRunOptions) => Promise<void>;
+  cancelWorkflowRun?: (options: CancelWorkflowRunOptions) => Promise<void>;
 
   /**
    * Handler invoked to cancel an UpdateWorkflow-backed operation.
@@ -944,8 +940,8 @@ export interface TemporalOperationHandlerOptions {
    * There is no meaningful default behavior for canceling a Workflow Update, so if this is not
    * provided, canceling such an operation fails with a `NOT_IMPLEMENTED` Nexus handler error.
    */
-  cancelWorkflowUpdate?: (ctx: TemporalCancelOperationContext, options: CancelWorkflowUpdateOptions) => Promise<void>;
-  cancelActivity?: (ctx: TemporalCancelOperationContext, options: CancelActivityOptions) => Promise<void>;
+  cancelWorkflowUpdate?: (options: CancelWorkflowUpdateOptions) => Promise<void>;
+  cancelActivity?: (options: CancelActivityOptions) => Promise<void>;
 }
 
 /**
@@ -967,11 +963,15 @@ export class TemporalOperationHandler<I, O> implements nexus.OperationHandler<I,
   }
 
   async start(ctx: nexus.StartOperationContext, input: I): Promise<nexus.HandlerStartOperationResult<O>> {
-    const result = await this.startHandler(ctx, new TemporalNexusClientImpl(ctx), input);
-    return result[operationResult];
+    const result = await this.startHandler(new TemporalNexusClientImpl(ctx), input);
+    const isWrapped = typeof result === 'object' && result !== null && operationResult in result;
+    if (isWrapped) {
+      return result[operationResult];
+    }
+    return nexus.HandlerStartOperationResult.sync(result);
   }
 
-  async cancel(ctx: nexus.CancelOperationContext, token: string): Promise<void> {
+  async cancel(_ctx: nexus.CancelOperationContext, token: string): Promise<void> {
     let opToken;
     try {
       opToken = loadOperationToken(token);
@@ -988,7 +988,7 @@ export class TemporalOperationHandler<I, O> implements nexus.OperationHandler<I,
             cause: err,
           });
         }
-        await this.cancelWorkflowRunHandler(ctx, { workflowId: opToken.wid });
+        await this.cancelWorkflowRunHandler({ workflowId: opToken.wid });
         return;
       case OperationTokenType.ACTIVITY:
         try {
@@ -998,7 +998,7 @@ export class TemporalOperationHandler<I, O> implements nexus.OperationHandler<I,
             cause: err,
           });
         }
-        await this.cancelActivityHandler(ctx, { activityId: opToken.aid, runId: opToken.rid });
+        await this.cancelActivityHandler({ activityId: opToken.aid, runId: opToken.rid });
         return;
       case OperationTokenType.UPDATE_WORKFLOW:
         try {
@@ -1008,7 +1008,7 @@ export class TemporalOperationHandler<I, O> implements nexus.OperationHandler<I,
             cause: err,
           });
         }
-        await this.cancelWorkflowUpdateHandler(ctx, {
+        await this.cancelWorkflowUpdateHandler({
           workflowId: opToken.wid,
           runId: opToken.rid ?? '',
           updateId: opToken.uid,
@@ -1023,22 +1023,16 @@ export class TemporalOperationHandler<I, O> implements nexus.OperationHandler<I,
   }
 }
 
-async function defaultCancelWorkflowRun(_ctx: TemporalCancelOperationContext, options: CancelWorkflowRunOptions) {
+async function defaultCancelWorkflowRun(options: CancelWorkflowRunOptions) {
   await getClient().workflow.getHandle(options.workflowId).cancel();
 }
 
-async function defaultCancelWorkflowUpdate(
-  _ctx: TemporalCancelOperationContext,
-  _options: CancelWorkflowUpdateOptions
-): Promise<never> {
+async function defaultCancelWorkflowUpdate(): Promise<never> {
   // There is no default way to cancel a Workflow Update; users must supply a cancelWorkflowUpdate
   // handler if their operation needs to support cancellation.
   throw new nexus.HandlerError(nexus.HandlerErrorType.NOT_IMPLEMENTED, 'cannot cancel an UpdateWorkflow operation');
 }
 
-async function defaultCancelActivity(
-  _ctx: TemporalCancelOperationContext,
-  { activityId, runId }: CancelActivityOptions
-) {
+async function defaultCancelActivity({ activityId, runId }: CancelActivityOptions) {
   await getClient().activity.getHandle(activityId, runId).cancel(`Nexus Operation cancellation requested`);
 }

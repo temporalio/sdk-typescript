@@ -105,9 +105,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # FIXME: Node 26 OOMs in Verdaccio while publishing the debug @temporalio/core-bridge
-        # tarball. JSON.stringify of the base64 attachment dies with "Zone Allocation failed".
-        node: [22, 24] # Min and max officially supported Node versions
+        node: [22, 26] # Min and max officially supported Node versions
         platform: [linux-x64, linux-arm, macos-x64, macos-arm, windows-x64]
         include:
           - platform: linux-x64
@@ -198,14 +196,3 @@ jobs:
         with:
           name: end-to-end-tests-${{ matrix.platform }}-${{ matrix.node }}-logs
           path: ${{ runner.temp }}/e2e-results
-
-  docs:
-    name: Build Docs
-    uses: ./.github/workflows/docs.yml
-    with:
-      publish_target: prod
-    secrets:
-      ALGOLIA_API_KEY: ${{ secrets.ALGOLIA_API_KEY }}
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}

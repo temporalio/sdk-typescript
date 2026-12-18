@@ -46,16 +46,36 @@ export interface StorageDriverActivityInfo {
 }
 
 /**
- * Identity of the workflow or activity that produced the payloads being stored.
+ * Nexus operation identity information passed to a storage driver. It carries no namespace: the
+ * caller and the handler of an operation can be in different namespaces.
  *
  * @experimental
  */
-export type StorageDriverTargetInfo = StorageDriverWorkflowInfo | StorageDriverActivityInfo;
+export interface StorageDriverNexusInfo {
+  readonly kind: 'nexus';
+  /**
+   * The Nexus endpoint name, if available. A handler is not always told the endpoint, for example
+   * on a server before 1.30.0.
+   */
+  readonly endpoint?: string;
+  /** The Nexus service name, if available. */
+  readonly service?: string;
+  /** The Nexus operation name, if available. */
+  readonly operation?: string;
+}
 
 /**
- * Bounds how many external storage operations all drivers managed by a single ExternalStorage
- * instance may have in flight at once. This limit is cooperative which means driver
- * implementations must use the provided context.limiter to acquire permits for each operation.
+ * Identity of the workflow, activity or Nexus operation that the payloads being stored belong to.
+ * More kinds may be added, so handle a target of an unknown kind.
+ *
+ * @experimental
+ */
+export type StorageDriverTargetInfo = StorageDriverWorkflowInfo | StorageDriverActivityInfo | StorageDriverNexusInfo;
+
+/**
+ * Bounds how many external storage operations all drivers used by a single client or worker may
+ * have in flight at once. This limit is cooperative which means driver implementations must use
+ * the provided context.limiter to acquire permits for each operation.
  *
  * This limit can be configured via {@link ExternalStorageConcurrency.maxDriverOperations}.
  *
@@ -78,11 +98,11 @@ export interface StorageDriverLimiter<Item> {
 export interface StorageDriverStoreContext {
   /** Aborts the in-flight operation; siblings are cancelled on first error. */
   abortSignal?: AbortSignal;
-  /** Identity of the workflow / activity that produced the payloads. */
+  /** Identity of the workflow, activity or Nexus operation that the payloads belong to. */
   target?: StorageDriverTargetInfo;
   /**
    * Namespace of the client or worker performing the operation, or undefined when unknown.
-   * Drivers should prefer the target's namespace when a target is present.
+   * Drivers should prefer the target's namespace when the target has one.
    */
   namespace?: string;
   /** Drivers should wrap each store request in {@link StorageDriverLimiter.permit}. */
@@ -97,11 +117,11 @@ export interface StorageDriverStoreContext {
 export interface StorageDriverSelectContext {
   /** Aborts the in-flight operation; siblings are cancelled on first error. */
   abortSignal?: AbortSignal;
-  /** Identity of the workflow / activity that produced the payloads. */
+  /** Identity of the workflow, activity or Nexus operation that the payloads belong to. */
   target?: StorageDriverTargetInfo;
   /**
    * Namespace of the client or worker performing the operation, or undefined when unknown.
-   * Drivers should prefer the target's namespace when a target is present.
+   * Drivers should prefer the target's namespace when the target has one.
    */
   namespace?: string;
 }
@@ -161,20 +181,18 @@ const DEFAULT_MAX_OPERATIONS_PER_MESSAGE = 8;
  */
 export interface ExternalStorageConcurrency {
   /**
-   * Maximum requests in flight at once across every driver registered on this
-   * {@link ExternalStorage} instance.
+   * Maximum requests in flight at once across every driver used by a single client or worker.
    *
    * Enforced through the {@link StorageDriverLimiter} handed to each driver.
    *
-   * Share one instance between workers and clients for a single process-wide budget, or give each
-   * its own instance for independent budgets. Defaults to 64.
+   * Each client and each worker gets its own limit of this size. Defaults to 64.
    */
   maxDriverOperations?: number;
   /**
    * Maximum requests in flight at once on behalf of a single message (e.g. a workflow task
    * activation, an activity task, a client request, or a nexus operation).
    *
-   * Every message gets its own budget of this size. This caps what any one message can take of
+   * Every message gets its own limit of this size. This caps what any one message can take of
    * the shared {@link maxDriverOperations} pool and keeps a message carrying many large payloads
    * from starving the others. Defaults to 8.
    */

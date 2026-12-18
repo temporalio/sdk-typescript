@@ -121,7 +121,7 @@ export interface ScheduleOptions<A extends ScheduleOptionsAction = ScheduleOptio
     remainingActions?: number;
 
     /**
-     * Trigger one Action immediately on create.
+     * Trigger one Action immediately on create, using the Schedule's Overlap Policy.
      *
      * @default false
      */

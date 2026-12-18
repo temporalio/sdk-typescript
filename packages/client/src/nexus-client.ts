@@ -14,11 +14,14 @@ import {
 } from '@temporalio/common/internal/internal-workflow';
 import {
   decodeFromPayloadsAtIndex,
+  decodeExternalStorageReferences,
   decodeOptionalFailureToOptionalError,
   decodeOptionalSinglePayload,
+  encodeExternalStorageReferences,
   encodeToPayload,
   externalStorageRetrieveVisitOptions,
   externalStorageStoreVisitOptions,
+  nexusStorageTarget,
   visit,
   walkDescribeNexusOperationExecutionResponse,
   walkListNexusOperationExecutionsResponse,
@@ -206,7 +209,6 @@ export class NexusClient extends BaseClient {
       ...defaultNexusClientOptions(),
       ...filterNullAndUndefined(options ?? {}),
       loadedDataConverter: this.dataConverter,
-      payloadCache: this.payloadCache,
     };
     this.interceptors = this.options.interceptors;
   }
@@ -444,6 +446,10 @@ export class NexusClient extends BaseClient {
           },
         }))
       ),
+      // Without this, USE_EXISTING silently drops the callbacks.
+      onConflictOptions: input.completionCallbacks?.length
+        ? { attachRequestId: true, attachCompletionCallbacks: true }
+        : undefined,
     };
     let res: temporal.api.workflowservice.v1.IStartNexusOperationExecutionResponse;
     try {
@@ -455,9 +461,17 @@ export class NexusClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            initialTarget: nexusStorageTarget(context),
             payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
           })
         );
+        await encodeExternalStorageReferences(req, walkStartNexusOperationExecutionRequest, this.dataConverter, {
+          initialContext: context,
+          // User metadata carries no operation context.
+          deriveContext: (_message, typeName, current) =>
+            typeName === 'temporal.api.sdk.v1.UserMetadata' ? undefined : current,
+        });
       }
       res = await this.connection.workflowService.startNexusOperationExecution(req);
     } catch (err: unknown) {
@@ -554,12 +568,16 @@ export class NexusClient extends BaseClient {
       let res: temporal.api.workflowservice.v1.IPollNexusOperationExecutionResponse;
       try {
         res = await this.connection.workflowService.pollNexusOperationExecution(req);
+        await decodeExternalStorageReferences(res, walkPollNexusOperationExecutionResponse, this.dataConverter, {
+          initialContext: nexusSerializationContextFromProto(res.propagatedNexusSerializationContext) ?? startContext,
+        });
         await visit(
           res,
           walkPollNexusOperationExecutionResponse,
           externalStorageRetrieveVisitOptions({
             externalStorage: this.dataConverter.externalStorage,
             payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
           })
         );
       } catch (err: unknown) {
@@ -591,12 +609,27 @@ export class NexusClient extends BaseClient {
     let res: temporal.api.workflowservice.v1.IDescribeNexusOperationExecutionResponse;
     try {
       res = await this.connection.workflowService.describeNexusOperationExecution(req);
+      await decodeExternalStorageReferences(res, walkDescribeNexusOperationExecutionResponse, this.dataConverter, {
+        // Failures use the operation's context; user metadata carries none.
+        deriveContext: (message, typeName, current) => {
+          if (typeName === 'temporal.api.sdk.v1.UserMetadata') return undefined;
+          if (typeName !== 'temporal.api.nexus.v1.NexusOperationExecutionInfo') return current;
+          const info = message as temporal.api.nexus.v1.INexusOperationExecutionInfo;
+          return {
+            type: 'nexus',
+            endpoint: info.endpoint ?? '',
+            service: info.service ?? '',
+            operation: info.operation ?? '',
+          };
+        },
+      });
       await visit(
         res,
         walkDescribeNexusOperationExecutionResponse,
         externalStorageRetrieveVisitOptions({
           externalStorage: this.dataConverter.externalStorage,
           payloadCache: this.payloadCache,
+          driverOperationLimit: this.driverOperationLimit,
         })
       );
     } catch (err: unknown) {
@@ -651,12 +684,14 @@ export class NexusClient extends BaseClient {
           pageSize: input.pageSize,
           nextPageToken,
         });
+        await decodeExternalStorageReferences(response, walkListNexusOperationExecutionsResponse, this.dataConverter);
         await visit(
           response,
           walkListNexusOperationExecutionsResponse,
           externalStorageRetrieveVisitOptions({
             externalStorage: this.dataConverter.externalStorage,
             payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
           })
         );
       } catch (err: unknown) {

@@ -1,6 +1,6 @@
 {
   "name": "@temporalio/external-storage-gcs",
-  "version": "1.27.0",
+  "version": "1.28.0",
   "description": "Google Cloud Storage external storage driver for the Temporal TypeScript SDK",
   "main": "lib/index.js",
   "types": "./lib/index.d.ts",
@@ -16,7 +16,7 @@
   "license": "MIT",
   "scripts": {
     "build": "tsc --build",
-    "test": "tsx ../../scripts/ava-ci.ts ./lib/__tests__/test-*.js"
+    "test": "ava-ci ./lib/__tests__/test-*.js"
   },
   "ava": {
     "timeout": "60s"
@@ -46,6 +46,9 @@
     "directory": "contrib/external-storage-gcs"
   },
   "homepage": "https://github.com/temporalio/sdk-typescript/tree/main/contrib/external-storage-gcs",
+  "publishConfig": {
+    "access": "public"
+  },
   "files": [
     "src",
     "lib",

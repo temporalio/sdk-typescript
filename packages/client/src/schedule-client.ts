@@ -10,6 +10,8 @@ import {
   SymbolBasedInstanceOfError,
 } from '@temporalio/common/internal/internal-workflow';
 import {
+  decodeExternalStorageReferences,
+  encodeExternalStorageReferences,
   encodeMapToPayloads,
   externalStorageRetrieveVisitOptions,
   externalStorageStoreVisitOptions,
@@ -56,7 +58,7 @@ import {
 } from './schedule-helpers';
 import type { BaseClientOptions, LoadedWithDefaults, WithDefaults } from './base-client';
 import { BaseClient, defaultBaseClientOptions } from './base-client';
-import { rethrowKnownErrorTypes } from './helpers';
+import { rethrowKnownErrorTypes, workflowContextDeriver } from './helpers';
 
 /**
  * Handle to a single Schedule
@@ -184,7 +186,6 @@ export class ScheduleClient extends BaseClient {
       ...defaultScheduleClientOptions(),
       ...filterNullAndUndefined(options ?? {}),
       loadedDataConverter: this.dataConverter,
-      payloadCache: this.payloadCache,
     };
   }
 
@@ -251,7 +252,7 @@ export class ScheduleClient extends BaseClient {
           : undefined,
       initialPatch: {
         triggerImmediately: opts.state?.triggerImmediately
-          ? { overlapPolicy: temporal.api.enums.v1.ScheduleOverlapPolicy.SCHEDULE_OVERLAP_POLICY_ALLOW_ALL }
+          ? { overlapPolicy: encodeScheduleOverlapPolicy(opts.policies?.overlap) }
           : undefined,
         backfillRequest: opts.state?.backfill
           ? opts.state.backfill.map((x) => ({
@@ -272,6 +273,7 @@ export class ScheduleClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
@@ -281,6 +283,9 @@ export class ScheduleClient extends BaseClient {
             payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(req, walkCreateScheduleRequest, this.dataConverter, {
+          deriveContext: workflowContextDeriver(this.options.namespace),
+        });
       }
       const res = await this.workflowService.createSchedule(req);
       return { conflictToken: res.conflictToken };
@@ -303,12 +308,17 @@ export class ScheduleClient extends BaseClient {
         namespace: this.options.namespace,
         scheduleId,
       });
+      await decodeExternalStorageReferences(response, walkDescribeScheduleResponse, this.dataConverter, {
+        // The schedule's workflow action is decoded with that workflow's context.
+        deriveContext: workflowContextDeriver(this.options.namespace),
+      });
       await visit(
         response,
         walkDescribeScheduleResponse,
         externalStorageRetrieveVisitOptions({
           externalStorage: this.dataConverter.externalStorage,
           payloadCache: this.payloadCache,
+          driverOperationLimit: this.driverOperationLimit,
         })
       );
       return response;
@@ -353,6 +363,7 @@ export class ScheduleClient extends BaseClient {
           externalStorageStoreVisitOptions({
             externalStorage,
             namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
@@ -362,6 +373,9 @@ export class ScheduleClient extends BaseClient {
             payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(req, walkUpdateScheduleRequest, this.dataConverter, {
+          deriveContext: workflowContextDeriver(this.options.namespace),
+        });
       }
       return await this.workflowService.updateSchedule(req);
     } catch (err: any) {
@@ -433,12 +447,14 @@ export class ScheduleClient extends BaseClient {
           maximumPageSize: options?.pageSize,
           query: options?.query,
         });
+        await decodeExternalStorageReferences(response, walkListSchedulesResponse, this.dataConverter);
         await visit(
           response,
           walkListSchedulesResponse,
           externalStorageRetrieveVisitOptions({
             externalStorage: this.dataConverter.externalStorage,
             payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
           })
         );
       } catch (e) {

@@ -4,6 +4,7 @@ import {
   Client,
   createCompletionCallback,
   NexusOperationFailureError,
+  NexusOperationIdConflictPolicy,
   type NexusClientInterceptor,
   type StartNexusOperationInput,
 } from '@temporalio/client';
@@ -120,6 +121,11 @@ function startsWorkflow<O>(workflowFn: (input: string) => Promise<O>) {
   );
 }
 
+function requireSourceContext<T>(sourceContext: T | undefined): T {
+  if (sourceContext == null) throw new Error('expected source context');
+  return sourceContext;
+}
+
 function makeHandlers() {
   // Keyed by label so redelivered callbacks don't count twice
   const requests = new Map<string, OnCompleteRequest<unknown, CallbackContext>>();
@@ -135,7 +141,7 @@ function makeHandlers() {
       }),
       nexus.serviceHandler(notificationService, {
         async onComplete(_ctx, input) {
-          requests.set(input.sourceContext.label, input);
+          requests.set(requireSourceContext(input.sourceContext).label, input);
           return {};
         },
       }),
@@ -147,7 +153,7 @@ function makeRawHandler() {
   const requests = new Map<string, OnCompleteRequest<RawValue, CallbackContext>>();
   const handler = nexus.serviceHandler(rawNotificationService, {
     async onComplete(_ctx, input) {
-      requests.set(input.sourceContext.label, input);
+      requests.set(requireSourceContext(input.sourceContext).label, input);
       return {};
     },
   });
@@ -279,6 +285,56 @@ for (const outcome of ['cancel', 'terminate'] as const) {
   });
 }
 
+test('USE_EXISTING attaches completion callbacks to the running operation', async (t) => {
+  const { createWorker, registerNexusEndpoint } = helpers(t);
+  const { endpointName } = await registerNexusEndpoint();
+  const { requests, handlers } = makeHandlers();
+  const worker = await createWorker({ nexusServices: handlers });
+  const workflowId = `use-existing-${randomUUID()}`;
+  const id = 'op-' + randomUUID();
+
+  await worker.runUntil(async () => {
+    const client = t.context.env.client;
+    const svc = client.nexus.createServiceClient({ endpoint: endpointName, service: testService });
+    const start = (label: string) =>
+      svc.startOperation(testService.operations.blocking, workflowId, {
+        id,
+        idConflictPolicy: NexusOperationIdConflictPolicy.USE_EXISTING,
+        scheduleToCloseTimeout: '30s',
+        completionCallbacks: [
+          createCompletionCallback({
+            service: notificationService,
+            operation: notificationService.operations.onComplete,
+            taskQueue: worker.options.taskQueue,
+            sourceContext: { label },
+          }),
+        ],
+      });
+    const first = await start('first');
+    const second = await start('second');
+    t.is(second.runId, first.runId);
+
+    await waitUntil(
+      () =>
+        client.workflow
+          .getHandle(workflowId)
+          .describe()
+          .then(
+            () => true,
+            () => false
+          ),
+      10_000
+    );
+    await first.cancel('callback test cancel');
+    await t.throwsAsync(first.result(), { instanceOf: NexusOperationFailureError });
+
+    await waitUntil(async () => requests.size === 2, 10_000);
+    for (const label of ['first', 'second']) {
+      t.true(requests.get(label)?.result.value instanceof CancelledFailure);
+    }
+  });
+});
+
 test('multiple completion callbacks are passed to interceptors and delivered', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
@@ -350,11 +406,12 @@ test('on-complete operation can start an activity', async (t) => {
       OnCompleteRequest<{ value: string }, CallbackContext>,
       OnCompleteResponse
     >({
-      async start(_ctx, client, input) {
+      async start(client, input) {
         if (input.result.tag !== 'success') throw new Error('expected a successful result');
+        const sourceContext = requireSourceContext(input.sourceContext);
         return await client.typedActivity<typeof activities>().startActivity('recordCompletionActivity', {
-          id: `on-complete-${input.sourceContext.label}`,
-          args: [input.sourceContext.label, input.result.value],
+          id: `on-complete-${sourceContext.label}`,
+          args: [sourceContext.label, input.result.value],
           scheduleToCloseTimeout: '10s',
         });
       },
@@ -400,10 +457,10 @@ test('on-complete operation can start a workflow linked to the callback', async 
       OnCompleteRequest<{ value: string }, CallbackContext>,
       OnCompleteResponse
     >({
-      async start(_ctx, client, input) {
+      async start(client, input) {
         if (input.result.tag !== 'success') throw new Error('expected a successful result');
         return await client.startWorkflow(recordCompletion, {
-          workflowId: `on-complete-${input.sourceContext.label}`,
+          workflowId: `on-complete-${requireSourceContext(input.sourceContext).label}`,
           args: [input.result.value],
         });
       },
@@ -556,7 +613,7 @@ test('completion callback applies source context TypeInfo', async (t) => {
   const sourceContexts: number[] = [];
   const typedHandler = nexus.serviceHandler(typedNotificationService, {
     async onComplete(_ctx, input) {
-      sourceContexts.push(input.sourceContext);
+      sourceContexts.push(requireSourceContext(input.sourceContext));
       return {};
     },
   });

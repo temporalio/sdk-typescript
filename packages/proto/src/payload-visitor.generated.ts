@@ -1842,6 +1842,8 @@ export function walkPayloadsInMessage<Ctx>(root: object, env: WalkEnv<Ctx>, cont
       return [];
     case 'coresdk.common.ExternalStorageMetrics':
       return [];
+    case 'coresdk.common.LocalActivityOrigin':
+      return [];
     case 'coresdk.common.NamespacedWorkflowExecution':
       return [];
     case 'coresdk.common.WorkerDeploymentVersion':
@@ -2110,6 +2112,8 @@ export function walkPayloadsInMessage<Ctx>(root: object, env: WalkEnv<Ctx>, cont
       return [];
     case 'temporal.api.workflowservice.v1.PollWorkflowTaskQueueRequest':
       return [];
+    case 'temporal.api.workflowservice.v1.PollWorkflowTaskQueueRequest.Capabilities':
+      return [];
     case 'temporal.api.workflowservice.v1.RecordActivityTaskHeartbeatByIdResponse':
       return [];
     case 'temporal.api.workflowservice.v1.RecordActivityTaskHeartbeatResponse':
@@ -2191,6 +2195,8 @@ export function walkPayloadsInMessage<Ctx>(root: object, env: WalkEnv<Ctx>, cont
     case 'temporal.api.workflowservice.v1.StartBatchOperationResponse':
       return [];
     case 'temporal.api.workflowservice.v1.StartNexusOperationExecutionResponse':
+      return [];
+    case 'temporal.api.workflowservice.v1.StartWorkflowExecutionRequest.Capabilities':
       return [];
     case 'temporal.api.workflowservice.v1.StopBatchOperationRequest':
       return [];
@@ -2396,14 +2402,16 @@ function walk_coresdk_activity_task_Start<Ctx>(
 ): void {
   const ctx = env.deriveContext ? env.deriveContext(o, 'coresdk.activity_task.Start', context) : context;
   {
-    const m = o.headerFields;
-    if (m)
-      for (const [k, v] of Object.entries(m))
-        pending.push(
-          env.transformPayload(v, ctx).then((r) => {
-            m[k] = r;
-          })
-        );
+    if (!env.skipHeaders) {
+      const m = o.headerFields;
+      if (m)
+        for (const [k, v] of Object.entries(m))
+          pending.push(
+            env.transformPayload(v, ctx).then((r) => {
+              m[k] = r;
+            })
+          );
+    }
   }
   {
     const a = o.input;

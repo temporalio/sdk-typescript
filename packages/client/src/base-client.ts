@@ -1,9 +1,16 @@
 import os from 'node:os';
 import type * as _grpc from '@grpc/grpc-js'; // For JSDoc only
-import type { DataConverter, LoadedDataConverter, PayloadCache } from '@temporalio/common';
-import { isLoadedDataConverter, loadDataConverter } from '@temporalio/common/internal/internal-non-workflow';
+import { type DataConverter, type LoadedDataConverter, type PayloadCache, noopMetricMeter } from '@temporalio/common';
+import {
+  isLoadedDataConverter,
+  loadDataConverter,
+  newDriverOperationLimit,
+  type ConcurrencyLimit,
+  type NamespacedPayloadCache,
+  withPayloadCacheMetrics,
+} from '@temporalio/common/internal/internal-non-workflow';
 import { Connection } from './connection';
-import type { ConnectionLike, Metadata } from './types';
+import { type ConnectionLike, type InternalConnectionLike, InternalConnectionLikeSymbol, type Metadata } from './types';
 
 export interface BaseClientOptions {
   /**
@@ -44,13 +51,11 @@ export interface BaseClientOptions {
 }
 
 export type WithDefaults<Options extends BaseClientOptions> = //
-  Required<Omit<Options, 'connection' | 'payloadCache'>> & Pick<Options, 'connection'>;
+  Required<Omit<Options, 'connection'>> & Pick<Options, 'connection'>;
 
 export type LoadedWithDefaults<Options extends BaseClientOptions> = //
   WithDefaults<Options> & {
     loadedDataConverter: LoadedDataConverter;
-    /** Payload cache used by this client, or `false` when payload caching is disabled. */
-    payloadCache: PayloadCache | false;
   };
 
 export function defaultBaseClientOptions(): WithDefaults<BaseClientOptions> {
@@ -58,6 +63,7 @@ export function defaultBaseClientOptions(): WithDefaults<BaseClientOptions> {
     dataConverter: {},
     identity: `${process.pid}@${os.hostname()}`,
     namespace: 'default',
+    payloadCache: false,
   };
 }
 
@@ -71,13 +77,30 @@ export class BaseClient {
   public readonly connection: ConnectionLike;
 
   private readonly loadedDataConverter: LoadedDataConverter;
-  protected readonly payloadCache: PayloadCache | false;
+
+  /**
+   * Payload cache from this client's options wrapped with its metrics and paired with its namespace, or `false` when
+   * payload caching is disabled.
+   */
+  protected readonly payloadCache: NamespacedPayloadCache | false;
+
+  /** Limits the external storage operations this client's drivers run at once. */
+  protected readonly driverOperationLimit: ConcurrencyLimit;
 
   protected constructor(options?: BaseClientOptions) {
     this.connection = options?.connection ?? Connection.lazy();
     const dataConverter = options?.dataConverter ?? {};
     this.loadedDataConverter = isLoadedDataConverter(dataConverter) ? dataConverter : loadDataConverter(dataConverter);
-    this.payloadCache = options?.payloadCache ?? false;
+    const metricMeter =
+      (this.connection as InternalConnectionLike)[InternalConnectionLikeSymbol]?.metricMeter ?? noopMetricMeter;
+    const namespace = options?.namespace ?? 'default';
+    this.payloadCache = options?.payloadCache
+      ? {
+          cache: withPayloadCacheMetrics(options.payloadCache, metricMeter.withTags({ namespace })),
+          namespace,
+        }
+      : false;
+    this.driverOperationLimit = newDriverOperationLimit(this.loadedDataConverter.externalStorage);
   }
 
   /**

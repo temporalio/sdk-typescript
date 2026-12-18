@@ -2,7 +2,7 @@
   <img src="https://assets.temporal.io/w/ts.png" alt="Temporal TypeScript SDK" />
 </p>
 
-![Node 20 | 22 | 24](https://img.shields.io/badge/node-20%20|%2022%20|%2024-blue.svg?style=for-the-badge)
+![Node 22 | 24 | 26](https://img.shields.io/badge/node-22%20|%2024%20|%2026-blue.svg?style=for-the-badge)
 [![MIT](https://img.shields.io/github/license/temporalio/sdk-typescript.svg?style=for-the-badge)](LICENSE)
 [![NPM](https://img.shields.io/npm/v/@temporalio/client?style=for-the-badge)](https://www.npmjs.com/search?q=author%3Atemporal-sdk-team)
 
@@ -59,7 +59,7 @@ TypeScript 5.7 is the minimum supported compiler version for consuming the SDK, 
 
 ### Node.js
 
-The Temporal TypeScript SDK is officially supported on Node 20, 22, and 24.
+The Temporal TypeScript SDK is officially supported on Node 22, 24, and 26.
 
 In line with [Node.js' release policy](https://nodejs.org/en/about/previous-releases#nodejs-releases),
 we recommend that production applications only use Node's Active LTS or Maintenance LTS releases.
@@ -98,7 +98,7 @@ Refer to our [contributing guide](CONTRIBUTING.md) for contribution expectations
 
 ### Environment setup
 
-The Temporal TypeScript SDK is officially supported on Node 20, 22, or 24.
+The Temporal TypeScript SDK is officially supported on Node 22, 24, or 26.
 However, we recommend using the [Active LTS](https://nodejs.org/en/about/previous-releases#nodejs-releases)
 for SDK development. For easier testing during development, you may want to use
 a version manager, such as [fnm](https://github.com/Schniz/fnm) or [nvm](https://github.com/nvm-sh/nvm/blob/master/README.md).
@@ -146,7 +146,7 @@ pnpm clean
 pnpm install --frozen-lockfile
 ```
 
-If `pnpm install` fails in `@temporalio/core-bridge` on the command `pnpm tsx ./scripts/build.ts`, you may
+If `pnpm install` fails in `@temporalio/core-bridge` on the command `node ./scripts/build.mts`, you may
 need to do `rustup update`.
 
 To update to the latest version of the Core SDK and import its changelog entries, run `pnpm update-core`
@@ -284,8 +284,6 @@ This monorepo contains the following packages:
 | [`packages/nyc-test-coverage/`](packages/nyc-test-coverage/)                       | [`@temporalio/nyc-test-coverage`](https://www.npmjs.com/package/@temporalio/nyc-test-coverage)                         |
 | [`packages/plugin/`](packages/plugin/)                                             | [`@temporalio/plugin`](https://www.npmjs.com/package/@temporalio/plugin)                                               |
 | [`packages/nexus/`](packages/nexus/)                                               | [`@temporalio/nexus`](https://www.npmjs.com/package/@temporalio/nexus)                                                 |
-| [`contrib/ai-sdk/`](contrib/ai-sdk/)                                               | [`@temporalio/ai-sdk`](https://www.npmjs.com/package/@temporalio/ai-sdk) (compatibility wrapper)                       |
-| [`contrib/google-adk-agents/`](contrib/google-adk-agents/)                         | [`@temporalio/google-adk-agents`](https://www.npmjs.com/package/@temporalio/google-adk-agents) (compatibility wrapper) |
 | [`contrib/interceptors-opentelemetry/`](contrib/interceptors-opentelemetry/)       | [`@temporalio/interceptors-opentelemetry`](https://www.npmjs.com/package/@temporalio/interceptors-opentelemetry)       |
 | [`contrib/interceptors-opentelemetry-v2/`](contrib/interceptors-opentelemetry-v2/) | [`@temporalio/interceptors-opentelemetry-v2`](https://www.npmjs.com/package/@temporalio/interceptors-opentelemetry-v2) |
 | [`contrib/workflow-streams/`](contrib/workflow-streams/)                           | [`@temporalio/workflow-streams`](https://www.npmjs.com/package/@temporalio/workflow-streams)                           |
@@ -303,13 +301,8 @@ AI integrations are maintained and released independently in
 | OpenAI Agents  | `@temporalio/openai-agents`                                         |
 | Strands Agents | `@temporalio/strands-agents`                                        |
 
-Install these packages separately and follow the setup instructions in the integrations
-repository. The legacy `@temporalio/ai-sdk` and `@temporalio/google-adk-agents` packages
-remain here as small compatibility wrappers, forwarding their public entrypoints to
-the standalone packages. Existing imports can be retained with the wrapper releases;
-new applications should use the standalone names. Both wrappers require Node.js
-22.12.0 or later and the standalone packages' provider versions. The other three
-package names are unchanged.
+Install these packages separately and follow the setup instructions in the
+integrations repository.
 
 ## Contributing
 

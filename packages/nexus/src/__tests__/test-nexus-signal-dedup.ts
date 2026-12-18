@@ -75,7 +75,7 @@ async function runInOperation(
 ): Promise<(string | undefined)[]> {
   const requestIds: (string | undefined)[] = [];
   const handler = new TemporalOperationHandler<void, void>({
-    async start(_ctx, client) {
+    async start(client) {
       await body(client);
       return TemporalOperationResult.sync(undefined);
     },
@@ -143,7 +143,7 @@ for (const [name, first, second] of [
       await first(client);
       const err = await t.throwsAsync(() => second(client));
       t.true(err instanceof nexus.HandlerError);
-      t.is((err as nexus.HandlerError).type, 'BAD_REQUEST');
+      t.is((err as nexus.HandlerError).type, 'INTERNAL');
       t.regex(err!.message, /Only one signal can be sent per operation handler invocation/);
     });
     t.deepEqual(requestIds, [REQUEST_ID]);

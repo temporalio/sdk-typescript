@@ -111,6 +111,21 @@ export class ExternalStorageDriverError extends ExternalStorageError {
 }
 
 /**
+ * Thrown when the `driverSelector` of an `ExternalStorage` throws. The selector's error is the `cause`.
+ *
+ * @experimental
+ */
+@SymbolBasedInstanceOfError('ExternalStorageDriverSelectorError')
+export class ExternalStorageDriverSelectorError extends ExternalStorageError {
+  public readonly cause?: unknown;
+
+  constructor(message: string, opts?: { cause?: unknown }) {
+    super(message);
+    this.cause = opts?.cause;
+  }
+}
+
+/**
  * Thrown when external storage is asked to use a driver that is not registered
  * on the configured `ExternalStorage`.
  *
