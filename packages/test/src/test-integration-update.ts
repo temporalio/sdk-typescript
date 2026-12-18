@@ -9,10 +9,12 @@ import {
   WorkflowUpdateStage,
   WorkflowUpdateRPCTimeoutOrCancelledError,
   WorkflowFailedError,
+  WorkflowUpdateFailedError,
   WithStartWorkflowOperation,
   WorkflowExecutionAlreadyStartedError,
 } from '@temporalio/client';
 import * as wf from '@temporalio/workflow';
+import { Context } from '@temporalio/activity';
 import { temporal } from '@temporalio/proto';
 import type { LogEntry } from '@temporalio/worker';
 import { helpers, makeTestFunction } from './helpers-integration';
@@ -1161,3 +1163,67 @@ test('Workflow Worker logs update info when logging within update handler', asyn
     );
   });
 });
+
+// Regression tests for #2639: an Update handler that finishes in a later activation of the same
+// Workflow Task, after the main function already produced a terminal command (e.g. on Workflow
+// cancellation), must not append its UpdateResponse after that terminal command. The server rejects
+// such a Workflow Task completion ("command CancelWorkflowExecution must be the last command"),
+// which leaves the Workflow running.
+const updateAfterMainEnds = wf.defineUpdate<string, [string]>('updateAfterMainEnds');
+
+export async function updateHandlerOutlivesMainOnCancel(): Promise<void> {
+  const { slowActivity } = wf.proxyActivities<{ slowActivity(): Promise<void> }>({
+    startToCloseTimeout: '1 minute',
+  });
+  wf.setHandler(updateAfterMainEnds, async (mode: string): Promise<string> => {
+    try {
+      await slowActivity();
+      return 'done';
+    } catch (err) {
+      if (mode === 'throw') throw err;
+      if (mode === 'continue') {
+        // Keeps generating commands after the cancelled Activity resolved
+        await wf.sleep(1000);
+        await slowActivity().catch(() => undefined);
+      }
+      return 'activity cancelled';
+    }
+  });
+  await wf.condition(() => false);
+}
+
+for (const mode of ['return', 'throw', 'continue']) {
+  test(`Workflow cancels although an Update handler finishes after the main function ended: ${mode}`, async (t) => {
+    const { createWorker, startWorkflow } = helpers(t);
+    const worker = await createWorker({
+      activities: {
+        // Heartbeats so that the Worker can shut down promptly once the server requests cancellation
+        async slowActivity() {
+          for (let i = 0; i < 300; i++) {
+            Context.current().heartbeat();
+            await Context.current().sleep(100);
+          }
+        },
+      },
+    });
+    await worker.runUntil(async () => {
+      const handle = await startWorkflow(updateHandlerOutlivesMainOnCancel);
+      const update = await handle.startUpdate(updateAfterMainEnds, {
+        args: [mode],
+        waitForStage: WorkflowUpdateStage.ACCEPTED,
+      });
+      await waitUntil(async () => {
+        const { events } = await handle.fetchHistory();
+        return events?.some((e) => e.activityTaskScheduledEventAttributes != null) ?? false;
+      }, 10_000);
+      await handle.cancel();
+      // Without the fix, the Workflow Task completion is rejected and the run stays RUNNING until the
+      // 30s Activity finishes by itself, so the 10s deadline is what tells the two apart.
+      await waitUntil(async () => (await handle.describe()).status.name === 'CANCELLED', 10_000);
+      await t.throwsAsync(handle.result(), { instanceOf: WorkflowFailedError });
+      // The dropped UpdateResponse is not retried: the caller learns that the Workflow closed first.
+      const err = await t.throwsAsync(update.result(), { instanceOf: WorkflowUpdateFailedError });
+      t.is(err?.cause?.message, 'Workflow Update failed because the Workflow completed before the Update completed.');
+    });
+  });
+}
