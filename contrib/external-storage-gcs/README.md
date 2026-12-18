@@ -100,6 +100,7 @@ v0/ns/{namespace}/d/{hash-algorithm}/{hex-digest}
 - Dynamic path segments are encoded per the rules below.
 - Missing values (including a missing `run-id`) are encoded as the string `"null"`.
 - `hex-digest` is lower-case SHA-256 hex (64 characters).
+- Object names over 1,024 UTF-8 bytes fall back to `v0/ns/{namespace}/d/{hash-algorithm}/{hex-digest}`, or `v0/ep/{endpoint}/d/{hash-algorithm}/{hex-digest}` for a Nexus operation, retaining the namespace or endpoint for access policies.
 
 ### Encoding rules
 

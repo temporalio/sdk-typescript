@@ -16,6 +16,7 @@ const DRIVER_TYPE = 'aws.s3driver';
 const DEFAULT_MAX_PAYLOAD_SIZE = 50 * 1024 * 1024;
 /** Key segment written when a context value is empty or absent. */
 const NULL_SEGMENT = 'null';
+const MAX_KEY_BYTES = 1024;
 
 /** Picks the destination bucket for a given payload. Enables dynamic per-payload routing. */
 export type BucketSelector = (context: StorageDriverStoreContext, payload: Payload) => string;
@@ -56,32 +57,49 @@ function encodeKeySegment(value: string | undefined): string {
   return encodeURIComponent(value).replace(/~/g, '%7E');
 }
 
-function buildContextSegments({ target, namespace }: StorageDriverStoreContext): string {
+interface ContextSegments {
+  /** The namespace or endpoint segment. */
+  scope: string;
+  /** The segments that identify the target within the scope. */
+  target: string;
+}
+
+function buildContextSegments({ target, namespace }: StorageDriverStoreContext): ContextSegments {
   if (target?.kind === 'workflow') {
-    return (
-      `/ns/${encodeKeySegment(target.namespace)}` +
-      `/wt/${encodeKeySegment(target.type)}` +
-      `/wi/${encodeKeySegment(target.id)}` +
-      `/ri/${encodeKeySegment(target.runId)}`
-    );
+    return {
+      scope: `/ns/${encodeKeySegment(target.namespace)}`,
+      target:
+        `/wt/${encodeKeySegment(target.type)}` +
+        `/wi/${encodeKeySegment(target.id)}` +
+        `/ri/${encodeKeySegment(target.runId)}`,
+    };
   }
   if (target?.kind === 'activity') {
-    return (
-      `/ns/${encodeKeySegment(target.namespace)}` +
-      `/at/${encodeKeySegment(target.type)}` +
-      `/ai/${encodeKeySegment(target.id)}` +
-      `/ri/${encodeKeySegment(target.runId)}`
-    );
+    return {
+      scope: `/ns/${encodeKeySegment(target.namespace)}`,
+      target:
+        `/at/${encodeKeySegment(target.type)}` +
+        `/ai/${encodeKeySegment(target.id)}` +
+        `/ri/${encodeKeySegment(target.runId)}`,
+    };
   }
   // Without an endpoint there is no authorization scope to key by.
   if (target?.kind === 'nexus' && target.endpoint) {
-    return (
-      `/ep/${encodeKeySegment(target.endpoint)}` +
-      `/sv/${encodeKeySegment(target.service)}` +
-      `/op/${encodeKeySegment(target.operation)}`
-    );
+    return {
+      scope: `/ep/${encodeKeySegment(target.endpoint)}`,
+      target: `/sv/${encodeKeySegment(target.service)}/op/${encodeKeySegment(target.operation)}`,
+    };
   }
-  return `/ns/${encodeKeySegment(namespace)}`;
+  return { scope: `/ns/${encodeKeySegment(namespace)}`, target: '' };
+}
+
+function objectKey({ scope, target }: ContextSegments, hashValue: string): string {
+  const digest = `/d/sha256/${hashValue}`;
+  const key = `v0${scope}${target}${digest}`;
+  if (Buffer.byteLength(key) <= MAX_KEY_BYTES) return key;
+  // Keep the namespace or endpoint scope for authorization policies. A key
+  // that is still too long is left for S3 to reject.
+  return `v0${scope}${digest}`;
 }
 
 /**
@@ -164,7 +182,7 @@ export class S3StorageDriver implements StorageDriver {
   private async storePayload(
     context: StorageDriverStoreContext,
     payload: Payload,
-    contextSegments: string,
+    contextSegments: ContextSegments,
     abortSignal: AbortSignal,
     uploads: Map<string, Promise<void>>
   ): Promise<StorageDriverClaim> {
@@ -181,7 +199,7 @@ export class S3StorageDriver implements StorageDriver {
         }
 
         const hashValue = createHash('sha256').update(payloadBytes).digest('hex');
-        key = `v0${contextSegments}/d/sha256/${hashValue}`;
+        key = objectKey(contextSegments, hashValue);
 
         const dedupeKey = `${bucket} ${key}`;
         let upload = uploads.get(dedupeKey);

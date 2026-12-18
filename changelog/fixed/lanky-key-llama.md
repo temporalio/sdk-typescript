@@ -1,0 +1,1 @@
+**Experimental**: The S3 and GCS storage drivers now store a payload whose key or object name would exceed 1,024 bytes under `v0/ns/{namespace}/d/sha256/{hash}`, or `v0/ep/{endpoint}/d/sha256/{hash}` for a Nexus operation, instead of failing to store it.

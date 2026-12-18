@@ -16,6 +16,7 @@ const DRIVER_TYPE = 'gcp.gcsdriver';
 const DEFAULT_MAX_PAYLOAD_SIZE = 50 * 1024 * 1024;
 /** Object name segment written when a context value is empty or absent. */
 const NULL_SEGMENT = 'null';
+const MAX_OBJECT_NAME_BYTES = 1024;
 
 /** Picks the destination bucket for a given payload. Enables dynamic per-payload routing. */
 export type BucketSelector = (context: StorageDriverStoreContext, payload: Payload) => string;
@@ -73,32 +74,49 @@ function encodeObjectNameSegment(value: string | undefined): string {
   return encoded;
 }
 
-function buildContextSegments({ target, namespace }: StorageDriverStoreContext): string {
+interface ContextSegments {
+  /** The namespace or endpoint segment. */
+  scope: string;
+  /** The segments that identify the target within the scope. */
+  target: string;
+}
+
+function buildContextSegments({ target, namespace }: StorageDriverStoreContext): ContextSegments {
   if (target?.kind === 'workflow') {
-    return (
-      `/ns/${encodeObjectNameSegment(target.namespace)}` +
-      `/wt/${encodeObjectNameSegment(target.type)}` +
-      `/wi/${encodeObjectNameSegment(target.id)}` +
-      `/ri/${encodeObjectNameSegment(target.runId)}`
-    );
+    return {
+      scope: `/ns/${encodeObjectNameSegment(target.namespace)}`,
+      target:
+        `/wt/${encodeObjectNameSegment(target.type)}` +
+        `/wi/${encodeObjectNameSegment(target.id)}` +
+        `/ri/${encodeObjectNameSegment(target.runId)}`,
+    };
   }
   if (target?.kind === 'activity') {
-    return (
-      `/ns/${encodeObjectNameSegment(target.namespace)}` +
-      `/at/${encodeObjectNameSegment(target.type)}` +
-      `/ai/${encodeObjectNameSegment(target.id)}` +
-      `/ri/${encodeObjectNameSegment(target.runId)}`
-    );
+    return {
+      scope: `/ns/${encodeObjectNameSegment(target.namespace)}`,
+      target:
+        `/at/${encodeObjectNameSegment(target.type)}` +
+        `/ai/${encodeObjectNameSegment(target.id)}` +
+        `/ri/${encodeObjectNameSegment(target.runId)}`,
+    };
   }
   // Without an endpoint there is no authorization scope to key by.
   if (target?.kind === 'nexus' && target.endpoint) {
-    return (
-      `/ep/${encodeObjectNameSegment(target.endpoint)}` +
-      `/sv/${encodeObjectNameSegment(target.service)}` +
-      `/op/${encodeObjectNameSegment(target.operation)}`
-    );
+    return {
+      scope: `/ep/${encodeObjectNameSegment(target.endpoint)}`,
+      target: `/sv/${encodeObjectNameSegment(target.service)}/op/${encodeObjectNameSegment(target.operation)}`,
+    };
   }
-  return `/ns/${encodeObjectNameSegment(namespace)}`;
+  return { scope: `/ns/${encodeObjectNameSegment(namespace)}`, target: '' };
+}
+
+function objectName({ scope, target }: ContextSegments, hashValue: string): string {
+  const digest = `/d/sha256/${hashValue}`;
+  const name = `v0${scope}${target}${digest}`;
+  if (Buffer.byteLength(name) <= MAX_OBJECT_NAME_BYTES) return name;
+  // Keep the namespace or endpoint scope for authorization policies. A name
+  // that is still too long is left for GCS to reject.
+  return `v0${scope}${digest}`;
 }
 
 /**
@@ -181,7 +199,7 @@ export class GcsStorageDriver implements StorageDriver {
   private async storePayload(
     context: StorageDriverStoreContext,
     payload: Payload,
-    contextSegments: string,
+    contextSegments: ContextSegments,
     abortSignal: AbortSignal,
     uploads: Map<string, Promise<void>>
   ): Promise<StorageDriverClaim> {
@@ -198,7 +216,7 @@ export class GcsStorageDriver implements StorageDriver {
         }
 
         const hashValue = createHash('sha256').update(payloadBytes).digest('hex');
-        object = `v0${contextSegments}/d/sha256/${hashValue}`;
+        object = objectName(contextSegments, hashValue);
 
         const dedupeKey = `${bucket} ${object}`;
         let upload = uploads.get(dedupeKey);
