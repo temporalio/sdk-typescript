@@ -4,7 +4,7 @@ import path from 'node:path';
 import util from 'node:util';
 import * as unionfs from 'unionfs';
 import * as memfs from 'memfs';
-import type { Configuration } from 'webpack';
+import type { Compiler, Configuration, javascript } from 'webpack';
 import { webpack, BannerPlugin, Compilation, NormalModuleReplacementPlugin } from 'webpack';
 import type { Logger } from '../logger';
 import { DefaultLogger, hasColorSupport } from '../logger';
@@ -206,6 +206,27 @@ exports.importInterceptors = function importInterceptors() {
   }
 
   /**
+   * Report references to the `process` global, which doesn't exist in the Workflow sandbox.
+   * Locally declared variables named `process` are not reported. The hook runs after other
+   * plugins, so a `process` replaced by e.g. `ProvidePlugin` is not reported either.
+   */
+  protected captureProcessGlobal(compiler: Compiler): void {
+    compiler.hooks.normalModuleFactory.tap('WorkflowCodeBundler', (normalModuleFactory) => {
+      for (const moduleType of ['javascript/auto', 'javascript/dynamic', 'javascript/esm'] as const) {
+        normalModuleFactory.hooks.parser
+          .for(moduleType)
+          .tap('WorkflowCodeBundler', (parser: javascript.JavascriptParser) => {
+            parser.hooks.expression.for('process').tap({ name: 'WorkflowCodeBundler', stage: 100 }, () => {
+              if (!moduleMatches('process', this.ignoreModules)) {
+                this.foundProblematicModules.add('process');
+              }
+            });
+          });
+      }
+    });
+  }
+
+  /**
    * Run webpack
    */
   protected async bundle(
@@ -251,6 +272,8 @@ exports.importInterceptors = function importInterceptors() {
         // Redirect webpack's module cache to a runtime-injected global so that a single V8
         // context can be reused across Workflow executions while keeping module state isolated.
         new InjectWorkflowModuleCacheGlobalPlugin(),
+        // `process` is a Node.js global, so using it never goes through `externals`. Flag it here instead.
+        { apply: (compiler: Compiler) => this.captureProcessGlobal(compiler) },
         // The OpenTelemetry interceptor packages only require `@temporalio/workflow` for interceptors that run in workflow context.
         // In order to keep `@temporalio/workflow` as an optional peer dependency for those packages
         // we use `workflow-imports` to reexport all required imports from `@temporalio/workflow`.
