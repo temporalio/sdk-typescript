@@ -266,7 +266,7 @@ export class NativeConnection implements ConnectionLike {
       return new this(runtime, client, enableTestService, options.plugins ?? []);
     } catch (err) {
       if (err instanceof TransportError) {
-        throw new TransportError(err.message);
+        throw wrapConnectTransportError(err, options);
       }
       throw err;
     }
@@ -375,6 +375,34 @@ function tagMetadata(metadata: Metadata): Record<string, native.MetadataValue> {
       typeof value === 'string' ? { type: 'ascii' as const, value } : { type: 'binary' as const, value },
     ])
   );
+}
+
+const DYNAMIC_TLS_NO_NATIVE_CERTS_PATTERN =
+  /^InvalidConfig\("(?:No native TLS root certificates found|Native TLS root certificates were found but none could be parsed)"\)$/;
+
+function wrapConnectTransportError(
+  err: InstanceType<typeof TransportError>,
+  options?: NativeConnectionOptions
+): InstanceType<typeof TransportError> {
+  const isTonicTransportError = err.message.startsWith('tonic::transport::Error(');
+  if (
+    (isTonicTransportError && /\bNativeCertsNotFound\b/.test(err.message)) ||
+    DYNAMIC_TLS_NO_NATIVE_CERTS_PATTERN.test(err.message)
+  ) {
+    return new TransportError(
+      'TLS connection failed (NativeCertsNotFound): no system root CA certificates were found. Install the system CA bundle (for example, the `ca-certificates` package) or configure `tls.serverRootCACertificate` in NativeConnectionOptions.',
+      { cause: err }
+    );
+  }
+  if (isTonicTransportError && /\bUnknownIssuer\b/.test(err.message)) {
+    const hasCustomRootCA =
+      typeof options?.tls === 'object' && options.tls !== null && options.tls.serverRootCACertificate != null;
+    const message = hasCustomRootCA
+      ? 'TLS connection failed (UnknownIssuer): unable to verify the server certificate against the configured `tls.serverRootCACertificate`. Verify the server certificate chain (including intermediate or self-signed certificates) and the configured `tls.serverRootCACertificate`.'
+      : 'TLS connection failed (UnknownIssuer): the server certificate issuer is not trusted. Verify the server certificate chain (including intermediate or self-signed certificates), system CA certificates, or configure `tls.serverRootCACertificate` in NativeConnectionOptions.';
+    return new TransportError(message, { cause: err });
+  }
+  return new TransportError(err.message);
 }
 
 /**
