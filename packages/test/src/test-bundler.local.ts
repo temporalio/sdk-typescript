@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import test from 'ava';
 import { moduleMatches, parseWorkflowCode } from '@temporalio/worker/internal';
 import pkg from '@temporalio/worker/internal/pkg';
-import type { LogEntry } from '@temporalio/worker';
+import type { LogEntry, WorkflowBundleWithSourceMap } from '@temporalio/worker';
 import { bundleWorkflowCode, DefaultLogger, Worker } from '@temporalio/worker';
 import { ModuleCacheWhitespaceCollapsePlugin } from './bundler-test-helpers';
 
@@ -219,6 +219,73 @@ test('Workflow bundle redirects the module cache regardless of assignment whites
   });
 
   t.true(code.includes('globalThis.__webpack_module_cache__'), 'module cache should be redirected');
+});
+
+/** Replays a run of `workflowType` that completes in its first Workflow Task. */
+async function replayCompletedWorkflow(workflowBundle: WorkflowBundleWithSourceMap, workflowType: string) {
+  const eventTime = new Date().toISOString();
+  const history = {
+    events: [
+      {
+        eventId: '1',
+        eventTime,
+        eventType: 'EVENT_TYPE_WORKFLOW_EXECUTION_STARTED',
+        workflowExecutionStartedEventAttributes: {
+          workflowType: { name: workflowType },
+          taskQueue: { name: 'replay' },
+          originalExecutionRunId: 'run-id',
+          firstExecutionRunId: 'run-id',
+          attempt: 1,
+          workflowTaskTimeout: '10s',
+        },
+      },
+      {
+        eventId: '2',
+        eventTime,
+        eventType: 'EVENT_TYPE_WORKFLOW_TASK_SCHEDULED',
+        workflowTaskScheduledEventAttributes: { taskQueue: { name: 'replay' }, startToCloseTimeout: '10s', attempt: 1 },
+      },
+      {
+        eventId: '3',
+        eventTime,
+        eventType: 'EVENT_TYPE_WORKFLOW_TASK_STARTED',
+        workflowTaskStartedEventAttributes: { scheduledEventId: '2' },
+      },
+      {
+        eventId: '4',
+        eventTime,
+        eventType: 'EVENT_TYPE_WORKFLOW_TASK_COMPLETED',
+        workflowTaskCompletedEventAttributes: { scheduledEventId: '2', startedEventId: '3' },
+      },
+      {
+        eventId: '5',
+        eventTime,
+        eventType: 'EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED',
+        workflowExecutionCompletedEventAttributes: { workflowTaskCompletedEventId: '4' },
+      },
+    ],
+  };
+  await Worker.runReplayHistory({ workflowBundle }, history);
+}
+
+// Regression test for https://github.com/temporalio/sdk-typescript/issues/2810:
+// a dynamic `import()` must not split the bundle into async chunks, which the
+// Workflow sandbox cannot load.
+test('Workflow bundle inlines modules loaded with a dynamic import (#2810)', async (t) => {
+  const workflowBundle = await bundleWorkflowCode({
+    workflowsPath: require.resolve('./workflows/dynamic-import'),
+  });
+
+  await t.notThrowsAsync(replayCompletedWorkflow(workflowBundle, 'dynamicImport'));
+});
+
+test('ignoreModules works for a module reached only through a dynamic import (#2810)', async (t) => {
+  const workflowBundle = await bundleWorkflowCode({
+    workflowsPath: require.resolve('./workflows/dynamic-import'),
+    ignoreModules: ['./dynamic-import-lazy.js'],
+  });
+
+  await t.notThrowsAsync(replayCompletedWorkflow(workflowBundle, 'dynamicImport'));
 });
 
 /**
