@@ -1,0 +1,1 @@
+Workflow bundles no longer fail to load with "Automatic publicPath is not supported" when Workflow code, or a library it imports, contains a dynamic `import()`. Modules reached through `import()` are now kept in the single bundle, and `ignoreModules` applies to them.
