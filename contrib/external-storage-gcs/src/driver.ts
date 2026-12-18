@@ -274,8 +274,7 @@ export class GcsStorageDriver implements StorageDriver {
     const actualHash = createHash('sha256').update(payloadBytes).digest('hex');
     if (actualHash !== expectedHash) {
       throw new ValueError(
-        `GcsStorageDriver integrity check failed [bucket=${bucket}, object=${object}]: ` +
-          `expected ${hashAlgorithm}:${expectedHash}, got ${hashAlgorithm}:${actualHash}`
+        `GcsStorageDriver integrity check failed [bucket=${bucket}, object=${object}]: retrieved object does not match the hash in its claim`
       );
     }
 

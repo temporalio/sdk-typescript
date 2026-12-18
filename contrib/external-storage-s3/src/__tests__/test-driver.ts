@@ -330,10 +330,11 @@ test('retrieve rejects when stored bytes fail the integrity check', async (t) =>
   assert(claim);
   client.objects.set(`${claim.claimData.bucket}/${claim.claimData.key}`, enc('tampered'));
 
-  await t.throwsAsync(() => driver.retrieve({ limiter: passthroughLimiter() }, [claim]), {
+  const err = await t.throwsAsync(() => driver.retrieve({ limiter: passthroughLimiter() }, [claim]), {
     instanceOf: ValueError,
     message: /integrity check failed/,
   });
+  t.false(err?.message.includes(createHash('sha256').update(enc('tampered')).digest('hex')));
 });
 
 test('store rejects payloads larger than maxPayloadSize', async (t) => {
