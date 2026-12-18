@@ -266,8 +266,7 @@ export class S3StorageDriver implements StorageDriver {
     const actualHash = createHash('sha256').update(payloadBytes).digest('hex');
     if (actualHash !== expectedHash) {
       throw new ValueError(
-        `S3StorageDriver integrity check failed [bucket=${bucket}, key=${key}]: ` +
-          `expected ${hashAlgorithm}:${expectedHash}, got ${hashAlgorithm}:${actualHash}`
+        `S3StorageDriver integrity check failed [bucket=${bucket}, key=${key}]: retrieved object does not match the hash in its claim`
       );
     }
 
