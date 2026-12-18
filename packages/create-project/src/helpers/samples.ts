@@ -1,6 +1,4 @@
 // Modified from: https://github.com/vercel/next.js/blob/2425f4703c4c6164cecfdb6aa8f80046213f0cc6/packages/create-next-app/helpers/examples.ts
-import { Stream } from 'node:stream';
-import { promisify } from 'node:util';
 import { rm, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import * as tar from 'tar';
@@ -9,8 +7,6 @@ import got from 'got';
 import chalk from 'chalk';
 import { getErrorCode } from './get-error-code.js';
 import { headers } from './headers.js';
-
-const pipeline = promisify(Stream.pipeline);
 
 export type RepoInfo = {
   username: string;
@@ -107,9 +103,9 @@ export async function downloadAndExtractRepo(
   const archiveUrl = `https://codeload.github.com/${username}/${name}/tar.gz/${branch}`;
   const archivePath = `${name}-${branch}${filePath ? `/${filePath}` : ''}`;
 
-  await pipeline(
-    got.stream(archiveUrl, { headers }),
-    tar.extract({ cwd: root, strip: filePath ? filePath.split('/').length + 1 : 1 }, [archivePath])
+  await tar.extract(
+    { input: got.stream(archiveUrl, { headers }), cwd: root, strip: filePath ? filePath.split('/').length + 1 : 1 },
+    [archivePath]
   );
 
   const files = await readdir(root);
@@ -130,9 +126,13 @@ export async function downloadAndExtractSample(root: string, name: string): Prom
     throw new Error('This is an internal sample for testing the CLI.');
   }
 
-  await pipeline(
-    got.stream('https://codeload.github.com/temporalio/samples-typescript/tar.gz/main', { headers }),
-    tar.extract({ cwd: root, strip: 2 }, [`samples-typescript-main/${name}`])
+  await tar.extract(
+    {
+      input: got.stream('https://codeload.github.com/temporalio/samples-typescript/tar.gz/main', { headers }),
+      cwd: root,
+      strip: 2,
+    },
+    [`samples-typescript-main/${name}`]
   );
 
   try {
