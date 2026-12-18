@@ -198,16 +198,14 @@ test('store aborts sibling drivers on first failure', async (t) => {
   const driverA = makeFakeDriver({ name: 'a', onStore: () => Promise.reject(new Error('boom')) });
   const driverB = makeFakeDriver({
     name: 'b',
-    onStore: (payloads) =>
-      new Promise((resolve, reject) => {
+    onStore: (_payloads) =>
+      new Promise((_resolve, reject) => {
+        // never resolves on its own; only the abort path settles it
         const ctxAbort = driverB.storeCalls[driverB.storeCalls.length - 1]!.context.abortSignal!;
         ctxAbort.addEventListener('abort', () => {
           driverBAborted = true;
           reject(new Error('aborted'));
         });
-        // never resolves on its own; only the abort path settles it
-        void payloads;
-        void resolve;
       }),
   });
   const runner = new ExternalStorageRunner(
@@ -433,13 +431,12 @@ test('retrieve aborts sibling drivers on first failure', async (t) => {
   const readerB = makeFakeDriver({
     name: 'b',
     onRetrieve: () =>
-      new Promise((resolve, reject) => {
+      new Promise((_resolve, reject) => {
         const ctxAbort = readerB.retrieveCalls[readerB.retrieveCalls.length - 1]!.context.abortSignal!;
         ctxAbort.addEventListener('abort', () => {
           readerBAborted = true;
           reject(new Error('aborted'));
         });
-        void resolve;
       }),
   });
   const readerRunner = new ExternalStorageRunner(

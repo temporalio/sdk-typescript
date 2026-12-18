@@ -55,11 +55,11 @@ test('npm installs one protobufjs and long shared by the SDK packages', async (t
     t.is(applicationRequire(`@temporalio/${name}/package.json`).version, version);
   }
   for (const name of packages) {
-    const require = packageRequire(`@temporalio/${name}`);
-    t.is(require.resolve('protobufjs/light'), protobufPath, `${name} must resolve the shared protobufjs`);
-    t.is(require('protobufjs/light'), protobuf, `${name} must load the shared protobufjs runtime`);
-    t.is(require.resolve('long'), longPath, `${name} must resolve the shared long`);
-    t.is(require('long'), Long, `${name} must load the shared Long constructor`);
+    const sdkRequire = packageRequire(`@temporalio/${name}`);
+    t.is(sdkRequire.resolve('protobufjs/light'), protobufPath, `${name} must resolve the shared protobufjs`);
+    t.is(sdkRequire('protobufjs/light'), protobuf, `${name} must load the shared protobufjs runtime`);
+    t.is(sdkRequire.resolve('long'), longPath, `${name} must resolve the shared long`);
+    t.is(sdkRequire('long'), Long, `${name} must load the shared Long constructor`);
   }
   t.is(protobuf.util.Long, Long, 'protobufjs must use the same Long constructor as the SDK');
 

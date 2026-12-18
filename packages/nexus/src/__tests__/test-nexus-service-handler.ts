@@ -15,7 +15,7 @@ test('serviceHandler checks function types against the service contract', (t) =>
       count: async (client, input) => {
         const _client: TemporalNexusClient = client;
         // @ts-expect-error - The operation input has only a languages field.
-        void input.userId;
+        const _userId = input.userId;
         return input.languages.length;
       },
       notify: async () => {},
