@@ -198,7 +198,7 @@ export class AsyncCompletionClient extends BaseClient {
         throw new ActivityNotFoundError('Not found');
       }
 
-      throw new ActivityCompletionError(err.details || err.message);
+      throw new ActivityCompletionError(err.details || err.message, { cause: err });
     } else if (err instanceof ExternalStorageError) {
       throw new ActivityCompletionError('External storage failed', { cause: err });
     }

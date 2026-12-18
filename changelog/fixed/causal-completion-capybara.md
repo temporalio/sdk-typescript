@@ -1,0 +1,1 @@
+Preserve the underlying gRPC error as `cause` on `ActivityCompletionError` thrown by `AsyncCompletionClient`, enabling `isGrpcDeadlineError()` and `isGrpcCancelledError()` to detect deadline and cancellation errors.
