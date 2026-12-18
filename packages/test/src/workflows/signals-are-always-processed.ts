@@ -21,7 +21,9 @@ export async function signalsAreAlwaysProcessed(): Promise<void> {
   let counter = 0;
   // We expect the signal to be buffered by the runtime and delivered as soon
   // as we set the handler.
-  setHandler(incrementSignal, () => void ++counter);
+  setHandler(incrementSignal, () => {
+    ++counter;
+  });
   // Use a sink to block the workflow from completing and send a signal
   if (counter === 0) {
     controller.sendSignal();

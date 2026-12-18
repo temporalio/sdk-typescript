@@ -1861,16 +1861,14 @@ export class Worker {
     workflowCodecRunner: WorkflowCodecRunner
   ): Promise<WorkflowWithLogAttributes> {
     const workflowCreator = this.workflowCreator!;
-    if (
-      !(
-        initWorkflowJob.workflowId != null &&
-        initWorkflowJob.workflowType != null &&
-        initWorkflowJob.randomnessSeed != null &&
-        initWorkflowJob.firstExecutionRunId != null &&
-        initWorkflowJob.attempt != null &&
-        initWorkflowJob.startTime != null
-      )
-    ) {
+    if (!(
+      initWorkflowJob.workflowId != null &&
+      initWorkflowJob.workflowType != null &&
+      initWorkflowJob.randomnessSeed != null &&
+      initWorkflowJob.firstExecutionRunId != null &&
+      initWorkflowJob.attempt != null &&
+      initWorkflowJob.startTime != null
+    )) {
       throw new TypeError(`Malformed InitializeWorkflow activation: ${JSON.stringify(initWorkflowJob)}`);
     }
     if (activation.timestamp == null) {

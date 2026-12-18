@@ -91,7 +91,7 @@ class HintedProtobufBinaryPayloadConverter extends ProtobufBinaryPayloadConverte
   }
 }
 
-function checkPayloadConverterHintTypes(
+function _checkPayloadConverterHintTypes(
   converter: PayloadConverter,
   payload: Payload,
   valueHint: ProtobufJsConverterHint<{ value: string }>,
@@ -105,7 +105,6 @@ function checkPayloadConverterHintTypes(
   // @ts-expect-error 2345 Converter hint value type must match the converted value type.
   converter.fromPayload<{ value: string }>(payload, undefined, countHint);
 }
-void checkPayloadConverterHintTypes;
 
 test('converts an application class to a transfer type around JSON payload conversion', async (t) => {
   const account = new UserAccount('account-123', 123n);

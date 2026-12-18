@@ -833,8 +833,7 @@ test('Detached Activity handle options infer results from Activity definitions',
     void client.activity.getHandleWithOptions<string>('activity-id', reusableDefinitionOptions);
 
     const options = { activity: convertOrder };
-    const result: Receipt = await client.activity.getHandleWithOptions('activity-id', options).result();
-    void result;
+    const _result: Receipt = await client.activity.getHandleWithOptions('activity-id', options).result();
 
     // @ts-expect-error Supplying an Activity definition selects definition-based result inference.
     void client.activity.getHandleWithOptions<string>('activity-id', options);
@@ -885,8 +884,7 @@ test('Detached Workflow handle options infer results from Workflow definitions',
     void client.workflow.getHandle<typeof signalTarget>('workflow-id', undefined, reusableDefinitionOptions);
 
     const options = { workflow: workflowWithTypeInfo };
-    const result: Receipt = await client.workflow.getHandle('workflow-id', undefined, options).result();
-    void result;
+    const _result: Receipt = await client.workflow.getHandle('workflow-id', undefined, options).result();
 
     // @ts-expect-error Supplying a Workflow definition selects definition-based result inference.
     void client.workflow.getHandle<typeof signalTarget>('workflow-id', undefined, options);

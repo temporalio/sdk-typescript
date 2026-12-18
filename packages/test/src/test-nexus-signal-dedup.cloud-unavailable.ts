@@ -104,7 +104,9 @@ export const doneSignal = workflow.defineSignal('done');
 export async function countPings(): Promise<number> {
   let count = 0;
   let done = false;
-  workflow.setHandler(pingSignal, () => void count++);
+  workflow.setHandler(pingSignal, () => {
+    count++;
+  });
   workflow.setHandler(doneSignal, () => void (done = true));
   await workflow.condition(() => done);
   return count;
