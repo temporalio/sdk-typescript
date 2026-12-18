@@ -467,7 +467,7 @@ importers:
         specifier: ^2.4.2
         version: 2.4.2
       tar:
-        specifier: ^8.0.2
+        specifier: ^8.0.0
         version: 8.0.2
       update-notifier:
         specifier: 7.3.1
