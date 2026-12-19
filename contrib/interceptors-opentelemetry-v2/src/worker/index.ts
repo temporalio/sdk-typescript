@@ -1,5 +1,5 @@
 import * as otel from '@opentelemetry/api';
-import { createTraceState } from '@opentelemetry/api';
+import { TraceState } from '@opentelemetry/core';
 import type { Resource } from '@opentelemetry/resources';
 import type { ReadableSpan, SpanProcessor } from '@opentelemetry/sdk-trace-base';
 import type * as nexus from 'nexus-rpc';
@@ -239,7 +239,7 @@ function extractReadableSpan(serializable: SerializableSpan, resource: Resource)
   } = serializable;
   const spanContext: otel.SpanContext = {
     // Reconstruct the TraceState from the serialized string.
-    traceState: traceState ? createTraceState(traceState) : undefined,
+    traceState: traceState ? new TraceState(traceState) : undefined,
     ...restSpanContext,
   };
 
@@ -247,7 +247,7 @@ function extractReadableSpan(serializable: SerializableSpan, resource: Resource)
   if (serializedParentSpanContext) {
     const { traceState: parentTraceState, ...restParentSpanContext } = serializedParentSpanContext;
     parentSpanContext = {
-      traceState: parentTraceState ? createTraceState(parentTraceState) : undefined,
+      traceState: parentTraceState ? new TraceState(parentTraceState) : undefined,
       ...restParentSpanContext,
     };
   }

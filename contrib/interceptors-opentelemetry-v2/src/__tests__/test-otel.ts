@@ -4,10 +4,11 @@
 import * as http2 from 'http2';
 import * as path from 'path';
 import * as otelApi from '@opentelemetry/api';
-import { SpanStatusCode, createTraceState } from '@opentelemetry/api';
+import { SpanStatusCode } from '@opentelemetry/api';
 import {
   CompositePropagator,
   ExportResultCode,
+  TraceState,
   W3CBaggagePropagator,
   W3CTraceContextPropagator,
 } from '@opentelemetry/core';
@@ -925,7 +926,7 @@ if (RUN_INTEGRATION_TESTS) {
 
         // Get the span context and create a new one with traceState
         const originalSpanContext = parentSpan.spanContext();
-        const traceState = createTraceState('vendor1=value1,vendor2=value2');
+        const traceState = new TraceState('vendor1=value1,vendor2=value2');
         const spanContextWithTraceState = {
           ...originalSpanContext,
           traceState,
