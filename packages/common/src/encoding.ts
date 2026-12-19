@@ -226,9 +226,10 @@ export class TextEncoder {
         widenCheck: {
           if (0xd800 <= point) {
             if (point <= 0xdbff) {
-              nextcode = encodedString.charCodeAt((i = (i + 1) | 0)) | 0; // defaults to 0 when NaN, causing null replacement character
+              nextcode = encodedString.charCodeAt((i + 1) | 0) | 0; // defaults to 0 when NaN, causing null replacement character
 
               if (0xdc00 <= nextcode && nextcode <= 0xdfff) {
+                i = (i + 1) | 0; // consume the low surrogate only when it completes the pair
                 //point = ((point - 0xD800)<<10) + nextcode - 0xDC00 + 0x10000|0;
                 point = ((point << 10) + nextcode - 0x35fdc00) | 0;
                 if (point > 0xffff) {
