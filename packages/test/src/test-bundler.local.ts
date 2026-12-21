@@ -221,6 +221,19 @@ test('Workflow bundle redirects the module cache regardless of assignment whites
   t.true(code.includes('globalThis.__webpack_module_cache__'), 'module cache should be redirected');
 });
 
+test('Workflow bundle rejects a disallowed module reached only through a dynamic import (#2810)', async (t) => {
+  await t.throwsAsync(
+    bundleWorkflowCode({
+      workflowsPath: require.resolve('./workflows/dynamic-import-disallowed'),
+      logger: new DefaultLogger('ERROR'),
+    }),
+    {
+      instanceOf: Error,
+      message: /is importing the following disallowed modules.*'fs'/s,
+    }
+  );
+});
+
 /**
  * A webpack plugin that changes the module-cache declaration before Temporal's
  * render-time patch runs. This simulates webpack emitting `__webpack_module_cache__={}`

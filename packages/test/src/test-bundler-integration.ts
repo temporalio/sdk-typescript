@@ -15,6 +15,7 @@ import { issue516 } from './mocks/workflows-with-node-dependencies/issue-516';
 import { preloadSharedCounter } from './workflows/preload-shared-counter';
 import { workflowWithPrebundledDep } from './workflows/workflow-with-prebundled-dep';
 import { successString } from './workflows';
+import { dynamicImport } from './workflows/dynamic-import';
 
 async function runPreloadSharedCounter(
   t: ExecutionContext<{ env: TestWorkflowEnvironment }>,
@@ -114,6 +115,44 @@ if (RUN_INTEGRATION_TESTS) {
     await worker.runUntil(client.workflow.execute(issue516, { taskQueue, workflowId: randomUUID() }));
     t.pass();
   });
+
+  // Regression tests for #2810: dynamic imports must resolve from the single
+  // Workflow bundle, without a browser chunk-loading runtime.
+  for (const { title, ignoreModules, expected } of [
+    {
+      title: 'Workflow bundle inlines modules loaded with a dynamic import (#2810)',
+      ignoreModules: undefined,
+      expected: 'lazy',
+    },
+    {
+      title: 'ignoreModules works for a module reached only through a dynamic import (#2810)',
+      ignoreModules: ['./dynamic-import-lazy.js'],
+      expected: undefined,
+    },
+  ]) {
+    test(title, async (t) => {
+      const { env } = t.context;
+      const taskQueue = `${t.title}-${randomUUID()}`;
+      const workflowBundle = await bundleWorkflowCode({
+        workflowsPath: require.resolve('./workflows/dynamic-import'),
+        ignoreModules,
+      });
+      const worker = await Worker.create({
+        connection: env.nativeConnection,
+        namespace: env.client.options.namespace,
+        taskQueue,
+        workflowBundle,
+      });
+      const result = await worker.runUntil(
+        env.client.workflow.execute(dynamicImport, {
+          taskQueue,
+          workflowId: randomUUID(),
+          workflowExecutionTimeout: '2m',
+        })
+      );
+      t.is(result, expected);
+    });
+  }
 
   test('Workflow bundle can preload modules into the reusable V8 context', async (t) => {
     const workflowBundle = await bundleWorkflowCode({
