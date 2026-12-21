@@ -1,8 +1,9 @@
 import type { native } from '@temporalio/core-bridge';
-import type { Logger, LogLevel } from '@temporalio/common';
+import type { LogLevel } from '@temporalio/common';
 import type { Duration } from '@temporalio/common/lib/time';
 import { msToNumber } from '@temporalio/common/lib/time';
-import { DefaultLogger } from './logger';
+import type { FlushableLogger } from './logger';
+import { DefaultLogger, NonThrowingLogger } from './logger';
 import { NativeLogCollector } from './runtime-logger';
 import type { MetricsBuffer } from './runtime-metrics';
 
@@ -27,7 +28,7 @@ export interface RuntimeOptions {
    * to log messages emitted from the TS side of the SDK. See {@link TelemetryOptions.logging} on
    * how to turn on forwarding of native logs to the TS logger.
    */
-  logger?: Logger;
+  logger?: FlushableLogger;
 
   /**
    * Options for Core-side telemetry, including logs and metrics.
@@ -307,7 +308,68 @@ export interface OtelCollectorExporter {
      * for the exact meaning of boundaries.
      */
     histogramBucketOverrides?: Record<string, number[]>;
+
+    /**
+     * Selects how histogram metrics are aggregated.
+     *
+     * See {@link ExplicitBucketsHistogramAggregation} and {@link ExponentialHistogramAggregation}.
+     *
+     * @default { type: 'explicit-buckets' }
+     * @experimental
+     */
+    histogramAggregation?: HistogramAggregation;
   };
+}
+
+/**
+ * How the OpenTelemetry metrics exporter aggregates histogram metrics.
+ *
+ * @experimental
+ */
+export type HistogramAggregation = ExplicitBucketsHistogramAggregation | ExponentialHistogramAggregation;
+
+/**
+ * Aggregates histograms into fixed buckets, using either Core's default boundaries for each metric
+ * or {@link OtelCollectorExporter.otel.histogramBucketOverrides | histogramBucketOverrides}.
+ *
+ * @experimental
+ */
+export interface ExplicitBucketsHistogramAggregation {
+  type: 'explicit-buckets';
+}
+
+/**
+ * Exports every histogram, including custom ones created through the metric meter, as an
+ * OpenTelemetry base-2 exponential histogram, which Prometheus-compatible backends store as a
+ * native histogram. Exponential histograms are exported under the metric name plus a suffix, so
+ * they never share a name with the fixed-bucket series they replace. Cannot be combined with
+ * `histogramBucketOverrides`.
+ *
+ * @experimental
+ */
+export interface ExponentialHistogramAggregation {
+  type: 'exponential';
+
+  /**
+   * Maximum number of buckets in each of the positive and negative ranges. Must be greater than 0.
+   *
+   * @default 160
+   */
+  maxSize?: number;
+
+  /**
+   * Maximum resolution scale, from -10 to 20. Prometheus reduces any scale above 8 on ingest.
+   *
+   * @default 20
+   */
+  maxScale?: number;
+
+  /**
+   * Appended to the name of every histogram. Must not be empty.
+   *
+   * @default '_native'
+   */
+  nameSuffix?: string;
 }
 
 /**
@@ -385,18 +447,23 @@ export interface BufferedMetricsExporter {
 export interface CompiledRuntimeOptions {
   shutdownSignals: NodeJS.Signals[];
   runtimeOptions: native.RuntimeOptions;
-  logger: Logger;
+  logger: FlushableLogger;
+  /** The logger provided in {@link RuntimeOptions.logger}, before it got wrapped by the SDK. */
+  userLogger?: FlushableLogger;
+  logCollector?: NativeLogCollector;
   metricsBuffer: MetricsBuffer | undefined;
 }
 
 export function compileOptions(options: RuntimeOptions): CompiledRuntimeOptions {
-  const { metrics, noTemporalPrefixForMetrics } = options.telemetryOptions ?? {}; // eslint-disable-line @typescript-eslint/no-deprecated
-  const [logger, logExporter] = compileLoggerOptions(options);
+  const { metrics, noTemporalPrefixForMetrics } = options.telemetryOptions ?? {}; // oxlint-disable-line typescript/no-deprecated
+  const { logger, logExporter, logCollector } = compileLoggerOptions(options);
 
   const heartbeatMillis = msToNumber(options.workerHeartbeatInterval ?? '60s');
 
   return {
     logger,
+    userLogger: options.logger,
+    logCollector,
     shutdownSignals: options.shutdownSignals ?? ['SIGINT', 'SIGTERM', 'SIGQUIT', 'SIGUSR2'],
     runtimeOptions: {
       logExporter,
@@ -423,8 +490,12 @@ export function compileOptions(options: RuntimeOptions): CompiledRuntimeOptions 
                 headers: metrics.otel.headers ?? {},
                 metricPeriodicity: msToNumber(metrics.otel.metricsExportInterval ?? '1s'),
                 useSecondsForDurations: metrics.otel.useSecondsForDurations ?? false,
-                metricTemporality: metrics.otel.temporality ?? metrics.temporality ?? 'cumulative', // eslint-disable-line @typescript-eslint/no-deprecated
+                metricTemporality: metrics.otel.temporality ?? metrics.temporality ?? 'cumulative', // oxlint-disable-line typescript/no-deprecated
                 histogramBucketOverrides: metrics.otel.histogramBucketOverrides ?? {},
+                histogramAggregation: compileHistogramAggregation(
+                  metrics.otel.histogramAggregation,
+                  metrics.otel.histogramBucketOverrides
+                ),
                 globalTags: metrics.globalTags ?? {},
               } satisfies native.MetricExporterOptions)
             : metrics && isBufferedMetricsExporter(metrics)
@@ -440,10 +511,57 @@ export function compileOptions(options: RuntimeOptions): CompiledRuntimeOptions 
   };
 }
 
-function compileLoggerOptions(options: RuntimeOptions): [Logger, native.LogExporterOptions] {
-  const { logging, tracingFilter } = options.telemetryOptions ?? {}; // eslint-disable-line @typescript-eslint/no-deprecated
+function compileIntegerOption(
+  value: number | undefined,
+  name: 'maxSize' | 'maxScale',
+  min: number,
+  max: number
+): number | null {
+  if (value == null) return null;
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new TypeError(
+      `Invalid metrics.otel.histogramAggregation.${name}: expected an integer from ${min} to ${max}, got ${value}`
+    );
+  }
+  return value;
+}
 
-  const logger = options.logger ?? new DefaultLogger('INFO');
+function compileHistogramAggregation(
+  aggregation: HistogramAggregation | undefined,
+  histogramBucketOverrides: Record<string, number[]> | undefined
+): native.HistogramAggregationOptions {
+  if (aggregation == null) return { type: 'explicit-buckets' };
+  switch (aggregation.type) {
+    case 'explicit-buckets':
+      return { type: 'explicit-buckets' };
+    case 'exponential':
+      if (Object.keys(histogramBucketOverrides ?? {}).length > 0) {
+        throw new TypeError(
+          "Invalid metrics.otel.histogramAggregation: type 'exponential' cannot be combined with histogramBucketOverrides"
+        );
+      }
+      if (aggregation.nameSuffix === '') {
+        throw new TypeError('Invalid metrics.otel.histogramAggregation.nameSuffix: must not be empty');
+      }
+      return {
+        type: 'exponential',
+        maxSize: compileIntegerOption(aggregation.maxSize, 'maxSize', 1, 2 ** 31 - 1),
+        maxScale: compileIntegerOption(aggregation.maxScale, 'maxScale', -10, 20),
+        nameSuffix: aggregation.nameSuffix ?? null,
+      };
+    default:
+      throw new TypeError(`Invalid metrics.otel.histogramAggregation: ${JSON.stringify(aggregation)}`);
+  }
+}
+
+function compileLoggerOptions(options: RuntimeOptions): {
+  logger: FlushableLogger;
+  logExporter: native.LogExporterOptions;
+  logCollector?: NativeLogCollector;
+} {
+  const { logging, tracingFilter } = options.telemetryOptions ?? {}; // oxlint-disable-line typescript/no-deprecated
+
+  const logger = new NonThrowingLogger(options.logger ?? new DefaultLogger('INFO'));
 
   // Unfortunately, "filter" has changed place and semantics a few times in the past, and we want to
   // do our best not to break existing users, so this gets a bit more complex than it should be.
@@ -458,7 +576,7 @@ function compileLoggerOptions(options: RuntimeOptions): [Logger, native.LogExpor
       throw new TypeError('Invalid logging filter');
     }
   }
-  // eslint-disable-next-line @typescript-eslint/no-deprecated
+  // oxlint-disable-next-line typescript/no-deprecated
   const forwardLevel = (logging as ForwardLogger | undefined)?.forward?.level;
   const forwardLevelFilter =
     forwardLevel &&
@@ -469,23 +587,24 @@ function compileLoggerOptions(options: RuntimeOptions): [Logger, native.LogExpor
 
   if (logging && isForwardingLogger(logging)) {
     const collector = new NativeLogCollector(logger);
-    return [
-      collector.logger,
-      {
+    return {
+      logger: collector.logger,
+      logCollector: collector,
+      logExporter: {
         type: 'forward',
         filter: loggingFilter ?? forwardLevelFilter ?? defaultFilter,
         receiver: collector.receive,
       },
-    ];
+    };
   } else {
-    return [
+    return {
       logger,
-      {
+      logExporter: {
         type: 'console',
         filter: loggingFilter ?? defaultFilter,
-        format: logging && 'console' in logging ? logging.console?.format ?? null : null,
+        format: logging && 'console' in logging ? (logging.console?.format ?? null) : null,
       },
-    ];
+    };
   }
 }
 
@@ -494,6 +613,7 @@ function compileLoggerOptions(options: RuntimeOptions): [Logger, native.LogExpor
 /**
  * @deprecated Use {@link CoreLogFilterOptions} instead.
  */
+/* @lintignore Retain the deprecated compatibility alias. */
 export type MakeTelemetryFilterStringOptions = CoreLogFilterOptions;
 
 /**

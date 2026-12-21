@@ -1,6 +1,6 @@
 {
   "name": "@temporalio/plugin",
-  "version": "1.24.0",
+  "version": "1.28.0",
   "description": "Library for plugin creation",
   "main": "lib/index.js",
   "types": "./lib/index.d.ts",
@@ -13,13 +13,19 @@
   "author": "Temporal Technologies Inc. <sdk@temporal.io>",
   "license": "MIT",
   "scripts": {
-    "build": "tsc --build"
+    "build": "tsc --build",
+    "test": "ava-ci ./lib/__tests__/test-*.js"
+  },
+  "ava": {
+    "timeout": "60s",
+    "concurrency": 1,
+    "workerThreads": false
   },
   "devDependencies": {
     "@temporalio/client": "workspace:*",
     "@temporalio/common": "workspace:*",
     "@temporalio/worker": "workspace:*",
-    "nexus-rpc": "^0.0.3"
+    "ava": "^5.3.1"
   },
   "bugs": {
     "url": "https://github.com/temporalio/sdk-typescript/issues"
@@ -38,6 +44,8 @@
   },
   "files": [
     "src",
-    "lib"
+    "lib",
+    "!src/__tests__",
+    "!lib/__tests__"
   ]
 }

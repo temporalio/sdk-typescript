@@ -48,14 +48,14 @@ export function initRuntime(options: WorkflowCreateOptionsInternal): void {
   activator.rethrowSynchronously = true;
   try {
     // webpack alias to payloadConverterPath
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    // oxlint-disable-next-line typescript/no-require-imports
     const customPayloadConverter = require('__temporal_custom_payload_converter').payloadConverter;
     // The `payloadConverter` export is validated in the Worker
     if (customPayloadConverter != null) {
       activator.payloadConverter = customPayloadConverter;
     }
     // webpack alias to failureConverterPath
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    // oxlint-disable-next-line typescript/no-require-imports
     const customFailureConverter = require('__temporal_custom_failure_converter').failureConverter;
     // The `failureConverter` export is validated in the Worker
     if (customFailureConverter != null) {
@@ -255,6 +255,9 @@ export function tryUnblockConditions(): number {
     let numUnblocked = 0;
     for (;;) {
       activator.maybeRethrowWorkflowTaskError();
+      // Rejected updates leave nothing in history, so a condition they let through (e.g. one on a value
+      // refreshed every activation) could not unblock on replay.
+      if (!activator.checkConditions) break;
       const prevUnblocked = numUnblocked;
       for (const [seq, cond] of activator.blockedConditions.entries()) {
         if (cond.fn()) {
@@ -272,6 +275,20 @@ export function tryUnblockConditions(): number {
   } finally {
     activator.rethrowSynchronously = false;
   }
+}
+
+/**
+ * Execute code inside the initialized sandbox, without processing an activation.
+ *
+ * Calls must go through the WorkflowModule proxy so that the VM's timeout, microtask
+ * draining, and (for reusable VMs) workflow scope switching still apply.
+ *
+ * This function exists specifically for the SDK's internal tests.
+ */
+export function evaluate(code: string, ...args: unknown[]): unknown {
+  // Deliberately compile in the sandbox realm, rather than invoking a host-created callback.
+  // oxlint-disable-next-line typescript/no-implied-eval
+  return new Function('args', code)(args);
 }
 
 // Handle disposal of the workflow execution context (not to be confused with destroying

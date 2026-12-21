@@ -5,12 +5,12 @@ import * as http2 from 'http2';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import * as otelApi from '@opentelemetry/api';
-import { SpanStatusCode, createTraceState } from '@opentelemetry/api';
-import { ExportResultCode } from '@opentelemetry/core';
+import { SpanStatusCode } from '@opentelemetry/api';
+import { ExportResultCode, TraceState } from '@opentelemetry/core';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-grpc';
 import * as opentelemetry from '@opentelemetry/sdk-node';
 import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
-import { SEMRESATTRS_SERVICE_NAME } from '@opentelemetry/semantic-conventions';
+import { ATTR_SERVICE_NAME } from '@opentelemetry/semantic-conventions';
 import test from 'ava';
 import * as nexus from 'nexus-rpc';
 import { Subject, firstValueFrom } from 'rxjs';
@@ -149,7 +149,7 @@ if (RUN_INTEGRATION_TESTS) {
       const spans = Array<opentelemetry.tracing.ReadableSpan>();
 
       const staticResource = new opentelemetry.resources.Resource({
-        [SEMRESATTRS_SERVICE_NAME]: 'ts-test-otel-worker',
+        [ATTR_SERVICE_NAME]: 'ts-test-otel-worker',
       });
       const traceExporter: opentelemetry.tracing.SpanExporter = {
         export(spans_, resultCallback) {
@@ -304,7 +304,7 @@ if (RUN_INTEGRATION_TESTS) {
     try {
       const spans = Array<opentelemetry.tracing.ReadableSpan>();
       const staticResource = new opentelemetry.resources.Resource({
-        [SEMRESATTRS_SERVICE_NAME]: 'ts-test-otel-nexus-worker',
+        [ATTR_SERVICE_NAME]: 'ts-test-otel-nexus-worker',
       });
       const traceExporter: opentelemetry.tracing.SpanExporter = {
         export(spans_, resultCallback) {
@@ -443,7 +443,7 @@ if (RUN_INTEGRATION_TESTS) {
       const oTelUrl = 'http://127.0.0.1:4317';
       const exporter = new OTLPTraceExporter({ url: oTelUrl });
       const staticResource = new opentelemetry.resources.Resource({
-        [SEMRESATTRS_SERVICE_NAME]: 'ts-test-otel-worker',
+        [ATTR_SERVICE_NAME]: 'ts-test-otel-worker',
       });
       const otel = new OtelSdkContext({ resource: staticResource, traceExporter: exporter });
       otel.start();
@@ -454,7 +454,6 @@ if (RUN_INTEGRATION_TESTS) {
       const worker = await Worker.create({
         workflowsPath: require.resolve('./workflows'),
         activities,
-        enableSDKTracing: true,
         taskQueue: 'test-otel',
         interceptors: {
           workflowModules: [require.resolve('./workflows/otel-interceptors')],
@@ -644,7 +643,7 @@ if (RUN_INTEGRATION_TESTS) {
 
   test('executeUpdateWithStart works correctly with OTEL interceptors', async (t) => {
     const staticResource = new opentelemetry.resources.Resource({
-      [SEMRESATTRS_SERVICE_NAME]: 'ts-test-otel-worker',
+      [ATTR_SERVICE_NAME]: 'ts-test-otel-worker',
     });
     const traceExporter: opentelemetry.tracing.SpanExporter = {
       export(_spans, resultCallback) {
@@ -710,7 +709,7 @@ if (RUN_INTEGRATION_TESTS) {
       });
 
       const resource = new opentelemetry.resources.Resource(
-        { [SEMRESATTRS_SERVICE_NAME]: serviceName },
+        { [ATTR_SERVICE_NAME]: serviceName },
         asyncAttributesPromise
       );
 
@@ -736,7 +735,7 @@ if (RUN_INTEGRATION_TESTS) {
       const sinks: InjectedSinks<OpenTelemetrySinks> = {
         exporter: useSpanProcessor
           ? makeWorkflowExporter(new TestSpanProcessor(traceExporter), resource)
-          : makeWorkflowExporter(traceExporter, resource), // eslint-disable-line @typescript-eslint/no-deprecated
+          : makeWorkflowExporter(traceExporter, resource), // oxlint-disable-line typescript/no-deprecated
       };
 
       const worker = await Worker.create({
@@ -759,7 +758,7 @@ if (RUN_INTEGRATION_TESTS) {
       await worker.runUntil(client.execute(workflows.successString, { taskQueue, workflowId: randomUUID() }));
 
       t.deepEqual(spans[0]!.resource.attributes, {
-        [SEMRESATTRS_SERVICE_NAME]: serviceName,
+        [ATTR_SERVICE_NAME]: serviceName,
         // If not using a span processor, then we do not expect the async attr to be present
         ...(useSpanProcessor ? { 'async.attr': 'resolved' } : {}),
       });
@@ -772,7 +771,7 @@ if (RUN_INTEGRATION_TESTS) {
       const spans = Array<opentelemetry.tracing.ReadableSpan>();
 
       const staticResource = new opentelemetry.resources.Resource({
-        [SEMRESATTRS_SERVICE_NAME]: 'ts-test-otel-prebundled-worker',
+        [ATTR_SERVICE_NAME]: 'ts-test-otel-prebundled-worker',
       });
       const traceExporter: opentelemetry.tracing.SpanExporter = {
         export(spans_, resultCallback) {
@@ -854,7 +853,7 @@ if (RUN_INTEGRATION_TESTS) {
 
     await withFakeGrpcServer(async (port) => {
       const staticResource = new opentelemetry.resources.Resource({
-        [SEMRESATTRS_SERVICE_NAME]: 'test-tracestate-issue-1738',
+        [ATTR_SERVICE_NAME]: 'test-tracestate-issue-1738',
       });
 
       const traceExporter = new OTLPTraceExporter({ url: `http://127.0.0.1:${port}` });
@@ -891,7 +890,7 @@ if (RUN_INTEGRATION_TESTS) {
       otel.start();
 
       const sinks: InjectedSinks<OpenTelemetrySinks> = {
-        exporter: makeWorkflowExporter(workflowSpanExporter, staticResource), // eslint-disable-line @typescript-eslint/no-deprecated
+        exporter: makeWorkflowExporter(workflowSpanExporter, staticResource), // oxlint-disable-line typescript/no-deprecated
       };
 
       const worker = await Worker.create({
@@ -918,7 +917,7 @@ if (RUN_INTEGRATION_TESTS) {
 
         // Get the span context and create a new one with traceState
         const originalSpanContext = parentSpan.spanContext();
-        const traceState = createTraceState('vendor1=value1,vendor2=value2');
+        const traceState = new TraceState('vendor1=value1,vendor2=value2');
         const spanContextWithTraceState = {
           ...originalSpanContext,
           traceState,
@@ -1080,7 +1079,7 @@ test.skip('otel interceptors are complete', async (t) => {
   // Doing this instead of directly changing the `implements` to avoid leaking this in the docs
   const _wfl_inbound = {} as OpenTelemetryInboundInterceptor satisfies Required<WorkflowInboundCallsInterceptor>;
   const _wfl_outbound = {} as OpenTelemetryOutboundInterceptor satisfies Required<
-    Omit<WorkflowOutboundCallsInterceptor, 'startTimer' | 'startSystemNexusOperation'>
+    Omit<WorkflowOutboundCallsInterceptor, 'startTimer'>
   >;
   const _act_inbound =
     {} as OpenTelemetryActivityInboundInterceptor satisfies Required<ActivityInboundCallsInterceptor>;

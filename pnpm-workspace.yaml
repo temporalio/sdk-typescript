@@ -13,12 +13,12 @@ packages:
   - packages/plugin
   - packages/proto
   - packages/test
+  - packages/test-e2e
   - packages/test-helpers
   - packages/testing
   - packages/worker
   - packages/workflow
-  - contrib/ai-sdk
-  - contrib/google-adk-agents
+  - contrib/aws-secrets-manager
   - contrib/interceptors-opentelemetry
   - contrib/interceptors-opentelemetry-v2
   - contrib/external-storage-s3
@@ -38,16 +38,6 @@ minimumReleaseAgeExclude:
   - '@temporalio/*'
   - nexus-rpc
 
-  # The Vercel compatibility package forwards to the standalone AI SDK integration.
-  # Its provider family pins these versions to each other.
-  - ai@7.0.124
-  - '@ai-sdk/gateway@4.0.102'
-  - '@ai-sdk/mcp@2.0.64'
-  - '@ai-sdk/openai@4.0.83'
-  - '@ai-sdk/otel@1.0.124'
-  - '@ai-sdk/provider@4.0.21'
-  - '@ai-sdk/provider-utils@5.0.53'
-
 peerDependencyRules:
   ignoreMissing:
     # Peer of json-joy@9.9.1, missing in memfs@4.6.0
@@ -58,3 +48,7 @@ overrides:
   'minimatch@>=7.0.0 <7.4.8': '>=7.4.8'
   serialize-javascript: '>=7.0.3'
   handlebars: '>=4.7.9'
+
+# Remove this patch when the temporary ./lib/* compatibility exports are removed.
+patchedDependencies:
+  knip@6.40.0: patches/knip@6.40.0.patch

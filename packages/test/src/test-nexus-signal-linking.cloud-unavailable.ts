@@ -128,7 +128,7 @@ export async function twoSyncCaller(endpoint: string, calleeWorkflowId: string):
 function twoSyncServiceHandler(taskQueue: string) {
   const handlers: nexus.ServiceHandlerFor<typeof twoSyncService.operations> = {
     signalWithStart: new temporalnexus.TemporalOperationHandler<{ workflowId: string }, string>({
-      async start(ctx, client, input) {
+      async start(client, input) {
         await client.signalWithStartWorkflow<typeof callee, [string]>(callee, {
           workflowId: input.workflowId,
           taskQueue,
@@ -140,7 +140,7 @@ function twoSyncServiceHandler(taskQueue: string) {
       },
     }),
     signal: new temporalnexus.TemporalOperationHandler<{ workflowId: string }, string>({
-      async start(ctx, client, input) {
+      async start(client, input) {
         await client.getWorkflowHandle(input.workflowId).signal(pingSignal, 'second');
         return temporalnexus.TemporalOperationResult.sync('ok:signal');
       },
@@ -201,7 +201,7 @@ export async function asyncCaller(endpoint: string, calleeWorkflowId: string): P
 function asyncSignalServiceHandler(taskQueue: string) {
   const handlers: nexus.ServiceHandlerFor<typeof asyncSignalService.operations> = {
     signalWithStart: new temporalnexus.TemporalOperationHandler<{ workflowId: string }, string>({
-      async start(ctx, client, input) {
+      async start(client, input) {
         await client.signalWithStartWorkflow<typeof callee, [string]>(callee, {
           workflowId: input.workflowId,
           taskQueue,
@@ -245,77 +245,5 @@ test('async Nexus operation that signals propagates the response link onto Nexus
     // The test server runs with CHASM signal backlinks enabled, so the response link must be present
     // on the NexusOperationStarted event.
     t.is(assertResponseLink(t, startedEvents[0]), calleeWorkflowId);
-  });
-});
-
-////////////////////////////////////////////////////////////////////////////////////////////////////
-// Test: one operation signaling multiple callees lands a response link per callee
-
-const multiSignalService = nexus.service('multiSignaling', {
-  signalMany: nexus.operation<{ workflowIds: string[] }, string>(),
-});
-
-export async function multiCaller(endpoint: string, calleeWorkflowIds: string[]): Promise<string> {
-  const client = workflow.createNexusServiceClient({ endpoint, service: multiSignalService });
-  return await client.executeOperation('signalMany', { workflowIds: calleeWorkflowIds });
-}
-
-function multiSignalServiceHandler(taskQueue: string) {
-  const handlers: nexus.ServiceHandlerFor<typeof multiSignalService.operations> = {
-    signalMany: new temporalnexus.TemporalOperationHandler<{ workflowIds: string[] }, string>({
-      async start(ctx, client, input) {
-        for (const workflowId of input.workflowIds) {
-          await client.signalWithStartWorkflow<typeof callee, [string]>(callee, {
-            workflowId,
-            taskQueue,
-            args: [1],
-            signal: pingSignal,
-            signalArgs: ['multi-signal'],
-          });
-        }
-        return temporalnexus.TemporalOperationResult.sync('ok:multi');
-      },
-    }),
-  };
-  return nexus.serviceHandler(multiSignalService, handlers);
-}
-
-test('one Nexus operation signaling multiple callees lands a response link per callee', async (t) => {
-  const { createWorker, startWorkflow, registerNexusEndpoint, taskQueue } = helpers(t);
-  const { client } = t.context.env;
-  const { endpointName } = await registerNexusEndpoint();
-  const calleeIds = [`multicallee-a-${randomUUID()}`, `multicallee-b-${randomUUID()}`, `multicallee-c-${randomUUID()}`];
-
-  const worker = await createWorker({
-    nexusServices: [multiSignalServiceHandler(taskQueue)],
-  });
-
-  await worker.runUntil(async () => {
-    const callerHandle = await startWorkflow(multiCaller, {
-      args: [endpointName, calleeIds],
-    });
-    t.is(await callerHandle.result(), 'ok:multi');
-
-    for (const calleeId of calleeIds) {
-      t.is(await client.workflow.getHandle(calleeId).result(), 'multi-signal');
-    }
-
-    const callerHistory = await callerHandle.fetchHistory();
-
-    for (const calleeId of calleeIds) {
-      const calleeHistory = await client.workflow.getHandle(calleeId).fetchHistory();
-      assertForwardLinks(t, calleeHistory, callerHandle.workflowId, 1);
-    }
-
-    const completedEvents = getAllEventsOfType(callerHistory, EventType.EVENT_TYPE_NEXUS_OPERATION_COMPLETED);
-    t.is(completedEvents.length, 1, 'expected exactly one NexusOperationCompleted event');
-    const completed = completedEvents[0];
-    // The test server runs with CHASM signal backlinks enabled, so one response link per signaled
-    // callee must be present on the NexusOperationCompleted event.
-    t.is(completed.links!.length, calleeIds.length, 'expected one response link per signaled callee');
-    const responseLinkWorkflowIds = completed.links!.map((l) => l.workflowEvent?.workflowId);
-    for (const calleeId of calleeIds) {
-      t.true(responseLinkWorkflowIds.includes(calleeId), `expected a response link referencing callee ${calleeId}`);
-    }
   });
 });

@@ -1,0 +1,629 @@
+name: On pull request
+
+on:
+  pull_request:
+  # releases/* branches are main-like. A push runs only the debug compile, to warm that cache.
+  push:
+    branches:
+      - main
+      - releases/*
+
+permissions:
+  contents: read
+  actions: write
+
+env:
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  # Push runs only warm the debug compile cache, and only the official repo should write it.
+  # IS_TEMPORALIO_SDK_TYPESCRIPT_REPO is set on the official repo.
+  # The push trigger above is already limited to main and releases/*.
+  WARM_CACHE_ONLY: ${{ vars.IS_TEMPORALIO_SDK_TYPESCRIPT_REPO == 'true' && github.event_name == 'push' }}
+
+  # Use these variables to force specific version of CLI/Time Skipping Server for SDK tests
+  TESTS_CLI_VERSION: 'v1.9.3-nexus-serialization-context'
+  # TESTS_TIME_SKIPPING_SERVER_VERSION: 'v1.24.1'
+
+jobs:
+  # Compile native bridge code for each target platform.
+  # Uploads the native library for each target as a build artifact.
+  compile-native-binaries-debug:
+    timeout-minutes: 20
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux-x64
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            out-file: libtemporal_sdk_typescript_bridge.so
+          - platform: linux-arm
+            runner: ubuntu-24.04-arm64-2-core
+            target: aarch64-unknown-linux-gnu
+            out-file: libtemporal_sdk_typescript_bridge.so
+          - platform: macos-arm
+            runner: macos-15
+            target: aarch64-apple-darwin
+            out-file: libtemporal_sdk_typescript_bridge.dylib
+          - platform: windows-x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            out-file: temporal_sdk_typescript_bridge.dll
+    name: Compile Native Binaries (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+
+      - uses: ./.github/actions/compile-native-binary
+        with:
+          profile: debug
+          platform: ${{ matrix.platform }}
+          target: ${{ matrix.target }}
+          out-file: ${{ matrix.out-file }}
+          cache-suffix: -debug
+          save-cache: ${{ env.WARM_CACHE_ONLY }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+  # Pack the @temporalio/* packages once, from the debug binaries, for the end-to-end tests.
+  build-packages:
+    name: Build Packages
+    if: github.event_name == 'pull_request'
+    needs:
+      - compile-native-binaries-debug
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+
+      - id: build
+        uses: ./.github/actions/build-packages
+        with:
+          platform: linux-x64
+          pattern: corebridge-native-debug-*
+
+      - name: Save package tarballs artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: package-tarballs
+          path: ${{ steps.build.outputs.tarball-dir }}
+          if-no-files-found: error
+
+  # Compile the workspace against this platform's debug binary and run the test suite.
+  integration-tests:
+    if: github.event_name == 'pull_request'
+    timeout-minutes: 30
+    needs:
+      - compile-native-binaries-debug
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 26, bun] # Min and max officially supported Node versions + Bun
+        platform: [linux-x64, linux-arm, macos-arm, windows-x64]
+        include:
+          - platform: linux-x64
+            runner: ubuntu-latest
+            # For efficiency, we only run non-reuse-v8-context tests on this platform
+            reuse-v8-context: false
+          - platform: linux-arm
+            runner: ubuntu-24.04-arm64-2-core
+            reuse-v8-context: true
+          - platform: macos-arm
+            runner: macos-15
+            reuse-v8-context: true
+          - platform: windows-x64
+            runner: windows-latest
+            reuse-v8-context: true
+    runs-on: ${{ matrix.runner }}
+    # Allow Bun test failures since support is experimental
+    continue-on-error: ${{ matrix.node == 'bun' }}
+    name: Run Integration Tests (${{ matrix.platform }}, ${{ matrix.node == 'bun' && 'Bun' || format('Node {0}', matrix.node) }}, Reuse V8 Context ${{ matrix.reuse-v8-context }})
+    env:
+      # Per-package result JSON + full logs are written here by scripts/ava-ci.ts,
+      # archived as the test-logs-* artifact, and aggregated by the ci-summary job.
+      TEST_RESULTS_DIR: ${{ github.workspace }}/.test-results
+      TEST_LOGS_ARTIFACT_NAME: test-logs-${{ matrix.platform }}-${{ matrix.node }}-${{ matrix.reuse-v8-context && 'reuse' || 'noreuse' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+
+      - name: Download core-bridge native libraries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: corebridge-native-debug-${{ matrix.platform }}
+          path: ./packages/core-bridge/releases
+
+      - name: Setup Node and Install Dependencies
+        if: matrix.node != 'bun'
+        uses: ./.github/actions/setup-node-deps
+        with:
+          node-version: ${{ matrix.node-release-override || matrix.node }}
+          platform: ${{ matrix.platform }}
+
+      - name: Setup Bun and Install Dependencies
+        if: matrix.node == 'bun'
+        uses: ./.github/actions/setup-bun-deps
+        with:
+          platform: ${{ matrix.platform }}
+          bun-version: latest
+
+      # On Windows, the 'runner.temp' variable uses backslashes as path separators, but
+      # that may pose problems in later steps when we try to join that with subpaths;
+      # e.g. '${{ runner.temp }}/npm-registry' would get interpolated to 'd:\a\_temp/npm-registry',
+      # which may effectively get interpreted as by bash as 'd:a_temp/npm-registry', resulting in
+      # the apparition of an unwanted 'a_temp' directory.
+      #
+      # This step ensures that the 'runner.temp' variable is normalized to use forward slashes.
+      - name: Get normalized path to temp directory
+        id: tmp-dir
+        run: echo "dir=$(pwd)" >> ${GITHUB_OUTPUT}
+        working-directory: ${{ runner.temp }}
+
+      - name: Compile code
+        run: pnpm --recursive --stream --filter '!@temporalio/core-bridge' --filter '!typescript-sdk' run build
+
+      - name: Install Temporal CLI
+        uses: temporalio/setup-temporal@8bde337644eaaa6644b8b527d9a8406c2207de5b # v0
+        with:
+          version: ${{ env.TESTS_CLI_VERSION }}
+
+      - name: Run Temporal CLI
+        working-directory: ${{ runner.temp }}
+        # Graceful poll shutdown can make Core panic on Worker shutdown, so the last flag disables it
+        run: |
+          temporal server start-dev \
+            --db-filename temporal.sqlite \
+            --sqlite-pragma journal_mode=WAL \
+            --sqlite-pragma synchronous=OFF \
+            --headless &> ./devserver.log \
+            --dynamic-config-value system.enableActivityEagerExecution=true \
+            --dynamic-config-value history.enableRequestIdRefLinks=true \
+            --dynamic-config-value frontend.activityAPIsEnabled=true \
+            --dynamic-config-value activity.enableStandalone=true \
+            --dynamic-config-value activity.startDelayEnabled=true \
+            --dynamic-config-value 'activity.longPollTimeout="5000ms"' \
+            --dynamic-config-value history.enableChasm=true \
+            --dynamic-config-value history.enableTransitionHistory=true \
+            --dynamic-config-value frontend.enableCancelWorkerPollsOnShutdown=false &
+
+      # `@temporalio/test` alone is about 60% of the test wall time, and the root `test` script
+      # runs the workspace packages one at a time. Run it alongside the other packages instead,
+      # which stay serial among themselves. Every suite starts its own ephemeral server or its own
+      # task queues on the shared dev server, so the two groups do not interfere.
+      - name: Run Tests (Node)
+        if: matrix.node != 'bun'
+        run: |
+          pnpm --filter @temporalio/test run test &
+          core_pid=$!
+          pnpm --recursive --parallel --workspace-concurrency=1 --stream --filter '!@temporalio/test' run test &
+          rest_pid=$!
+          status=0
+          wait "$core_pid" || status=1
+          wait "$rest_pid" || status=1
+          exit "$status"
+        env:
+          RUN_INTEGRATION_TESTS: true
+          REUSE_V8_CONTEXT: ${{ matrix.reuse-v8-context }}
+
+      - name: Run Tests (Bun)
+        if: matrix.node == 'bun'
+        run: |
+          pnpm --filter @temporalio/test run test &
+          core_pid=$!
+          pnpm --recursive --parallel --workspace-concurrency=1 --stream --filter '!@temporalio/test' run test &
+          rest_pid=$!
+          status=0
+          wait "$core_pid" || status=1
+          wait "$rest_pid" || status=1
+          exit "$status"
+        env:
+          AVA_RUNTIME: bun
+          RUN_INTEGRATION_TESTS: true
+          REUSE_V8_CONTEXT: ${{ matrix.reuse-v8-context }}
+
+      # (Per-package results are printed by the wrapper into the "Run Tests" log
+      # above, and aggregated across all jobs by the `ci-summary` job below.)
+
+      - name: Upload test logs
+        id: upload-test-logs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: ${{ env.TEST_LOGS_ARTIFACT_NAME }}
+          path: ${{ env.TEST_RESULTS_DIR }}
+          retention-days: 7
+          if-no-files-found: ignore
+          # TEST_RESULTS_DIR is a dot-directory (.test-results); upload-artifact
+          # excludes files under dot-dirs unless this is set, which would leave the
+          # ci-summary job with no results to report.
+          include-hidden-files: true
+
+      - name: Report test logs artifact
+        if: ${{ always() && steps.upload-test-logs.outputs.artifact-id != '' }}
+        run: |
+          echo "- CI artifact: $TEST_LOGS_ARTIFACT_NAME"
+
+      - name: Upload Dev Server logs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure() || cancelled()
+        with:
+          name: integration-tests-${{ matrix.platform }}-${{ matrix.node }}-${{ matrix.reuse-v8-context && 'reuse' || 'noreuse' }}-devserver-logs
+          path: ${{ steps.tmp-dir.outputs.dir }}/devserver.log
+
+  cloud-integration-tests:
+    name: Cloud Integration Tests
+    if: ${{ github.event_name == 'pull_request' && vars.IS_TEMPORALIO_SDK_TYPESCRIPT_REPO == 'true' && github.actor != 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository }}
+    timeout-minutes: 40
+    needs:
+      - compile-native-binaries-debug
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      TEMPORAL_CLIENT_CLOUD_API_VERSION: v0.19.1
+      CLOUD_TEST_OUTPUT_ARTIFACT_NAME: cloud-integration-tests-output
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+
+      - name: Download core-bridge native library
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: corebridge-native-debug-linux-x64
+          path: ./packages/core-bridge/releases
+
+      - name: Setup Node and install dependencies
+        uses: ./.github/actions/setup-node-deps
+        with:
+          node-version: 24
+          platform: linux-x64
+
+      - name: Compile code
+        run: pnpm --recursive --stream --filter '!@temporalio/core-bridge' --filter '!typescript-sdk' run build
+
+      - name: Generate Cloud test certificates
+        run: |
+          cert_dir="$RUNNER_TEMP/cloud-test-certs"
+          mkdir "$cert_dir"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -keyout "$cert_dir/ca.key" -out "$cert_dir/ca.pem" \
+            -subj '/CN=Temporal TypeScript SDK Cloud CI CA'
+          openssl req -newkey rsa:2048 -nodes \
+            -keyout "$cert_dir/client.key" -out "$cert_dir/client.csr" \
+            -subj '/CN=Temporal TypeScript SDK Cloud CI'
+          openssl x509 -req -days 1 -in "$cert_dir/client.csr" \
+            -CA "$cert_dir/ca.pem" -CAkey "$cert_dir/ca.key" -CAcreateserial \
+            -out "$cert_dir/client.pem" -extfile <(printf 'extendedKeyUsage=clientAuth')
+          {
+            echo "TEMPORAL_CLOUD_CLIENT_CA_PATH=$cert_dir/ca.pem"
+            echo "TEMPORAL_TLS_CLIENT_CERT_PATH=$cert_dir/client.pem"
+            echo "TEMPORAL_TLS_CLIENT_KEY_PATH=$cert_dir/client.key"
+          } >> "$GITHUB_ENV"
+
+      - name: Create Cloud mTLS namespace
+        id: create-cloud-namespace
+        run: node scripts/cloud-namespace.ts create mtls
+        env:
+          TEMPORAL_CLIENT_CLOUD_API_KEY: ${{ secrets.TEMPORAL_CLIENT_CLOUD_API_KEY }}
+
+      - name: Create Cloud API key namespace
+        id: create-cloud-api-key-namespace
+        run: node scripts/cloud-namespace.ts create api-key
+        env:
+          TEMPORAL_CLIENT_CLOUD_API_KEY: ${{ secrets.TEMPORAL_CLIENT_CLOUD_API_KEY }}
+
+      - name: Run tests against Temporal Cloud
+        # Fail a hung suite while leaving job-level time for namespace cleanup and log upload.
+        timeout-minutes: 20
+        run: |
+          # test-temporal-cloud.ts reads the client certificate and key contents, not their paths.
+          TEMPORAL_CLOUD_MTLS_TEST_CLIENT_CERT="$(cat "$TEMPORAL_TLS_CLIENT_CERT_PATH")"
+          TEMPORAL_CLOUD_MTLS_TEST_CLIENT_KEY="$(cat "$TEMPORAL_TLS_CLIENT_KEY_PATH")"
+          export TEMPORAL_CLOUD_MTLS_TEST_CLIENT_CERT TEMPORAL_CLOUD_MTLS_TEST_CLIENT_KEY
+          pnpm --silent test:cloud | tee cloud-integration.tap
+        env:
+          RUN_INTEGRATION_TESTS: true
+          REUSE_V8_CONTEXT: true
+          TEMPORAL_TEST_ENV_CONFIG_SERVER: true
+          TEMPORAL_ADDRESS: ${{ steps.create-cloud-namespace.outputs.address }}
+          TEMPORAL_NAMESPACE: ${{ steps.create-cloud-namespace.outputs.namespace }}
+
+          # For test-temporal-cloud.ts, against this run's namespaces
+          TEMPORAL_CLOUD_MTLS_TEST_TARGET_HOST: ${{ steps.create-cloud-namespace.outputs.address }}
+          TEMPORAL_CLOUD_MTLS_TEST_NAMESPACE: ${{ steps.create-cloud-namespace.outputs.namespace }}
+          TEMPORAL_CLOUD_API_KEY_TEST_TARGET_HOST: ${{ steps.create-cloud-api-key-namespace.outputs.address }}
+          TEMPORAL_CLOUD_API_KEY_TEST_NAMESPACE: ${{ steps.create-cloud-api-key-namespace.outputs.namespace }}
+          TEMPORAL_CLOUD_API_KEY_TEST_API_KEY: ${{ secrets.TEMPORAL_CLIENT_CLOUD_API_KEY }}
+          # The Cloud Operations API has a single global endpoint.
+          TEMPORAL_CLOUD_OPS_TEST_TARGET_HOST: saas-api.tmprl.cloud:443
+          TEMPORAL_CLOUD_OPS_TEST_NAMESPACE: ${{ steps.create-cloud-api-key-namespace.outputs.namespace }}
+          TEMPORAL_CLOUD_OPS_TEST_API_KEY: ${{ secrets.TEMPORAL_CLIENT_CLOUD_API_KEY }}
+          TEMPORAL_CLOUD_OPS_TEST_API_VERSION: ${{ env.TEMPORAL_CLIENT_CLOUD_API_VERSION }}
+
+      - name: Delete Cloud mTLS namespace
+        if: ${{ always() && steps.create-cloud-namespace.outputs.namespace != '' }}
+        run: node scripts/cloud-namespace.ts delete "${{ steps.create-cloud-namespace.outputs.namespace }}"
+        env:
+          TEMPORAL_CLIENT_CLOUD_API_KEY: ${{ secrets.TEMPORAL_CLIENT_CLOUD_API_KEY }}
+
+      - name: Delete Cloud API key namespace
+        if: ${{ always() && steps.create-cloud-api-key-namespace.outputs.namespace != '' }}
+        run: node scripts/cloud-namespace.ts delete "${{ steps.create-cloud-api-key-namespace.outputs.namespace }}"
+        env:
+          TEMPORAL_CLIENT_CLOUD_API_KEY: ${{ secrets.TEMPORAL_CLIENT_CLOUD_API_KEY }}
+
+      - name: Upload Cloud test output
+        id: upload-cloud-test-output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ env.CLOUD_TEST_OUTPUT_ARTIFACT_NAME }}
+          path: cloud-integration.tap
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Report Cloud test output artifact
+        if: ${{ always() && steps.upload-cloud-test-output.outputs.artifact-id != '' }}
+        run: |
+          echo "- CI artifact: $CLOUD_TEST_OUTPUT_ARTIFACT_NAME"
+
+  # Publish the packed packages to a local Verdaccio registry, then run the end-to-end tests against them.
+  end-to-end-tests:
+    name: End-to-end Tests (${{ matrix.platform }}, Node ${{ matrix.node }})
+    if: github.event_name == 'pull_request'
+    needs:
+      - build-packages
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 26] # Min and max officially supported Node versions
+        platform: [linux-x64, linux-arm, macos-arm, windows-x64]
+        include:
+          - platform: linux-x64
+            runner: ubuntu-latest
+          - platform: linux-arm
+            runner: ubuntu-24.04-arm64-2-core
+          - platform: macos-arm
+            runner: macos-15
+          - platform: windows-x64
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: false
+
+      - name: Setup Node and Install Dependencies
+        uses: ./.github/actions/setup-node-deps
+        with:
+          node-version: ${{ matrix.node }}
+          platform: ${{ matrix.platform }}
+
+      # Normalize runner.temp on Windows (backslashes break bash path joins).
+      - name: Get normalized path to temp directory
+        id: tmp-dir
+        run: |
+          if command -v cygpath >/dev/null 2>&1; then
+            dir=$(cygpath -m "$(pwd)")
+          else
+            dir=$(pwd)
+          fi
+          echo "dir=${dir}" >> "$GITHUB_OUTPUT"
+        working-directory: ${{ runner.temp }}
+
+      - name: Restore package tarballs artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: package-tarballs
+          path: ${{ runner.temp }}/tarballs
+
+      - name: Install Temporal CLI
+        uses: temporalio/setup-temporal@8bde337644eaaa6644b8b527d9a8406c2207de5b # v0
+        with:
+          version: ${{ env.TESTS_CLI_VERSION }}
+
+      - name: Run Temporal CLI
+        working-directory: ${{ steps.tmp-dir.outputs.dir }}
+        # Graceful poll shutdown can make Core panic on Worker shutdown, so the last flag disables it
+        run: |
+          mkdir -p e2e-results
+          temporal server start-dev \
+            --db-filename temporal.sqlite \
+            --sqlite-pragma journal_mode=WAL \
+            --sqlite-pragma synchronous=OFF \
+            --headless &> ./e2e-results/devserver.log \
+            --dynamic-config-value system.enableActivityEagerExecution=true \
+            --dynamic-config-value history.enableRequestIdRefLinks=true \
+            --dynamic-config-value frontend.activityAPIsEnabled=true \
+            --dynamic-config-value activity.enableStandalone=true \
+            --dynamic-config-value activity.startDelayEnabled=true \
+            --dynamic-config-value 'activity.longPollTimeout="5000ms"' \
+            --dynamic-config-value history.enableChasm=true \
+            --dynamic-config-value history.enableTransitionHistory=true \
+            --dynamic-config-value frontend.enableCancelWorkerPollsOnShutdown=false &
+
+      - name: Run end-to-end tests
+        run: pnpm --filter @temporalio/test-e2e run test:e2e --tarball-dir ${{ steps.tmp-dir.outputs.dir }}/tarballs
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+          TEST_RESULTS_DIR: ${{ runner.temp }}/e2e-results
+          # Used by the hello-world-mtls sample, which is skipped when they are not set
+          TEMPORAL_ADDRESS: ${{ vars.TEMPORAL_CLIENT_NAMESPACE }}.tmprl.cloud:7233
+          TEMPORAL_NAMESPACE: ${{ vars.TEMPORAL_CLIENT_NAMESPACE }}
+          TEMPORAL_CLIENT_CERT: ${{ secrets.TEMPORAL_CLIENT_CERT }}
+          TEMPORAL_CLIENT_KEY: ${{ secrets.TEMPORAL_CLIENT_KEY }}
+          TEMPORAL_TASK_QUEUE: ${{ format('tssdk-ci-{0}-{1}-sample-hello-world-mtls-{2}-{3}', matrix.platform, matrix.node, github.run_id, github.run_attempt) }}
+
+      - name: Upload end-to-end test logs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure() || cancelled()
+        with:
+          name: end-to-end-tests-${{ matrix.platform }}-${{ matrix.node }}-logs
+          path: ${{ runner.temp }}/e2e-results
+
+  typescript-compatibility:
+    name: TypeScript 5.7 Consumer Compatibility
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+
+      - name: Setup Node and Install Dependencies
+        uses: ./.github/actions/setup-node-deps
+        with:
+          node-version: '22'
+          platform: 'linux-x64'
+
+      - name: Compile all non-rust code with the build compiler
+        run: pnpm --recursive --stream --filter '!@temporalio/core-bridge' --filter '!typescript-sdk' run build
+
+      - name: Type-check existing tests with the minimum supported TypeScript
+        run: pnpm test:typescript-compatibility
+
+  conventions:
+    name: Lint and Prune
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/conventions.yml
+
+  # Runs the features repo tests with this repo's current SDK code
+  # FIXME: Update this job to reuse native build artifacts from compile-native-binaries
+  features-tests:
+    name: Features Tests
+    if: github.event_name == 'pull_request'
+    uses: temporalio/features/.github/workflows/typescript.yaml@main
+    with:
+      typescript-repo-path: ${{github.event.pull_request.head.repo.full_name}}
+      version: ${{github.event.pull_request.head.ref}}
+      version-is-repo-ref: true
+
+  stress-tests-no-reuse-context:
+    name: Stress Tests (No Reuse V8 Context)
+    if: github.event_name == 'pull_request'
+    # FIXME: Update this job to reuse native build artifacts from compile-native-binaries
+    uses: ./.github/workflows/stress.yml
+    with:
+      test-type: ci-stress
+      test-timeout-minutes: 20
+      reuse-v8-context: false
+
+  stress-tests-reuse-context:
+    name: Stress Tests (Reuse V8 Context)
+    if: github.event_name == 'pull_request'
+    # FIXME: Update this job to reuse native build artifacts from compile-native-binaries
+    uses: ./.github/workflows/stress.yml
+    with:
+      test-type: ci-stress
+      test-timeout-minutes: 20
+      reuse-v8-context: true
+
+  docs:
+    name: Build Docs
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/docs.yml
+    with:
+      # Can't publish from forks, as secrets won't be available
+      publish_target: ${{ vars.IS_TEMPORALIO_SDK_TYPESCRIPT_REPO == 'true' && 'draft' || '' }}
+    secrets:
+      ALGOLIA_API_KEY: ${{ secrets.ALGOLIA_API_KEY }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+
+  # The single required status check for merging: a PR can merge only if every job in
+  # `needs` passed. Kept separate from ci-summary so that a bug in the summary script
+  # can't block merges.
+  required-pr-checks:
+    name: Required PR Checks
+    # Without always(), this job would be skipped when a dependency fails, and GitHub
+    # treats a skipped required check as passing.
+    if: ${{ always() && github.event_name == 'pull_request' }}
+    needs:
+      - compile-native-binaries-debug
+      - build-packages
+      - end-to-end-tests
+      - integration-tests
+      - cloud-integration-tests
+      - typescript-compatibility
+      - conventions
+      - features-tests
+      - stress-tests-no-reuse-context
+      - stress-tests-reuse-context
+      - docs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail if any check failed or was cancelled
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: exit 1
+
+  ci-summary:
+    name: CI
+    if: ${{ always() && github.event_name == 'pull_request' }}
+    needs:
+      - compile-native-binaries-debug
+      - build-packages
+      - end-to-end-tests
+      - integration-tests
+      - cloud-integration-tests
+      - typescript-compatibility
+      - conventions
+      - features-tests
+      - stress-tests-no-reuse-context
+      - stress-tests-reuse-context
+      - docs
+    runs-on: ubuntu-latest
+    steps:
+      - name: 'Checkout code'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # This job installs no dependencies; native type stripping needs Node >= 22.18.
+          node-version: '24'
+
+      - name: Download test result artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: test-logs-*
+          path: all-results
+        continue-on-error: true
+
+      - name: Collect per-cell job results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?per_page=100" > jobs.json || echo '{}' > jobs.json
+
+      - name: Write consolidated summary
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          AGG_RESULTS_DIR: all-results
+          JOBS_JSON_FILE: jobs.json
+        run: node scripts/ci-run-summary.ts
+
+      # Make this rollup check red when any dependency failed (the summary above is
+      # written by the previous step regardless, so it always renders).
+      - name: Fail if any check failed
+        if: ${{ contains(needs.*.result, 'failure') }}
+        run: |
+          echo "One or more checks failed — see the CI Summary above."
+          exit 1

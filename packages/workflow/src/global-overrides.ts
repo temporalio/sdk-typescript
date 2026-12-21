@@ -43,7 +43,28 @@ export function overrideGlobals(): void {
 
   global.Date.prototype = OriginalDate.prototype;
 
-  const timeoutCancellationScopes = new Map<number, CancellationScope>();
+  // Use workflow time for Temporal.Now when available.
+  const Temporal = global.Temporal;
+  if (Temporal !== undefined) {
+    const temporalNow = Temporal.Now;
+    // Reject unknown clock methods before installing deterministic replacements.
+    for (const key of Reflect.ownKeys(temporalNow)) {
+      if (typeof temporalNow[key] === 'function' && key !== 'timeZoneId') {
+        temporalNow[key] = () => {
+          throw new DeterminismViolationError(`Temporal.Now.${String(key)} is not supported in Workflows`);
+        };
+      }
+    }
+    const getNow = () => Temporal.Instant.fromEpochMilliseconds(getActivator().now);
+    const getZonedDateTime = (timeZoneLike?: unknown) =>
+      getNow().toZonedDateTimeISO(timeZoneLike === undefined ? temporalNow.timeZoneId() : timeZoneLike);
+
+    temporalNow.instant = getNow;
+    temporalNow.zonedDateTimeISO = getZonedDateTime;
+    temporalNow.plainDateTimeISO = (timeZoneLike?: unknown) => getZonedDateTime(timeZoneLike).toPlainDateTime();
+    temporalNow.plainDateISO = (timeZoneLike?: unknown) => getZonedDateTime(timeZoneLike).toPlainDate();
+    temporalNow.plainTimeISO = (timeZoneLike?: unknown) => getZonedDateTime(timeZoneLike).toPlainTime();
+  }
 
   /**
    * @param ms sleep duration -  number of milliseconds. If given a negative number, value will be set to 1.
@@ -51,6 +72,7 @@ export function overrideGlobals(): void {
   global.setTimeout = function (cb: (...args: any[]) => any, ms: number, ...args: any[]): number {
     ms = Math.max(1, ms);
     const activator = getActivator();
+    const { timeoutCancellationScopes } = activator;
     if (activator.hasFlag(SdkFlags.NonCancellableScopesAreShieldedFromPropagation)) {
       // Capture the sequence number that sleep will allocate
       const seq = activator.nextSeqs.timer;
@@ -89,6 +111,7 @@ export function overrideGlobals(): void {
 
   global.clearTimeout = function (handle: number): void {
     const activator = getActivator();
+    const { timeoutCancellationScopes } = activator;
     const timerScope = timeoutCancellationScopes.get(handle);
     if (timerScope) {
       timeoutCancellationScopes.delete(handle);

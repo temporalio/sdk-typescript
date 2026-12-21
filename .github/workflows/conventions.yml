@@ -29,7 +29,8 @@ jobs:
       - name: Install protoc
         uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3
         with:
-          version: '23.x'
+          # Keep in sync with sdk-core's mise.toml and the manylinux protobuf-url in on-merge-to-main.yml
+          version: '23.4'
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upgrade Rust to latest stable
@@ -38,7 +39,7 @@ jobs:
           components: clippy
 
       - name: Rust Cargo and Build cache
-        uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-bin: false
           workspaces: packages/core-bridge -> target
@@ -48,14 +49,14 @@ jobs:
           save-if: false
 
       - name: Install nexgen
-        run: cargo install nexgen --version '=0.2.6' --locked --features advanced
+        run: cargo install nexgen --version '=0.2.15' --locked --features advanced
 
       - name: Check generated System Nexus bindings are up to date
         run: |
           pnpm --filter @temporalio/workflow run gen:system-nexus
-          if [ -n "$(git status --porcelain -- packages/workflow/src/nexus/system/generated)" ]; then
-            git diff -- packages/workflow/src/nexus/system/generated
-            echo "::error::System Nexus bindings are out of date. Run 'pnpm --filter @temporalio/workflow run gen:system-nexus' with nexgen 0.2.6 and commit the result."
+          if [ -n "$(git status --porcelain -- packages/workflow/src/nexus/system/generated packages/common/src/nexus/notifications/generated)" ]; then
+            git diff -- packages/workflow/src/nexus/system/generated packages/common/src/nexus/notifications/generated
+            echo "::error::System Nexus bindings are out of date. Run 'pnpm --filter @temporalio/workflow run gen:system-nexus' with nexgen 0.2.15 and commit the result."
             exit 1
           fi
 
@@ -72,4 +73,6 @@ jobs:
           fi
 
       - run: pnpm run lint:check
+      - name: Test scripts
+        run: pnpm release:test
       - run: pnpm run lint:prune

@@ -10,10 +10,12 @@ import {
   SymbolBasedInstanceOfError,
 } from '@temporalio/common/internal/internal-workflow';
 import {
+  decodeExternalStorageReferences,
+  encodeExternalStorageReferences,
   encodeMapToPayloads,
+  externalStorageRetrieveVisitOptions,
+  externalStorageStoreVisitOptions,
   decodeMapFromPayloads,
-  extstoreInboundOptions,
-  extstoreStoreOptions,
   visit,
   walkCreateScheduleRequest,
   walkDescribeScheduleResponse,
@@ -56,7 +58,7 @@ import {
 } from './schedule-helpers';
 import type { BaseClientOptions, LoadedWithDefaults, WithDefaults } from './base-client';
 import { BaseClient, defaultBaseClientOptions } from './base-client';
-import { rethrowKnownErrorTypes } from './helpers';
+import { rethrowKnownErrorTypes, workflowContextDeriver } from './helpers';
 
 /**
  * Handle to a single Schedule
@@ -250,7 +252,7 @@ export class ScheduleClient extends BaseClient {
           : undefined,
       initialPatch: {
         triggerImmediately: opts.state?.triggerImmediately
-          ? { overlapPolicy: temporal.api.enums.v1.ScheduleOverlapPolicy.SCHEDULE_OVERLAP_POLICY_ALLOW_ALL }
+          ? { overlapPolicy: encodeScheduleOverlapPolicy(opts.policies?.overlap) }
           : undefined,
         backfillRequest: opts.state?.backfill
           ? opts.state.backfill.map((x) => ({
@@ -268,15 +270,22 @@ export class ScheduleClient extends BaseClient {
         await visit(
           req,
           walkCreateScheduleRequest,
-          extstoreStoreOptions(externalStorage, {
+          externalStorageStoreVisitOptions({
+            externalStorage,
+            namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
               id: startWorkflow?.workflowId ?? undefined,
               type: startWorkflow?.workflowType?.name ?? undefined,
             },
+            payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(req, walkCreateScheduleRequest, this.dataConverter, {
+          deriveContext: workflowContextDeriver(this.options.namespace),
+        });
       }
       const res = await this.workflowService.createSchedule(req);
       return { conflictToken: res.conflictToken };
@@ -299,8 +308,19 @@ export class ScheduleClient extends BaseClient {
         namespace: this.options.namespace,
         scheduleId,
       });
-      const externalStorage = this.dataConverter.externalStorage;
-      await visit(response, walkDescribeScheduleResponse, extstoreInboundOptions(externalStorage));
+      await decodeExternalStorageReferences(response, walkDescribeScheduleResponse, this.dataConverter, {
+        // The schedule's workflow action is decoded with that workflow's context.
+        deriveContext: workflowContextDeriver(this.options.namespace),
+      });
+      await visit(
+        response,
+        walkDescribeScheduleResponse,
+        externalStorageRetrieveVisitOptions({
+          externalStorage: this.dataConverter.externalStorage,
+          payloadCache: this.payloadCache,
+          driverOperationLimit: this.driverOperationLimit,
+        })
+      );
       return response;
     } catch (err: any) {
       this.rethrowGrpcError(err, 'Failed to describe schedule', scheduleId);
@@ -340,15 +360,22 @@ export class ScheduleClient extends BaseClient {
         await visit(
           req,
           walkUpdateScheduleRequest,
-          extstoreStoreOptions(externalStorage, {
+          externalStorageStoreVisitOptions({
+            externalStorage,
+            namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
               id: startWorkflow?.workflowId ?? undefined,
               type: startWorkflow?.workflowType?.name ?? undefined,
             },
+            payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(req, walkUpdateScheduleRequest, this.dataConverter, {
+          deriveContext: workflowContextDeriver(this.options.namespace),
+        });
       }
       return await this.workflowService.updateSchedule(req);
     } catch (err: any) {
@@ -413,7 +440,6 @@ export class ScheduleClient extends BaseClient {
     let nextPageToken: Uint8Array | undefined = undefined;
     for (;;) {
       let response: temporal.api.workflowservice.v1.ListSchedulesResponse;
-      const externalStorage = this.dataConverter.externalStorage;
       try {
         response = await this.workflowService.listSchedules({
           nextPageToken,
@@ -421,11 +447,19 @@ export class ScheduleClient extends BaseClient {
           maximumPageSize: options?.pageSize,
           query: options?.query,
         });
-        await visit(response, walkListSchedulesResponse, extstoreInboundOptions(externalStorage));
+        await decodeExternalStorageReferences(response, walkListSchedulesResponse, this.dataConverter);
+        await visit(
+          response,
+          walkListSchedulesResponse,
+          externalStorageRetrieveVisitOptions({
+            externalStorage: this.dataConverter.externalStorage,
+            payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
+          })
+        );
       } catch (e) {
         this.rethrowGrpcError(e, 'Failed to list schedules', undefined);
       }
-
       for (const raw of response.schedules ?? []) {
         yield <ScheduleSummary>{
           scheduleId: raw.scheduleId,

@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import type vm from 'node:vm';
+import vm from 'node:vm';
 import type { ExecutionContext, TestFn } from 'ava';
 import anyTest from 'ava';
 import dedent from 'dedent';
@@ -15,7 +16,13 @@ import {
 } from '@temporalio/common';
 import { msToTs } from '@temporalio/common/time';
 import { coresdk, temporal } from '@temporalio/proto';
-import { sleep as workflowSleep, type WorkflowInfo } from '@temporalio/workflow';
+import {
+  enhancedStackTraceQuery,
+  sleep as workflowSleep,
+  stackTraceQuery,
+  type EnhancedStackTrace,
+  type WorkflowInfo,
+} from '@temporalio/workflow';
 import { bundleWorkflowCode, DefaultLogger, LogTimestamp, type LogEntry } from '@temporalio/worker';
 import {
   invokePatchActivationCallback,
@@ -47,6 +54,7 @@ export interface Context {
 const test = anyTest as TestFn<Context>;
 
 function injectCustomConsole(logsGetter: (runId: string) => unknown[][], context: vm.Context) {
+  vm.runInContext('if (typeof Temporal !== "undefined") Temporal.Now.unsupported = () => 0;', context);
   context.console = {
     log(...args: unknown[]) {
       const { runId } = context.__TEMPORAL_ACTIVATOR__.info;
@@ -609,6 +617,43 @@ test('throwAsync', async (t) => {
     ])
   );
 });
+
+// Bun does not apply the bundle's source map to Workflow stack traces.
+(isBun ? test.skip : test)('stack trace paths preserve special characters: throwWithSpecialCharacters', async (t) => {
+  const completion = cleanWorkflowFailureStackTrace(await activate(t, makeStartWorkflow(t.context.workflowType)));
+  compareCompletion(
+    t,
+    completion,
+    makeSuccess([
+      makeFailWorkflowExecution(
+        'failure',
+        dedent`
+          ApplicationFailure: failure
+              at $CLASS.nonRetryable (common/src/failure.ts)
+              at throwWithSpecialCharacters (test/src/workflows/throw é %41.ts)
+        `
+      ),
+    ])
+  );
+});
+
+// Bun does not support the promise hooks used to capture Workflow stack traces.
+(isBun ? test.skip : test)(
+  'enhanced stack trace paths preserve special characters: sleepWithSpecialCharacters',
+  async (t) => {
+    await activate(t, makeStartWorkflow(t.context.workflowType));
+    const completion = await activate(t, makeQueryWorkflow('stack', '__enhanced_stack_trace', []));
+    const response = completion.successful!.commands![0].respondToQuery!.succeeded!.response!;
+    const { stacks, sources } = defaultPayloadConverter.fromPayload<EnhancedStackTrace>(response);
+    const sourcePath = path.resolve(__dirname, '../src/workflows/throw é %41.ts');
+
+    const location = stacks
+      .flatMap((stack) => stack.locations)
+      .find((location) => location.function_name === 'sleepWithSpecialCharacters');
+    t.is(location?.file_path, sourcePath);
+    t.deepEqual(sources[sourcePath], [{ line_offset: 0, content: readFileSync(sourcePath, 'utf8') }]);
+  }
+);
 
 test('date', async (t) => {
   const { startTime, logs, workflowType } = t.context;
@@ -1895,16 +1940,23 @@ test('resolve activity with failure - http', async (t) => {
 
 test('globalOverrides', async (t) => {
   const { workflowType, logs } = t.context;
+  const now = 12345;
   {
-    const completion = await activate(t, makeStartWorkflow(workflowType));
+    const completion = await activate(t, makeStartWorkflow(workflowType, undefined, now));
     compareCompletion(t, completion, makeSuccess());
   }
-  t.deepEqual(
-    logs,
-    ['WeakRef' /* First error happens on startup */, 'FinalizationRegistry', 'WeakRef'].map((type) => [
-      `DeterminismViolationError: ${type} cannot be used in Workflows because v8 GC is non-deterministic`,
-    ])
-  );
+  const expectedLogs: unknown[][] = [
+    'WeakRef' /* First error happens on startup */,
+    'FinalizationRegistry',
+    'WeakRef',
+  ].map((type) => [
+    `DeterminismViolationError: ${type} cannot be used in Workflows because v8 GC is non-deterministic`,
+  ]);
+  if ((globalThis as any).Temporal !== undefined) {
+    expectedLogs.push([now], [now], ['1970-01-01T00:00:12.345'], ['1970-01-01'], ['00:00:12.345']);
+    expectedLogs.push(['DeterminismViolationError: Temporal.Now.unsupported is not supported in Workflows']);
+  }
+  t.deepEqual(logs, expectedLogs);
 });
 
 test('logAndTimeout', async (t) => {
@@ -2364,6 +2416,33 @@ test('replay-with-marker patchedWorkflow', async (t) => {
   t.deepEqual(logs, [['has change'], ['has change 2']]);
 });
 
+// A worker that records a patch marker live gets no `notifyHasPatch` for it. If it later catches up
+// its cached run over tasks another worker ran, `patched()` must still return the live decision.
+test('not-replay-then-replay-no-marker patchedTimerWorkflow', async (t) => {
+  const { workflowType } = t.context;
+  {
+    const completion = await activate(t, makeStartWorkflow(workflowType));
+    compareCompletion(
+      t,
+      completion,
+      makeSuccess([
+        makeSetPatchMarker('my-change-id', false),
+        makeStartTimerCommand({ seq: 1, startToFireTimeout: msToTs(100) }),
+      ])
+    );
+  }
+  {
+    const act: coresdk.workflow_activation.IWorkflowActivation = {
+      runId: 'test-runId',
+      timestamp: msToTs(Date.now()),
+      isReplaying: true,
+      jobs: [makeFireTimerJob(1)],
+    };
+    const completion = await activate(t, act);
+    compareCompletion(t, completion, makeSuccess([makeStartTimerCommand({ seq: 2, startToFireTimeout: msToTs(200) })]));
+  }
+});
+
 test('deprecatePatchWorkflow', async (t) => {
   const { logs, workflowType } = t.context;
   {
@@ -2559,6 +2638,34 @@ test('scopeCancelledWhileWaitingOnExternalWorkflowCancellation', async (t) => {
     );
   }
 });
+
+for (const firstQuery of [stackTraceQuery.name, enhancedStackTraceQuery.name]) {
+  (isBun ? test.skip : test)(`stack diagnostics starting with ${firstQuery} stackTracer`, async (t) => {
+    await activate(t, makeStartWorkflow(t.context.workflowType));
+    const results = new Map<string, string | EnhancedStackTrace>();
+    for (const query of [firstQuery, stackTraceQuery.name, enhancedStackTraceQuery.name]) {
+      const completion = await activate(t, makeQueryWorkflow('qid', query, []));
+      const response = completion.successful?.commands?.[0]?.respondToQuery;
+      t.falsy(response?.failed);
+      results.set(
+        query,
+        defaultPayloadConverter.fromPayload(response!.succeeded!.response!) as string | EnhancedStackTrace
+      );
+    }
+
+    const formatted = results.get(stackTraceQuery.name) as string;
+    const enhanced = results.get(enhancedStackTraceQuery.name) as EnhancedStackTrace;
+    t.regex(formatted, /at (Function|Promise)\.all \(<anonymous>\)/);
+    t.regex(formatted, /at stackTracer \(.*stack-tracer\.ts:16:32\)/);
+    t.false(formatted.includes('node:internal/promise_hooks'));
+    t.is(enhanced.sdk.name, 'typescript');
+    t.is(enhanced.stacks.length, formatted.split('\n\n').length);
+    const location = enhanced.stacks.flatMap((stack) => stack.locations).find((l) => l.function_name === 'stackTracer');
+    t.like(location, { line: 16, column: 32, internal_code: false });
+    t.regex(location!.file_path!, /[\\/]test[\\/]src[\\/]workflows[\\/]stack-tracer\.ts$/);
+    t.true(enhanced.sources[location!.file_path!][0].content.includes('export async function stackTracer'));
+  });
+}
 
 test('query not found - successString', async (t) => {
   const { workflowType } = t.context;

@@ -19,6 +19,11 @@ debug = false
 lto = true
 incremental = false
 
+[features]
+# Core always uses AWS-LC for TLS. The `fips` feature makes rustls use the
+# FIPS 140-3 module of AWS-LC (aws-lc-fips-sys).
+fips = ["dep:rustls"]
+
 [dependencies]
 anyhow = "1.0"
 async-trait = "0.1.83"
@@ -33,10 +38,15 @@ os_pipe = "1.2.1"
 parking_lot = "0.12"
 prost = "0.14"
 prost-types = "0.14"
+# Not used directly: turns on rustls' FIPS mode for the TLS in sdk-core.
+rustls = { version = "0.23", default-features = false, features = ["fips"], optional = true }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 temporalio-sdk-core = { version = "*", path = "./sdk-core/crates/sdk-core", features = [
+  "disable_workflow_task_chunking",
+  "envconfig",
   "ephemeral-server",
+  "prometheus",
 ] }
 temporalio-client = { version = "*", path = "./sdk-core/crates/client", features = [
   "experimental",
@@ -46,6 +56,9 @@ temporalio-common = { version = "*", path = "./sdk-core/crates/common", features
 ] }
 thiserror = "2"
 tokio = "1.13"
+# Matches sdk-core's rustls stack; used to build the custom server certificate
+# verifier for `verificationServerNames`.
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 tokio-stream = "0.1"
 tonic = "0.14"
 tracing = "0.1"

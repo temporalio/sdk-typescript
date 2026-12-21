@@ -4,13 +4,16 @@ import {
   type NexusSerializationContext,
   type PayloadConverter,
   type SerializationContext,
+  type StorageDriverTargetInfo,
   toPayloadWithTypeInfo,
 } from '@temporalio/common';
 import { msOptionalToTs } from '@temporalio/common/lib/time';
+import { type SystemNexusDataConverter, withSystemNexusPayloadConversion } from '@temporalio/common/internal/nexus';
 import {
   encodeSystemNexusEnvelopeBytes,
   makeProtoEnumConverters,
   SYSTEM_NEXUS_CONTEXT_METADATA_KEY,
+  SYSTEM_NEXUS_STORAGE_TARGET_METADATA_KEY,
   SYSTEM_NEXUS_PAYLOAD_METADATA_KEY,
   SYSTEM_NEXUS_PAYLOAD_METADATA_VALUE,
   TEMPORAL_SYSTEM_NEXUS_ENDPOINT,
@@ -19,7 +22,6 @@ import {
 import type { coresdk } from '@temporalio/proto';
 import { eventGroupMarkersToProto } from './event-groups';
 import { systemNexusOperationDefinition } from './nexus/system/payload-converter';
-import { withSystemNexusPayloadConversion } from './nexus/system/user-payload-converter';
 import { dispatchSystemNexusSpecificInterceptors } from './nexus/system/generated/interceptors';
 import { CancellationScope } from './cancellation-scope';
 import { getActivator } from './global-attributes';
@@ -215,22 +217,15 @@ export function createNexusServiceClient<T extends nexus.ServiceDefinition>(
 }
 
 /**
- * Runs the generated operation-specific interceptor chain before the dedicated
- * generic System Nexus interceptor hook. The operation-specific dispatcher is
- * kept private: both public interceptor hooks use the ordinary Nexus contract.
+ * Keeps System Nexus calls out of ordinary Nexus interception: only the generated
+ * operation-specific chain runs before scheduling.
  */
 async function startSystemNexusOperationWithSpecificInterceptors<Output>(
   input: StartNexusOperationInput
 ): Promise<NexusOperationHandle<Output>> {
   const activator = getActivator();
-  const generic = composeInterceptors(
-    activator.interceptors.outbound,
-    'startSystemNexusOperation',
-    startNexusOperationNextHandler
-  );
-
   const makeHandle = async <Request, Result>(request: Request): Promise<NexusOperationHandle<Result>> => {
-    const { token, result } = await generic({ ...input, input: request });
+    const { token, result } = await startNexusOperationNextHandler({ ...input, input: request });
     return {
       service: input.service,
       operation: input.operation,
@@ -254,7 +249,10 @@ async function startSystemNexusOperationWithSpecificInterceptors<Output>(
  * representation. Nested application values are handled by the generated
  * transfer-type converter while its scoped context is active.
  */
-function systemNexusOuterPayloadConverter(context: SerializationContext | undefined): PayloadConverter {
+function systemNexusOuterPayloadConverter(
+  context: SerializationContext | undefined,
+  storageTarget: StorageDriverTargetInfo | undefined
+): PayloadConverter {
   return {
     toPayload(value) {
       const payload = defaultPayloadConverter.toPayload(encodeSystemNexusEnvelopeBytes(value));
@@ -262,6 +260,11 @@ function systemNexusOuterPayloadConverter(context: SerializationContext | undefi
       payload.metadata[SYSTEM_NEXUS_PAYLOAD_METADATA_KEY] = SYSTEM_NEXUS_PAYLOAD_METADATA_VALUE;
       if (context != null) {
         payload.metadata[SYSTEM_NEXUS_CONTEXT_METADATA_KEY] = new TextEncoder().encode(JSON.stringify(context));
+      }
+      if (storageTarget != null) {
+        payload.metadata[SYSTEM_NEXUS_STORAGE_TARGET_METADATA_KEY] = new TextEncoder().encode(
+          JSON.stringify(storageTarget)
+        );
       }
       return payload;
     },
@@ -293,7 +296,7 @@ function startNexusOperationNextHandler({
   };
   const serialization = serializeNexusOperation(
     { input, endpoint, service, options, operation, inputType, outputType },
-    activator.payloadConverter,
+    { payloadConverter: activator.payloadConverter, failureConverter: activator.failureConverter },
     nexusContext,
     workflowContext
   );
@@ -376,10 +379,11 @@ interface SerializedNexusOperation {
  */
 function serializeNexusOperation(
   { input, endpoint, service, options, operation, inputType }: Omit<StartNexusOperationInput, 'seq' | 'headers'>,
-  payloadConverter: PayloadConverter,
+  dataConverter: SystemNexusDataConverter,
   nexusContext: NexusSerializationContext,
   workflowContext: SerializationContext
 ): SerializedNexusOperation {
+  const { payloadConverter } = dataConverter;
   if (endpoint !== TEMPORAL_SYSTEM_NEXUS_ENDPOINT) {
     return {
       input: toPayloadWithTypeInfo(payloadConverter, input, nexusContext, inputType),
@@ -392,10 +396,11 @@ function serializeNexusOperation(
   if (definition == null || inputType == null) {
     throw new TypeError(`unsupported System Nexus operation: ${service}/${operation}`);
   }
-  const context = definition.serializationContext?.(input as any);
-  const outerPayloadConverter = systemNexusOuterPayloadConverter(context);
+  const context = definition.serializationContext?.(input);
+  const storageTarget = definition.storageTarget?.(input);
+  const outerPayloadConverter = systemNexusOuterPayloadConverter(context, storageTarget);
   return {
-    input: withSystemNexusPayloadConversion(payloadConverter, context, () =>
+    input: withSystemNexusPayloadConversion(dataConverter, context, () =>
       toPayloadWithTypeInfo(outerPayloadConverter, input, undefined, inputType)
     ),
     userMetadata: userMetadataToPayload(payloadConverter, options?.summary, undefined, workflowContext),

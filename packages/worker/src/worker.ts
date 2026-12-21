@@ -15,7 +15,9 @@ import type {
   Payload,
   MetricMeter,
   ActivitySerializationContext,
+  NexusSerializationContext,
   PayloadTypeInfo,
+  SerializationContext,
   StorageDriverTargetInfo,
 } from '@temporalio/common';
 import {
@@ -32,18 +34,24 @@ import {
   CancelledFailure,
   ActivityCancellationDetails,
   convertDeploymentVersion,
+  ExternalStorageError,
   isActivityFunctionWithOptions,
 } from '@temporalio/common';
-import type { Decoded } from '@temporalio/common/internal/internal-non-workflow';
+import type { Decoded, NamespacedPayloadCache } from '@temporalio/common/internal/internal-non-workflow';
 import { historyFromJSON } from '@temporalio/common/lib/proto-utils';
 import {
   decodeArrayFromPayloads,
   decodeFromPayloadsAtIndex,
+  decode,
   encodeErrorToFailure,
+  encodeExternalStorageReferences,
   encodeToPayload,
   ExternalStorageMetricsAccumulator,
-  extstoreInboundOptions,
-  extstoreStoreOptions,
+  externalStorageReferenceDecodeVisitOptions,
+  externalStorageRetrieveVisitOptions,
+  externalStorageStoreVisitOptions,
+  newDriverOperationLimit,
+  nexusStorageTarget,
   suggestContinueAsNewReasonsFromProto,
   visit,
   walkActivityHeartbeat,
@@ -52,6 +60,8 @@ import {
   walkNexusTaskCompletion,
   walkWorkflowActivation,
   walkWorkflowActivationCompletion,
+  type ConcurrencyLimit,
+  withPayloadCacheMetrics,
 } from '@temporalio/common/internal/internal-non-workflow';
 import type { Duration } from '@temporalio/common/lib/time';
 import {
@@ -64,16 +74,17 @@ import {
 } from '@temporalio/common/lib/time';
 import {
   errorMessage,
+  nexusSerializationContextFromProto,
   type NonNullableObject,
   type OmitFirstParam,
+  TEMPORAL_SYSTEM_NEXUS_ENDPOINT,
   throwIfReservedName,
 } from '@temporalio/common/internal/internal-workflow';
 import { workflowLogAttributes } from '@temporalio/workflow/internal/logs';
 import { createUnsafeRandomSource } from '@temporalio/workflow/internal';
 import { native } from '@temporalio/core-bridge';
 import { Client } from '@temporalio/client';
-import type { temporal } from '@temporalio/proto';
-import { coresdk } from '@temporalio/proto';
+import { coresdk, temporal } from '@temporalio/proto';
 import { type SinkCall, type WorkflowInfo } from '@temporalio/workflow';
 import type { CancelReason } from './activity';
 import { Activity, activityLogAttributes } from './activity';
@@ -100,9 +111,8 @@ import type {
 import { compileWorkerOptions, isCodeBundleOption, isPathBundleOption, toNativeWorkerOptions } from './worker-options';
 import { WorkflowCodecRunner } from './workflow-codec-runner';
 import { isSystemNexusEnvelope, transformEncodedSystemNexusEnvelope, visitNexusTask } from './system-nexus-operations';
-import { defaultWorkflowInterceptorModules, WorkflowCodeBundler } from './workflow/bundler';
 import { assertWorkflowBundleSdkVersion } from './workflow/bundle-metadata';
-import { isBunPre1_4 } from './workflow/bun';
+import { assertSupportedBunVersion } from './workflow/bun';
 import type { Workflow, WorkflowCreator } from './workflow/interface';
 import { ReusableVMWorkflowCreator } from './workflow/reusable-vm';
 import { ThreadedVMWorkflowCreator } from './workflow/threaded-vm';
@@ -120,6 +130,8 @@ import { constructNexusOperationContext, NexusHandler } from './nexus';
 import { handlerErrorToProto } from './nexus/conversions';
 
 export { DataConverter, defaultPayloadConverter };
+
+const defaultWorkflowInterceptorModules = [require.resolve('./workflow-log-interceptor')];
 
 /**
  * The worker's possible states
@@ -179,12 +191,20 @@ export interface NativeReplayHandle {
 }
 
 interface NativeWorkerConstructor {
-  create(
+  create<T extends { connection: NativeConnection; options: CompiledWorkerOptionsWithBuildId }>(
     runtime: Runtime,
-    connection: NativeConnection,
-    options: CompiledWorkerOptionsWithBuildId
-  ): Promise<NativeWorkerLike>;
-  createReplay(runtime: Runtime, options: CompiledWorkerOptionsWithBuildId): Promise<NativeReplayHandle>;
+    prepare: () => Promise<T>
+  ): Promise<[NativeWorkerLike, T]>;
+  createReplay<T extends { options: CompiledWorkerOptionsWithBuildId }>(
+    runtime: Runtime,
+    prepare: () => Promise<T>
+  ): Promise<[NativeReplayHandle, T]>;
+}
+
+interface PreparedWorker {
+  connection: NativeConnection;
+  options: CompiledWorkerOptionsWithBuildId;
+  workflowCreator: WorkflowCreator | undefined;
 }
 
 interface WorkflowWithLogAttributes {
@@ -217,24 +237,30 @@ export class NativeWorker implements NativeWorkerLike {
   public readonly recordActivityHeartbeat: OmitFirstParam<typeof native.workerRecordActivityHeartbeat>;
   public readonly initiateShutdown: OmitFirstParam<typeof native.workerInitiateShutdown>;
 
-  public static async create(
+  public static async create<T extends { connection: NativeConnection; options: CompiledWorkerOptionsWithBuildId }>(
     runtime: Runtime,
-    connection: NativeConnection,
-    options: CompiledWorkerOptionsWithBuildId
-  ): Promise<NativeWorkerLike> {
-    const nativeWorker = await runtime.registerWorker(extractNativeClient(connection), toNativeWorkerOptions(options));
-    return new NativeWorker(runtime, nativeWorker);
+    prepare: () => Promise<T>
+  ): Promise<[NativeWorkerLike, T]> {
+    const [nativeWorker, { prepared }] = await runtime.registerWorker(async () => {
+      const prepared = await prepare();
+      return {
+        client: extractNativeClient(prepared.connection),
+        options: toNativeWorkerOptions(prepared.options),
+        prepared,
+      };
+    });
+    return [new NativeWorker(runtime, nativeWorker), prepared];
   }
 
-  public static async createReplay(
+  public static async createReplay<T extends { options: CompiledWorkerOptionsWithBuildId }>(
     runtime: Runtime,
-    options: CompiledWorkerOptionsWithBuildId
-  ): Promise<NativeReplayHandle> {
-    const [worker, historyPusher] = await runtime.createReplayWorker(toNativeWorkerOptions(options));
-    return {
-      worker: new NativeWorker(runtime, worker),
-      historyPusher,
-    };
+    prepare: () => Promise<T>
+  ): Promise<[NativeReplayHandle, T]> {
+    const [worker, historyPusher, { prepared }] = await runtime.createReplayWorker(async () => {
+      const prepared = await prepare();
+      return { options: toNativeWorkerOptions(prepared.options), prepared };
+    });
+    return [{ worker: new NativeWorker(runtime, worker), historyPusher }, prepared];
   }
 
   protected constructor(
@@ -491,6 +517,12 @@ export class Worker {
 
   protected _client?: Client;
 
+  /**
+   * Payload cache from {@link options} wrapped with this Worker's metrics and paired with its namespace, or `false`
+   * when payload caching is disabled.
+   */
+  protected readonly payloadCache: NamespacedPayloadCache | false;
+
   protected readonly numInFlightActivationsSubject = new BehaviorSubject<number>(0);
   protected readonly numInFlightActivitiesSubject = new BehaviorSubject<number>(0);
   protected readonly numInFlightNonLocalActivitiesSubject = new BehaviorSubject<number>(0);
@@ -514,6 +546,7 @@ export class Worker {
    * This method initiates a connection to the server and will throw (asynchronously) on connection failure.
    */
   public static async create(options: WorkerOptions): Promise<Worker> {
+    assertSupportedBunVersion();
     options.plugins = (options.plugins ?? []).concat(options.connection?.plugins ?? []);
     for (const plugin of options.plugins) {
       if (plugin.configureWorker !== undefined) {
@@ -529,16 +562,10 @@ export class Worker {
       sdkComponent: SdkComponent.worker,
       taskQueue: options.taskQueue ?? 'default',
     });
-    if (isBunPre1_4) {
-      logger.warn(
-        'Bun versions older than 1.4.0 are deprecated and will not be supported in a future release. Please upgrade to Bun 1.4.0 or later.'
-      );
-    }
     const metricMeter = runtime.metricMeter.withTags({
       namespace: options.namespace ?? 'default',
       taskQueue: options.taskQueue ?? 'default',
     });
-    const nativeWorkerCtor: NativeWorkerConstructor = this.nativeWorkerCtor;
     const compiledOptions = compileWorkerOptions(options, logger, metricMeter);
     logger.debug('Creating worker', {
       options: {
@@ -559,35 +586,43 @@ export class Worker {
           : {}),
       },
     });
-    const bundle = await this.getOrCreateBundle(compiledOptions, logger);
-    let workflowCreator: WorkflowCreator | undefined = undefined;
-    if (bundle) {
-      workflowCreator = await this.createWorkflowCreator(bundle, compiledOptions, logger);
-    }
-    // Create a new connection if one is not provided with no CREATOR reference
-    // so it can be automatically closed when this Worker shuts down.
-    const connection = options.connection ?? (await InternalNativeConnection.connect());
+    const nativeWorkerCtor: NativeWorkerConstructor = this.nativeWorkerCtor;
+    let connection: NativeConnection | undefined;
     let nativeWorker: NativeWorkerLike;
-    const compiledOptionsWithBuildId = addBuildIdIfMissing(compiledOptions, bundle?.code);
+    let prepared: PreparedWorker;
     try {
-      nativeWorker = await nativeWorkerCtor.create(runtime, connection, compiledOptionsWithBuildId);
+      [nativeWorker, prepared] = await nativeWorkerCtor.create(runtime, async () => {
+        const bundle = await this.getOrCreateBundle(compiledOptions, logger);
+        let workflowCreator: WorkflowCreator | undefined = undefined;
+        if (bundle) {
+          workflowCreator = await this.createWorkflowCreator(bundle, compiledOptions, logger);
+        }
+        // Create a new connection if one is not provided with no CREATOR reference
+        // so it can be automatically closed when this Worker shuts down.
+        connection = options.connection ?? (await InternalNativeConnection.connect());
+        return {
+          connection,
+          options: addBuildIdIfMissing(compiledOptions, bundle?.code),
+          workflowCreator,
+        };
+      });
     } catch (err) {
       // We just created this connection, close it
       if (!options.connection) {
-        await connection.close();
+        await connection?.close();
       }
       throw err;
     }
-    extractReferenceHolders(connection).add(nativeWorker);
+    extractReferenceHolders(prepared.connection).add(nativeWorker);
     return new this(
       runtime,
       nativeWorker,
-      workflowCreator,
-      compiledOptionsWithBuildId,
+      prepared.workflowCreator,
+      prepared.options,
       logger,
       metricMeter,
       options.plugins ?? [],
-      connection
+      prepared.connection
     );
   }
 
@@ -708,7 +743,7 @@ export class Worker {
       try {
         await runPromise;
       } catch (err) {
-        /* eslint-disable no-unsafe-finally */
+        /* oxlint-disable no-unsafe-finally */
         if (err instanceof ShutdownError) {
           if (innerError !== undefined) throw innerError;
           return;
@@ -722,7 +757,7 @@ export class Worker {
             },
           });
         }
-        /* eslint-enable no-unsafe-finally */
+        /* oxlint-enable no-unsafe-finally */
       }
     }
   }
@@ -741,6 +776,7 @@ export class Worker {
   }
 
   private static async constructReplayWorker(options: ReplayWorkerOptions): Promise<[Worker, native.HistoryPusher]> {
+    assertSupportedBunVersion();
     const plugins = options.plugins ?? [];
     for (const plugin of plugins) {
       if (plugin.configureReplayWorker !== undefined) {
@@ -764,20 +800,22 @@ export class Worker {
       taskQueue: fixedUpOptions.taskQueue,
     });
     const compiledOptions = compileWorkerOptions(fixedUpOptions, logger, metricMeter);
-    const bundle = await this.getOrCreateBundle(compiledOptions, logger);
-    if (!bundle) {
-      throw new TypeError('ReplayWorkerOptions must contain workflowsPath or workflowBundle');
-    }
-    const workflowCreator = await this.createWorkflowCreator(bundle, compiledOptions, logger);
-    const replayHandle = await nativeWorkerCtor.createReplay(
-      runtime,
-      addBuildIdIfMissing(compiledOptions, bundle.code)
-    );
+    const [replayHandle, prepared] = await nativeWorkerCtor.createReplay(runtime, async () => {
+      const bundle = await this.getOrCreateBundle(compiledOptions, logger);
+      if (!bundle) {
+        throw new TypeError('ReplayWorkerOptions must contain workflowsPath or workflowBundle');
+      }
+      const workflowCreator = await this.createWorkflowCreator(bundle, compiledOptions, logger);
+      return {
+        options: addBuildIdIfMissing(compiledOptions, bundle.code),
+        workflowCreator,
+      };
+    });
     return [
       new this(
         runtime,
         replayHandle.worker,
-        workflowCreator,
+        prepared.workflowCreator,
         compiledOptions,
         logger,
         metricMeter,
@@ -802,15 +840,15 @@ export class Worker {
       }
       const modules = new Set(compiledOptions.interceptors.workflowModules);
       // Warn if user tries to customize the default set of workflow interceptor modules
-
-      if (
-        modules &&
-        new Set([...modules, ...defaultWorkflowInterceptorModules]).size !== defaultWorkflowInterceptorModules.length
-      ) {
-        logger.warn(
-          'Ignoring WorkerOptions.interceptors.workflowModules because WorkerOptions.workflowBundle is set.\n' +
-            'To use workflow interceptors with a workflowBundle, pass them in the call to bundleWorkflowCode.'
-        );
+      if (modules.size > 0) {
+        if (
+          new Set([...modules, ...defaultWorkflowInterceptorModules]).size !== defaultWorkflowInterceptorModules.length
+        ) {
+          logger.warn(
+            'Ignoring WorkerOptions.interceptors.workflowModules because WorkerOptions.workflowBundle is set.\n' +
+              'To use workflow interceptors with a workflowBundle, pass them in the call to bundleWorkflowCode.'
+          );
+        }
       }
 
       if (isCodeBundleOption(compiledOptions.workflowBundle)) {
@@ -822,6 +860,7 @@ export class Worker {
         throw new TypeError('Invalid WorkflowOptions.workflowBundle');
       }
     } else if (compiledOptions.workflowsPath) {
+      const { WorkflowCodeBundler } = await import('./workflow/bundler.js');
       const bundler = new WorkflowCodeBundler({
         logger,
         workflowsPath: compiledOptions.workflowsPath,
@@ -857,7 +896,16 @@ export class Worker {
     protected readonly plugins: WorkerPlugin[],
     protected _connection?: NativeConnection,
     protected readonly isReplayWorker: boolean = false
-  ) {}
+  ) {
+    this.payloadCache = options.payloadCache
+      ? { cache: withPayloadCacheMetrics(options.payloadCache, metricMeter), namespace: options.namespace }
+      : false;
+    // A worker does not share its client's limit, even when built from that client.
+    this.driverOperationLimit = newDriverOperationLimit(options.loadedDataConverter?.externalStorage);
+  }
+
+  /** Limits the external storage operations this worker's drivers run at once. */
+  protected readonly driverOperationLimit: ConcurrencyLimit;
 
   /**
    * An Observable which emits each time the number of in flight activations changes
@@ -921,6 +969,7 @@ export class Worker {
         connection: this._connection,
         identity: this.options.identity,
         dataConverter: this.options.dataConverter,
+        payloadCache: this.options.payloadCache,
         interceptors: this.options.interceptors.client,
       });
     }
@@ -1088,6 +1137,7 @@ export class Worker {
                 | {
                     type: 'result';
                     result: coresdk.activity_result.IActivityExecutionResult;
+                    context: ActivitySerializationContext | NexusSerializationContext;
                   }
                 | {
                     type: 'run';
@@ -1100,6 +1150,11 @@ export class Worker {
                   let info: ActivityInfo | undefined = undefined;
                   const start = task.start as NonNullableObject<coresdk.activity_task.IStart>;
                   const context = activitySerializationContextFromTaskStart(start, this.options.namespace);
+                  // A standalone Activity started by a Nexus operation handler returns its result and
+                  // failure to the Nexus caller, which decodes them with the handler's Nexus context.
+                  // The input keeps the Activity context.
+                  const resultContext =
+                    nexusSerializationContextFromProto(start.propagatedNexusSerializationContext) ?? context;
                   const loadedDataConverter = this.options.loadedDataConverter;
                   try {
                     if (activity !== undefined) {
@@ -1107,17 +1162,27 @@ export class Worker {
                         `Got start event for an already running activity: ${base64TaskToken}`
                       );
                     }
+                    await decodeActivityTaskReferences(task, {
+                      dataConverter: loadedDataConverter,
+                      context,
+                      resultContext,
+                    });
                     await visit(
                       task,
                       walkActivityTask,
-                      extstoreInboundOptions(loadedDataConverter.externalStorage, { logger: this.logger })
+                      externalStorageRetrieveVisitOptions({
+                        externalStorage: loadedDataConverter.externalStorage,
+                        payloadCache: this.payloadCache,
+                        driverOperationLimit: this.driverOperationLimit,
+                        logger: this.logger,
+                      })
                     );
                     info = await extractActivityInfo({
                       task,
                       dataConverter: loadedDataConverter,
                       taskQueue: this.options.taskQueue,
                       activityNamespace: this.options.namespace,
-                      context,
+                      resultContext,
                     });
 
                     const { activityType } = info;
@@ -1150,7 +1215,17 @@ export class Worker {
                         nonRetryable: false,
                       });
                     }
-                    const headers = task.start?.headerFields ?? {};
+                    const wireHeaders = task.start?.headerFields ?? {};
+                    const headers = this.options.codecHeaders
+                      ? Object.fromEntries(
+                          await Promise.all(
+                            Object.entries(wireHeaders).map(async ([key, payload]) => [
+                              key,
+                              (await decode(loadedDataConverter.payloadCodecs, [payload], context))[0]!,
+                            ])
+                          )
+                        )
+                      : wireHeaders;
                     const input = {
                       args,
                       headers,
@@ -1162,7 +1237,7 @@ export class Worker {
                       info,
                       fn,
                       loadedDataConverter,
-                      context,
+                      resultContext,
                       outputTypeInfo,
                       (details) =>
                         this.activityHeartbeatSubject.next({
@@ -1199,9 +1274,11 @@ export class Worker {
                       type: 'result',
                       result: {
                         failed: {
-                          failure: await encodeErrorToFailure(loadedDataConverter, error, context),
+                          failure: await encodeErrorToFailure(loadedDataConverter, error, resultContext),
+                          cause: activityTaskFailedCause(e),
                         },
                       },
+                      context: resultContext,
                     };
                     break;
                   }
@@ -1239,7 +1316,7 @@ export class Worker {
               return undefined;
             }
             if (output.type === 'result') {
-              return { taskToken, result: output.result, info: undefined };
+              return { taskToken, result: output.result, info: undefined, context: output.context };
             }
             const { base64TaskToken } = output.activity.info;
 
@@ -1291,19 +1368,32 @@ export class Worker {
               ...activityLogAttributes(output.activity.info),
               status,
             });
-            return { taskToken, result, info: output.activity.info };
+            return { taskToken, result, info: output.activity.info, context: output.activity.serializationContext };
           }),
           filter(<T>(result: T): result is Exclude<T, undefined> => result !== undefined),
-          mergeMap(async ({ taskToken, result, info }) => {
+          mergeMap(async ({ taskToken, result, info, context }) => {
             const { externalStorage } = this.options.loadedDataConverter;
             const completion = { taskToken, result };
             if (externalStorage) {
-              const initialTarget = info ? activityStorageTarget(info) : undefined;
+              const initialTarget = info ? activityCompletionStorageTarget(info) : undefined;
               try {
                 await visit(
                   completion,
                   walkActivityTaskCompletion,
-                  extstoreStoreOptions(externalStorage, { initialTarget, logger: this.logger })
+                  externalStorageStoreVisitOptions({
+                    externalStorage,
+                    namespace: this.options.namespace,
+                    initialTarget,
+                    payloadCache: this.payloadCache,
+                    logger: this.logger,
+                    driverOperationLimit: this.driverOperationLimit,
+                  })
+                );
+                await encodeExternalStorageReferences(
+                  completion,
+                  walkActivityTaskCompletion,
+                  this.options.loadedDataConverter,
+                  { initialContext: context }
                 );
               } catch (e) {
                 const error = ensureApplicationFailure(e);
@@ -1318,7 +1408,8 @@ export class Worker {
                 );
                 completion.result = {
                   failed: {
-                    failure: await encodeErrorToFailure(this.options.loadedDataConverter, error),
+                    failure: await encodeErrorToFailure(this.options.loadedDataConverter, error, context),
+                    cause: activityTaskFailedCause(e),
                   },
                 };
               }
@@ -1341,11 +1432,7 @@ export class Worker {
   protected nexusOperator(): OperatorFunction<NexusTaskWithBase64Token, Uint8Array> {
     return pipe(
       mergeMap(
-        async ({
-          task,
-          base64TaskToken,
-          protobufEncodedTask,
-        }): Promise<coresdk.nexus.INexusTaskCompletion | undefined> => {
+        async ({ task, base64TaskToken, protobufEncodedTask }): Promise<NexusTaskCompletionWithContext | undefined> => {
           const { variant } = task;
           if (!variant) {
             throw new TypeError('Got a nexus task without a "variant" attribute');
@@ -1357,9 +1444,25 @@ export class Worker {
                 throw new IllegalStateError(`Got empty task for task variant with token: ${base64TaskToken}`);
               }
               try {
+                const { externalStorage, payloadCodecs } = this.options.loadedDataConverter;
+                if (payloadCodecs.length > 0) {
+                  await visitNexusTask(
+                    task,
+                    externalStorageReferenceDecodeVisitOptions({
+                      externalStorage,
+                      codecs: payloadCodecs,
+                      initialContext: nexusTaskSerializationContext(task),
+                    })
+                  );
+                }
                 await visitNexusTask(
                   task,
-                  extstoreInboundOptions(this.options.loadedDataConverter.externalStorage, { logger: this.logger })
+                  externalStorageRetrieveVisitOptions({
+                    externalStorage: this.options.loadedDataConverter.externalStorage,
+                    payloadCache: this.payloadCache,
+                    driverOperationLimit: this.driverOperationLimit,
+                    logger: this.logger,
+                  })
                 );
               } catch (e) {
                 this.logger.error(
@@ -1367,11 +1470,14 @@ export class Worker {
                   { taskToken: base64TaskToken, error: e }
                 );
                 return {
-                  taskToken: task.task.taskToken,
-                  failure: await handlerErrorToProto(
-                    this.options.loadedDataConverter,
-                    new nexus.HandlerError('INTERNAL', errorMessage(e), { cause: e, retryableOverride: true })
-                  ),
+                  completion: {
+                    taskToken: task.task.taskToken,
+                    failure: await handlerErrorToProto(
+                      this.options.loadedDataConverter,
+                      new nexus.HandlerError('INTERNAL', errorMessage(e), { cause: e, retryableOverride: true })
+                    ),
+                  },
+                  context: undefined,
                 };
               }
               const requestDeadline = task.requestDeadline != null ? tsToDate(task.requestDeadline) : undefined;
@@ -1398,7 +1504,7 @@ export class Worker {
         }
       ),
       filter(<T>(result: T): result is Exclude<T, undefined> => result !== undefined),
-      mergeMap(async (result) => {
+      mergeMap(async ({ completion: result, context }) => {
         const { externalStorage } = this.options.loadedDataConverter;
         let completion = result;
         if (externalStorage) {
@@ -1406,7 +1512,20 @@ export class Worker {
             await visit(
               completion,
               walkNexusTaskCompletion,
-              extstoreStoreOptions(externalStorage, { logger: this.logger })
+              externalStorageStoreVisitOptions({
+                externalStorage,
+                namespace: this.options.namespace,
+                initialTarget: context ? nexusStorageTarget(context) : undefined,
+                payloadCache: this.payloadCache,
+                logger: this.logger,
+                driverOperationLimit: this.driverOperationLimit,
+              })
+            );
+            await encodeExternalStorageReferences(
+              completion,
+              walkNexusTaskCompletion,
+              this.options.loadedDataConverter,
+              { initialContext: context }
             );
           } catch (e) {
             this.logger.error(`Error while offloading Nexus task result to external storage: ${errorMessage(e)}`, {
@@ -1419,7 +1538,8 @@ export class Worker {
               taskToken: completion.taskToken,
               failure: await handlerErrorToProto(
                 this.options.loadedDataConverter,
-                new nexus.HandlerError('INTERNAL', errorMessage(e), { cause: e, retryableOverride: true })
+                new nexus.HandlerError('INTERNAL', errorMessage(e), { cause: e, retryableOverride: true }),
+                context
               ),
             };
           }
@@ -1434,7 +1554,7 @@ export class Worker {
     base64TaskToken: string,
     protobufEncodedTask: Uint8Array,
     requestDeadline: Date | undefined
-  ) {
+  ): Promise<NexusTaskCompletionWithContext> {
     const { taskToken } = task;
     if (taskToken == null) {
       throw new nexus.HandlerError('INTERNAL', 'Task missing request task token');
@@ -1455,12 +1575,13 @@ export class Worker {
         this.options.loadedDataConverter,
         this.logger,
         this.metricMeter,
-        this.options.interceptors.nexus
+        this.options.interceptors.nexus,
+        this.options.codecHeaders
       );
       this.taskTokenToNexusHandler.set(base64TaskToken, nexusHandler);
       this.numInFlightNexusOperationsSubject.next(this.numInFlightNexusOperationsSubject.value + 1);
       try {
-        return await nexusHandler.run(task);
+        return { completion: await nexusHandler.run(task), context: nexusHandler.serializationContext(task) };
       } finally {
         this.numInFlightNexusOperationsSubject.next(this.numInFlightNexusOperationsSubject.value - 1);
         this.taskTokenToNexusHandler.delete(base64TaskToken);
@@ -1474,8 +1595,11 @@ export class Worker {
       const handlerError =
         e instanceof nexus.HandlerError ? e : new nexus.HandlerError('INTERNAL', undefined, { cause: e });
       return {
-        taskToken,
-        failure: await handlerErrorToProto(this.options.loadedDataConverter, handlerError),
+        completion: {
+          taskToken,
+          failure: await handlerErrorToProto(this.options.loadedDataConverter, handlerError),
+        },
+        context: undefined,
       };
     }
   }
@@ -1570,21 +1694,32 @@ export class Worker {
           throw new IllegalStateError(
             'Received workflow activation for an untracked workflow with no init workflow job'
           );
-        workflowCodecRunner = new WorkflowCodecRunner(this.options.loadedDataConverter.payloadCodecs, {
-          type: 'workflow',
-          namespace: this.options.namespace,
-          workflowId,
-        });
+        workflowCodecRunner = new WorkflowCodecRunner(
+          this.options.loadedDataConverter.payloadCodecs,
+          {
+            type: 'workflow',
+            namespace: this.options.namespace,
+            workflowId,
+          },
+          this.options.codecHeaders
+        );
       }
       const { externalStorage } = this.options.loadedDataConverter;
       // Measure external-storage work so Core can include it in its workflow-task duration log;
       // Core measures the duration itself.
       const downloadMetrics = externalStorage ? new ExternalStorageMetricsAccumulator() : undefined;
       let uploadMetrics: ExternalStorageMetricsAccumulator | undefined;
+      await workflowCodecRunner.decodeActivationReferences(activation, externalStorage);
       await visit(
         activation,
         walkWorkflowActivation,
-        extstoreInboundOptions(externalStorage, { metrics: downloadMetrics, logger: this.logger })
+        externalStorageRetrieveVisitOptions({
+          externalStorage,
+          metrics: downloadMetrics,
+          payloadCache: this.payloadCache,
+          driverOperationLimit: this.driverOperationLimit,
+          logger: this.logger,
+        })
       );
       const decodedActivation = await workflowCodecRunner.decodeActivation(activation);
 
@@ -1617,19 +1752,27 @@ export class Worker {
               schedule.input = undefined;
             }
           }
-          const visitorOptions = extstoreStoreOptions(externalStorage, {
-            initialTarget: {
-              kind: 'workflow',
-              namespace,
-              id: workflowCodecRunner.workflowContext.workflowId,
-              runId: activation.runId,
-              type: workflow.info.workflowType,
-            },
-            deriveContext: workflowCommandStoreTarget(namespace, workflow.info),
+          const currentWorkflow: StorageDriverTargetInfo = {
+            kind: 'workflow',
+            namespace,
+            id: workflowCodecRunner.workflowContext.workflowId,
+            runId: activation.runId,
+            type: workflow.info.workflowType,
+          };
+          const visitorOptions = externalStorageStoreVisitOptions({
+            externalStorage,
+            namespace: this.options.namespace,
+            initialTarget: currentWorkflow,
+            deriveContext: workflowCommandStoreTarget(namespace, workflow.info, currentWorkflow, (message) =>
+              workflowCodecRunner.completionMessageContext(encodedCompletion, message)
+            ),
             metrics: uploadMetrics,
+            payloadCache: this.payloadCache,
             logger: this.logger,
+            driverOperationLimit: this.driverOperationLimit,
           });
           await visit(encodedCompletion, walkWorkflowActivationCompletion, visitorOptions);
+          await workflowCodecRunner.encodeCompletionReferences(encodedCompletion, this.options.loadedDataConverter);
           for (const { command, payload } of systemNexusInputs) {
             const context =
               workflowCodecRunner.systemNexusOperationContext(command.seq) ?? workflowCodecRunner.workflowContext;
@@ -1643,8 +1786,9 @@ export class Worker {
                   };
             command.input = await transformEncodedSystemNexusEnvelope(command.service, command.operation, payload, {
               ...visitorOptions,
-              initialContext: initialTarget,
+              initialContext: workflowCodecRunner.systemNexusOperationStorageTarget(command.seq) ?? initialTarget,
             });
+            await workflowCodecRunner.encodeSystemNexusInputReferences(command, this.options.loadedDataConverter);
           }
         }
         encodedCompletion.payloadDownloadMetrics = downloadMetrics?.toProto();
@@ -1701,6 +1845,7 @@ export class Worker {
         runId: activation.runId,
         failed: {
           failure: await encodeErrorToFailure(this.options.loadedDataConverter, error),
+          forceCause: workflowTaskFailedCause(error),
         },
       }).finish();
 
@@ -1716,16 +1861,14 @@ export class Worker {
     workflowCodecRunner: WorkflowCodecRunner
   ): Promise<WorkflowWithLogAttributes> {
     const workflowCreator = this.workflowCreator!;
-    if (
-      !(
-        initWorkflowJob.workflowId != null &&
-        initWorkflowJob.workflowType != null &&
-        initWorkflowJob.randomnessSeed != null &&
-        initWorkflowJob.firstExecutionRunId != null &&
-        initWorkflowJob.attempt != null &&
-        initWorkflowJob.startTime != null
-      )
-    ) {
+    if (!(
+      initWorkflowJob.workflowId != null &&
+      initWorkflowJob.workflowType != null &&
+      initWorkflowJob.randomnessSeed != null &&
+      initWorkflowJob.firstExecutionRunId != null &&
+      initWorkflowJob.attempt != null &&
+      initWorkflowJob.startTime != null
+    )) {
       throw new TypeError(`Malformed InitializeWorkflow activation: ${JSON.stringify(initWorkflowJob)}`);
     }
     if (activation.timestamp == null) {
@@ -1976,11 +2119,35 @@ export class Worker {
           }),
           takeWhile((out): out is HeartbeatSendRequest => out.type !== 'close'),
           mergeMap(async ({ heartbeat: { base64TaskToken, taskToken, details, onError, info } }) => {
-            let payload: Payload;
-            const context = activitySerializationContextFromInfo(info);
+            // The server puts a standalone Activity's last heartbeat details into its timeout failure,
+            // which goes back to the Nexus caller if a Nexus operation handler started it
+            const context = info.nexusSerializationContext ?? activitySerializationContextFromInfo(info);
             try {
+              let heartbeat: coresdk.IActivityHeartbeat;
               try {
-                payload = await encodeToPayload(this.options.loadedDataConverter, details, context);
+                const payload = await encodeToPayload(this.options.loadedDataConverter, details, context);
+                heartbeat = { taskToken, details: [payload] };
+                const { externalStorage } = this.options.loadedDataConverter;
+                if (externalStorage) {
+                  await visit(
+                    heartbeat,
+                    walkActivityHeartbeat,
+                    externalStorageStoreVisitOptions({
+                      externalStorage,
+                      namespace: this.options.namespace,
+                      initialTarget: activityStorageTarget(info),
+                      payloadCache: this.payloadCache,
+                      logger: this.logger,
+                      driverOperationLimit: this.driverOperationLimit,
+                    })
+                  );
+                  await encodeExternalStorageReferences(
+                    heartbeat,
+                    walkActivityHeartbeat,
+                    this.options.loadedDataConverter,
+                    { initialContext: context }
+                  );
+                }
               } catch (error: any) {
                 this.logger.warn('Failed to encode heartbeat details, cancelling Activity', {
                   error,
@@ -1988,18 +2155,6 @@ export class Worker {
                 });
                 onError();
                 return;
-              }
-              const heartbeat: coresdk.IActivityHeartbeat = { taskToken, details: [payload] };
-              const { externalStorage } = this.options.loadedDataConverter;
-              if (externalStorage) {
-                await visit(
-                  heartbeat,
-                  walkActivityHeartbeat,
-                  extstoreStoreOptions(externalStorage, {
-                    initialTarget: activityStorageTarget(info),
-                    logger: this.logger,
-                  })
-                );
               }
               const arr = coresdk.ActivityHeartbeat.encodeDelimited(heartbeat).finish();
               this.nativeWorker.recordActivityHeartbeat(byteArrayToBuffer(arr));
@@ -2309,6 +2464,7 @@ export class Worker {
       },
     });
 
+    let hasWorkerError = false;
     try {
       try {
         await lastValueFrom(
@@ -2346,10 +2502,16 @@ export class Worker {
           ),
           { defaultValue: undefined }
         );
+      } catch (err) {
+        hasWorkerError = true;
+        throw err;
       } finally {
         this.runtime.deregisterShutdownSignalCallback(shutdownCallback);
 
-        await this.nativeWorker.finalizeShutdown();
+        await this.nativeWorker.finalizeShutdown().catch((err) => {
+          if (!hasWorkerError) throw err;
+          this.logger.error('Failed to finalize shutdown', { error: err });
+        });
       }
     } finally {
       unexpectedErrorSubscription.unsubscribe();
@@ -2392,7 +2554,9 @@ export function parseWorkflowCode(code: string, codePath?: string): WorkflowBund
   let script: vm.Script | undefined = new vm.Script(code, { filename });
   let context: any = vm.createContext({});
   try {
-    script.runInContext(context);
+    // displayErrors: false keeps Node from formatting the stack of an error we ignore, which would parse and cache
+    // the bundle's source map.
+    script.runInContext(context, { displayErrors: false });
   } catch (_e) {
     // Context has not been properly configured, so eventual errors are possible. Just ignore at this point
   }
@@ -2447,6 +2611,33 @@ function activityStorageTarget(info: ActivityInfo): StorageDriverTargetInfo {
       };
 }
 
+// A standalone activity started from a Nexus operation handler returns its result and failure to the
+// Nexus caller. Its heartbeat details never reach the caller: they go back to the activity's own next
+// attempt.
+function activityCompletionStorageTarget(info: ActivityInfo): StorageDriverTargetInfo {
+  return info.nexusSerializationContext
+    ? nexusStorageTarget(info.nexusSerializationContext)
+    : activityStorageTarget(info);
+}
+
+function workflowTaskFailedCause(error: unknown): temporal.api.enums.v1.WorkflowTaskFailedCause | undefined {
+  return error instanceof ExternalStorageError
+    ? temporal.api.enums.v1.WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_EXTERNAL_STORAGE_FAILURE
+    : undefined;
+}
+
+interface NexusTaskCompletionWithContext {
+  completion: coresdk.nexus.INexusTaskCompletion;
+  /** The serialization context that the payloads of `completion` are encoded with. */
+  context: NexusSerializationContext | undefined;
+}
+
+function activityTaskFailedCause(error: unknown): temporal.api.enums.v1.ActivityTaskFailedCause | undefined {
+  return error instanceof ExternalStorageError
+    ? temporal.api.enums.v1.ActivityTaskFailedCause.ACTIVITY_TASK_FAILED_CAUSE_EXTERNAL_STORAGE_FAILURE
+    : undefined;
+}
+
 /**
  * Transform an ActivityTask into ActivityInfo to pass on into an Activity
  */
@@ -2455,13 +2646,14 @@ async function extractActivityInfo({
   dataConverter,
   taskQueue,
   activityNamespace,
-  context,
+  resultContext,
 }: {
   task: coresdk.activity_task.ActivityTask;
   dataConverter: LoadedDataConverter;
   taskQueue: string;
   activityNamespace: string;
-  context: ActivitySerializationContext;
+  /** Context the previous attempt encoded its heartbeat details with. */
+  resultContext: ActivitySerializationContext | NexusSerializationContext;
 }): Promise<ActivityInfo> {
   // NOTE: We trust core to supply all of these fields instead of checking for null and undefined everywhere
   const { taskToken } = task as NonNullableObject<coresdk.activity_task.IActivityTask>;
@@ -2469,7 +2661,7 @@ async function extractActivityInfo({
   const activityId = start.activityId;
   let heartbeatDetails = undefined;
   try {
-    heartbeatDetails = await decodeFromPayloadsAtIndex(dataConverter, 0, start.heartbeatDetails, context);
+    heartbeatDetails = await decodeFromPayloadsAtIndex(dataConverter, 0, start.heartbeatDetails, resultContext);
   } catch (e) {
     throw ApplicationFailure.fromError(e, {
       message: `Failed to parse heartbeat details for activity ${activityId}: ${errorMessage(e)}`,
@@ -2504,28 +2696,64 @@ async function extractActivityInfo({
     namespace: start.workflowNamespace || activityNamespace,
     activityRunId: !inWorkflow ? start.runId : undefined,
     inWorkflow,
+    nexusSerializationContext: resultContext.type === 'nexus' ? resultContext : undefined,
   };
 }
 
+/**
+ * @param currentWorkflow the target of the Workflow producing the completion
+ * @param encodingContext the context that a message of the completion was encoded with
+ */
 function workflowCommandStoreTarget(
   namespace: string,
-  info: WorkflowInfo
+  info: WorkflowInfo,
+  currentWorkflow: StorageDriverTargetInfo,
+  encodingContext: (message: object) => SerializationContext | undefined
 ): (
   message: object,
   typeName: string,
   context: StorageDriverTargetInfo | undefined
 ) => StorageDriverTargetInfo | undefined {
+  // Payloads encoded for a Nexus caller go back to it: those of a Workflow started by a Nexus
+  // operation handler, and of an Update that one sent.
+  const returnedToNexusCaller = (message: object): StorageDriverTargetInfo | undefined => {
+    const context = encodingContext(message);
+    return context?.type === 'nexus' ? nexusStorageTarget(context) : undefined;
+  };
   return (message, typeName, context) => {
     switch (typeName) {
-      case 'coresdk.workflow_commands.StartChildWorkflowExecution': {
-        const command = message as coresdk.workflow_commands.IStartChildWorkflowExecution;
+      case 'coresdk.workflow_commands.WorkflowCommand': {
+        // The server copies a child's user metadata into the child. Every other command's user
+        // metadata stays only in this Workflow's history, so only its attributes get a target of
+        // their own.
+        const child = (message as coresdk.workflow_commands.IWorkflowCommand).startChildWorkflowExecution;
+        if (child == null) return context;
         return {
           kind: 'workflow',
-          namespace: command.namespace || namespace,
-          id: command.workflowId ?? undefined,
-          type: command.workflowType ?? undefined,
+          namespace: child.namespace || namespace,
+          id: child.workflowId ?? undefined,
+          type: child.workflowType ?? undefined,
         };
       }
+      case 'temporal.api.sdk.v1.EventGroupMarker':
+        // The server keeps a command's Event Group markers only on this Workflow's event
+        return currentWorkflow;
+      case 'coresdk.workflow_commands.ScheduleNexusOperation': {
+        const command = message as coresdk.workflow_commands.IScheduleNexusOperation;
+        // No registered endpoint stands behind a System Nexus operation. One that declares a target
+        // has its input stored separately; one that doesn't acts on no execution that could hold its
+        // payloads.
+        if (command.endpoint === TEMPORAL_SYSTEM_NEXUS_ENDPOINT) return context;
+        return nexusStorageTarget({
+          type: 'nexus',
+          endpoint: command.endpoint ?? '',
+          service: command.service ?? '',
+          operation: command.operation ?? '',
+        });
+      }
+      case 'coresdk.workflow_commands.FailWorkflowExecution':
+      case 'coresdk.workflow_commands.UpdateResponse':
+        return returnedToNexusCaller(message) ?? context;
       case 'coresdk.workflow_commands.SignalExternalWorkflowExecution':
       case 'coresdk.workflow_commands.RequestCancelExternalWorkflowExecution': {
         const command = message as coresdk.workflow_commands.ISignalExternalWorkflowExecution & {
@@ -2535,11 +2763,13 @@ function workflowCommandStoreTarget(
         return { kind: 'workflow', namespace: command.workflowExecution?.namespace || namespace, id: workflowId };
       }
       case 'coresdk.workflow_commands.ContinueAsNewWorkflowExecution': {
-        if (context == null) return context;
+        if (context?.kind !== 'workflow') return context;
         const command = message as coresdk.workflow_commands.IContinueAsNewWorkflowExecution;
         return { ...context, runId: undefined, type: command.workflowType || context.type };
       }
       case 'coresdk.workflow_commands.CompleteWorkflowExecution': {
+        const nexusTarget = returnedToNexusCaller(message);
+        if (nexusTarget != null) return nexusTarget;
         const { parent } = info;
         if (parent == null || info.continuedFromExecutionRunId != null) return context;
         return {
@@ -2558,7 +2788,7 @@ function workflowCommandStoreTarget(
 function activitySerializationContextFromInfo(info: ActivityInfo): ActivitySerializationContext {
   return {
     type: 'activity',
-    namespace: info.activityNamespace, // eslint-disable-line @typescript-eslint/no-deprecated
+    namespace: info.activityNamespace, // oxlint-disable-line typescript/no-deprecated
     activityId: info.activityId,
     workflowId: info.workflowExecution?.workflowId,
     isLocal: info.isLocal,
@@ -2575,6 +2805,59 @@ function activitySerializationContextFromTaskStart(
     activityId: start.activityId || undefined,
     workflowId: start.workflowExecution?.workflowId ?? undefined,
     isLocal: start.isLocal,
+  };
+}
+
+/**
+ * Decodes an activity task's marked External Storage references. Heartbeat details are decoded with
+ * the context the previous attempt encoded them with, the rest of the task with the activity context.
+ */
+async function decodeActivityTaskReferences(
+  task: coresdk.activity_task.IActivityTask,
+  {
+    dataConverter,
+    context,
+    resultContext,
+  }: {
+    dataConverter: LoadedDataConverter;
+    context: ActivitySerializationContext;
+    resultContext: ActivitySerializationContext | NexusSerializationContext;
+  }
+): Promise<void> {
+  if (dataConverter.payloadCodecs.length === 0) return;
+  const options = { externalStorage: dataConverter.externalStorage, codecs: dataConverter.payloadCodecs };
+  const start = task.start;
+  const heartbeat: coresdk.activity_task.IActivityTask = { start: { heartbeatDetails: start?.heartbeatDetails } };
+  if (start != null) start.heartbeatDetails = null;
+  try {
+    await visit(
+      task,
+      walkActivityTask,
+      externalStorageReferenceDecodeVisitOptions({ ...options, initialContext: context })
+    );
+    await visit(
+      heartbeat,
+      walkActivityTask,
+      externalStorageReferenceDecodeVisitOptions({ ...options, initialContext: resultContext })
+    );
+  } finally {
+    if (start != null) start.heartbeatDetails = heartbeat.start!.heartbeatDetails;
+  }
+}
+
+/**
+ * The serialization context the Nexus handler decodes a task's operation input with. Payloads inside
+ * a System Nexus envelope are decoded without one.
+ */
+function nexusTaskSerializationContext(task: coresdk.nexus.INexusTask): NexusSerializationContext | undefined {
+  const request = task.task?.request;
+  const start = request?.startOperation;
+  if (start == null || (start.payload != null && isSystemNexusEnvelope(start.payload))) return undefined;
+  return {
+    type: 'nexus',
+    endpoint: request?.endpoint ?? '',
+    service: start.service ?? '',
+    operation: start.operation ?? '',
   };
 }
 

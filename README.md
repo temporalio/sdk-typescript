@@ -2,7 +2,7 @@
   <img src="https://assets.temporal.io/w/ts.png" alt="Temporal TypeScript SDK" />
 </p>
 
-![Node 20 | 22 | 24](https://img.shields.io/badge/node-20%20|%2022%20|%2024-blue.svg?style=for-the-badge)
+![Node 22 | 24 | 26](https://img.shields.io/badge/node-22%20|%2024%20|%2026-blue.svg?style=for-the-badge)
 [![MIT](https://img.shields.io/github/license/temporalio/sdk-typescript.svg?style=for-the-badge)](LICENSE)
 [![NPM](https://img.shields.io/npm/v/@temporalio/client?style=for-the-badge)](https://www.npmjs.com/search?q=author%3Atemporal-sdk-team)
 
@@ -53,9 +53,13 @@ but it may sometime require extra cares in complex monorepos.
 > [!NOTE]
 > The following requirements apply to the current git branch, and not necessarily what's released on NPM.
 
+### TypeScript
+
+TypeScript 5.7 is the minimum supported compiler version for consuming the SDK, older versions will probably work, but aren't tested against.
+
 ### Node.js
 
-The Temporal TypeScript SDK is officially supported on Node 20, 22, and 24.
+The Temporal TypeScript SDK is officially supported on Node 22, 24, and 26.
 
 In line with [Node.js' release policy](https://nodejs.org/en/about/previous-releases#nodejs-releases),
 we recommend that production applications only use Node's Active LTS or Maintenance LTS releases.
@@ -94,7 +98,7 @@ Refer to our [contributing guide](CONTRIBUTING.md) for contribution expectations
 
 ### Environment setup
 
-The Temporal TypeScript SDK is officially supported on Node 20, 22, or 24.
+The Temporal TypeScript SDK is officially supported on Node 22, 24, or 26.
 However, we recommend using the [Active LTS](https://nodejs.org/en/about/previous-releases#nodejs-releases)
 for SDK development. For easier testing during development, you may want to use
 a version manager, such as [fnm](https://github.com/Schniz/fnm) or [nvm](https://github.com/nvm-sh/nvm/blob/master/README.md).
@@ -142,10 +146,11 @@ pnpm clean
 pnpm install --frozen-lockfile
 ```
 
-If `pnpm install` fails in `@temporalio/core-bridge` on the command `pnpm tsx ./scripts/build.ts`, you may
+If `pnpm install` fails in `@temporalio/core-bridge` on the command `node ./scripts/build.mts`, you may
 need to do `rustup update`.
 
-To update to the latest version of the Core SDK, run `git submodule update` followed by `pnpm build` to recompile.
+To update to the latest version of the Core SDK and import its changelog entries, run `pnpm update-core`
+followed by `pnpm build` to recompile. See [Updating SDK Core](CONTRIBUTING.md#updating-sdk-core).
 
 ### Development commands
 
@@ -156,8 +161,8 @@ After your environment is set up, you can run these commands:
 - `pnpm build:watch` watches filesystem for changes and incrementally compiles TypeScript on change.
 - `pnpm test` runs the test suite. Tests assume you have a [Temporal server running locally](https://docs.temporal.io/cli#start-dev-server).
 - `pnpm test:watch` runs the test suite on each change to TypeScript files.
-- `pnpm format` formats code with prettier.
-- `pnpm lint` verifies code style with prettier and ESLint.
+- `pnpm format` formats code with oxfmt.
+- `pnpm lint` verifies code style with oxfmt and oxlint.
 - `pnpm commitlint` validates [commit messages](#style-guide).
 
 ### Working with Individual Packages
@@ -188,11 +193,10 @@ In order to run integration tests:
 1. Run the Temporal server, such as the [Temporal CLI's integrated dev server](https://github.com/temporalio/cli#start-the-server).
 2. Export `RUN_INTEGRATION_TESTS=true`.
 
-#### test-npm-init
+#### End-to-end tests
 
-To replicate the `test-npm-init` CI test locally, you can start with the below steps:
-
-> If you've run `npx @temporalio/create` before, you may need to delete the version of the package that's stored in `~/.npm/_npx/`.
+The end-to-end tests install the packed `@temporalio/*` packages into fresh projects and run sample projects
+against the Temporal server already listening on `localhost:7233`. To run them locally:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -200,17 +204,20 @@ pnpm run rebuild
 
 TMP_DIR=$(mktemp -d)
 
-pnpm tsx scripts/publish-to-verdaccio.ts --registry-dir "$TMP_DIR"
-pnpm tsx scripts/init-from-verdaccio.ts --registry-dir "$TMP_DIR" --target-dir "./example" --sample hello-world
-pnpm tsx scripts/test-example.ts --work-dir "./example"
+pnpm bridge:collect
+pnpm packages:pack --tarball-dir "$TMP_DIR"
+pnpm --filter @temporalio/test-e2e run test:e2e --tarball-dir "$TMP_DIR"
 
-rm -rf ./example "$TMP_DIR"
+rm -rf "$TMP_DIR"
 ```
+
+Without `--tarball-dir`, the tests install the packages from the npm registry, at the version or dist-tag
+given by `--sdk-version`. See `pnpm --filter @temporalio/test-e2e run test:e2e --help` for all options.
 
 ### Style Guide
 
-- TypeScript code is linted with [ESLint](https://eslint.org/).
-- Files in this repo are formatted with [prettier](https://prettier.io/).
+- TypeScript code is linted with [oxlint](https://oxc.rs/docs/guide/usage/linter.html).
+- Files in this repo are formatted with [oxfmt](https://oxc.rs/docs/guide/usage/formatter).
 - Prefer explicit named re-exports and avoid wildcard re-exports where possible (`export * from ...`) in public entrypoint / barrel files.
 - Use `@experimental` and `@internal` to manage API stability and visibility. Mark new or work-in-progress exported APIs `@experimental` to signal their shape may still change. Mark a symbol `@internal` to keep it out of the generated public docs. The two are independent and may be combined. It is fine to ship something `@internal` now and promote it to public later, by removing `@internal` and adding a named re-export, once it is actually usable. The reverse is a breaking change, so prefer starting narrow.
 - Pull request titles SHOULD adhere to the [Conventional Commits specification](https://conventionalcommits.org/), for example:
@@ -277,8 +284,6 @@ This monorepo contains the following packages:
 | [`packages/nyc-test-coverage/`](packages/nyc-test-coverage/)                       | [`@temporalio/nyc-test-coverage`](https://www.npmjs.com/package/@temporalio/nyc-test-coverage)                         |
 | [`packages/plugin/`](packages/plugin/)                                             | [`@temporalio/plugin`](https://www.npmjs.com/package/@temporalio/plugin)                                               |
 | [`packages/nexus/`](packages/nexus/)                                               | [`@temporalio/nexus`](https://www.npmjs.com/package/@temporalio/nexus)                                                 |
-| [`contrib/ai-sdk/`](contrib/ai-sdk/)                                               | [`@temporalio/ai-sdk`](https://www.npmjs.com/package/@temporalio/ai-sdk) (compatibility wrapper)                       |
-| [`contrib/google-adk-agents/`](contrib/google-adk-agents/)                         | [`@temporalio/google-adk-agents`](https://www.npmjs.com/package/@temporalio/google-adk-agents) (compatibility wrapper) |
 | [`contrib/interceptors-opentelemetry/`](contrib/interceptors-opentelemetry/)       | [`@temporalio/interceptors-opentelemetry`](https://www.npmjs.com/package/@temporalio/interceptors-opentelemetry)       |
 | [`contrib/interceptors-opentelemetry-v2/`](contrib/interceptors-opentelemetry-v2/) | [`@temporalio/interceptors-opentelemetry-v2`](https://www.npmjs.com/package/@temporalio/interceptors-opentelemetry-v2) |
 | [`contrib/workflow-streams/`](contrib/workflow-streams/)                           | [`@temporalio/workflow-streams`](https://www.npmjs.com/package/@temporalio/workflow-streams)                           |
@@ -296,13 +301,8 @@ AI integrations are maintained and released independently in
 | OpenAI Agents  | `@temporalio/openai-agents`                                         |
 | Strands Agents | `@temporalio/strands-agents`                                        |
 
-Install these packages separately and follow the setup instructions in the integrations
-repository. The legacy `@temporalio/ai-sdk` and `@temporalio/google-adk-agents` packages
-remain here as small compatibility wrappers, forwarding their public entrypoints to
-the standalone packages. Existing imports can be retained with the wrapper releases;
-new applications should use the standalone names. Both wrappers require Node.js
-22.12.0 or later and the standalone packages' provider versions. The other three
-package names are unchanged.
+Install these packages separately and follow the setup instructions in the
+integrations repository.
 
 ## Contributing
 

@@ -43,7 +43,7 @@ import { generateWorkflowRunOperationToken } from '@temporalio/nexus/internal';
 import type { Context } from './helpers-integration';
 import { helpers, makeTestFunction } from './helpers-integration';
 import { waitUntil } from './helpers';
-import { makeFakeDriver } from './extstore-fake-driver';
+import { testDriverOperationLimit, makeFakeDriver } from './extstore-fake-driver';
 import { payloadConverter as stringManglingPayloadConverter } from './payload-converters/string-mangling-payload-converter';
 import {
   assertOrder,
@@ -225,6 +225,7 @@ test('standalone Nexus worker decodes nested payloads in a marked System Nexus i
     taskQueue: { name: 'target-task-queue' },
     signalName: 'test-signal',
     namespace: t.context.env.client.options.namespace,
+    workflowIdReusePolicy: temporal.api.enums.v1.WorkflowIdReusePolicy.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
   });
   const payload = new ProtobufBinaryPayloadConverter(protoRoot).toPayload(request)!;
   payload.metadata ??= {};
@@ -280,10 +281,16 @@ test('standalone Nexus worker retrieves External Storage references nested in a 
   // Store the small nested payloads through a zero-threshold storage sharing the worker's driver, so the
   // worker itself does not offload its (empty) operation result.
   const offloadEverything = new ExternalStorage({ drivers: [driver], payloadSizeThreshold: 0 });
-  const [inputReference, signalReference] = await new ExternalStorageRunner(offloadEverything).store([
-    stringManglingPayloadConverter.toPayload('workflow-input'),
-    stringManglingPayloadConverter.toPayload('signal-input'),
-  ]);
+  const [inputReference, signalReference] = await new ExternalStorageRunner(offloadEverything, {
+    payloadCache: false,
+    driverOperationLimit: testDriverOperationLimit(),
+  }).store(
+    [
+      stringManglingPayloadConverter.toPayload('workflow-input'),
+      stringManglingPayloadConverter.toPayload('signal-input'),
+    ],
+    { namespace: 'ns' }
+  );
   const request = temporal.api.workflowservice.v1.SignalWithStartWorkflowExecutionRequest.create({
     workflowType: { name: 'test-workflow' },
     input: { payloads: [inputReference!] },
@@ -292,6 +299,7 @@ test('standalone Nexus worker retrieves External Storage references nested in a 
     taskQueue: { name: 'target-task-queue' },
     signalName: 'test-signal',
     namespace: t.context.env.client.options.namespace,
+    workflowIdReusePolicy: temporal.api.enums.v1.WorkflowIdReusePolicy.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
   });
   const payload = new ProtobufBinaryPayloadConverter(protoRoot).toPayload(request)!;
   payload.metadata ??= {};
@@ -359,7 +367,7 @@ test('TypeInfo hydrates standalone start input and retained handle result', asyn
   });
 });
 
-test('Detached standalone Nexus handle hydrates result using output TypeInfo', async (t) => {
+test('Detached standalone Nexus handles hydrate results using explicit and definition TypeInfo', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const worker = await createWorker({ nexusServices: [makeStandaloneTypeInfoHandler()] });
@@ -374,13 +382,19 @@ test('Detached standalone Nexus handle hydrates result using output TypeInfo', a
       { id, scheduleToCloseTimeout: '10s' }
     );
 
-    const detached = client.nexus.getHandle<Receipt>(id, {
+    const explicitHandle = client.nexus.getHandle<Receipt>(id, {
       runId: handle.runId,
       typeInfo: { outputType: receiptTypeInfo },
     });
-    const result = await detached.result();
-    assertReceipt(result);
-    t.is(result.summary(), 'order-1:42');
+    assertReceipt(await explicitHandle.result());
+
+    const definitionHandle = client.nexus.getHandle(id, {
+      operation: standaloneTypeInfoService.operations.convert,
+      runId: handle.runId,
+    });
+    const definitionResult = await definitionHandle.result();
+    assertReceipt(definitionResult);
+    t.is(definitionResult.summary(), 'order-1:42');
   });
 });
 

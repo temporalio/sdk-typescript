@@ -7,16 +7,21 @@ import {
   decodeTypedSearchAttributes,
   encodeUnifiedSearchAttributes,
   filterNullAndUndefined,
+  nexusSerializationContextFromProto,
   SymbolBasedInstanceOfError,
   typedSearchAttributePayloadConverter,
+  type Replace,
 } from '@temporalio/common/internal/internal-workflow';
 import {
   decodeFromPayloadsAtIndex,
+  decodeExternalStorageReferences,
   decodeOptionalFailureToOptionalError,
   decodeOptionalSinglePayload,
+  encodeExternalStorageReferences,
   encodeToPayload,
-  extstoreInboundOptions,
-  extstoreStoreOptions,
+  externalStorageRetrieveVisitOptions,
+  externalStorageStoreVisitOptions,
+  nexusStorageTarget,
   visit,
   walkDescribeNexusOperationExecutionResponse,
   walkListNexusOperationExecutionsResponse,
@@ -52,6 +57,7 @@ import type {
   DescribeNexusOperationOptions,
   GetNexusOperationHandleOptions,
   ListNexusOperationsOptions,
+  NexusOperationHandleDefinitionOptions,
   NexusOperationExecutionCancellationInfo,
   NexusOperationExecutionCount,
   NexusOperationExecutionCountGroupValue,
@@ -155,12 +161,12 @@ export interface NexusServiceClient<T extends nexus.ServiceDefinition> {
   startOperation<Op extends T['operations'][keyof T['operations']]>(
     operation: Op,
     input: nexus.OperationInput<Op>,
-    options: StartNexusOperationOptions
+    options: StartNexusOperationOptions<nexus.OperationOutput<Op>>
   ): Promise<NexusOperationHandle<nexus.OperationOutput<Op>>>;
   startOperation<K extends nexus.OperationKey<T['operations']>>(
     op: K,
     input: nexus.OperationInput<T['operations'][K]>,
-    options: StartNexusOperationOptions
+    options: StartNexusOperationOptions<nexus.OperationOutput<T['operations'][K]>>
   ): Promise<NexusOperationHandle<nexus.OperationOutput<T['operations'][K]>>>;
 
   /**
@@ -173,13 +179,13 @@ export interface NexusServiceClient<T extends nexus.ServiceDefinition> {
   executeOperation<Op extends T['operations'][keyof T['operations']]>(
     operation: Op,
     input: nexus.OperationInput<Op>,
-    options: StartNexusOperationOptions
+    options: StartNexusOperationOptions<nexus.OperationOutput<Op>>
   ): Promise<nexus.OperationOutput<Op>>;
 
   executeOperation<K extends nexus.OperationKey<T['operations']>>(
     op: K,
     input: nexus.OperationInput<T['operations'][K]>,
-    options: StartNexusOperationOptions
+    options: StartNexusOperationOptions<nexus.OperationOutput<T['operations'][K]>>
   ): Promise<nexus.OperationOutput<T['operations'][K]>>;
 }
 
@@ -222,24 +228,20 @@ export class NexusClient extends BaseClient {
       | nexus.OperationKey<T['operations']>
       | T['operations'][nexus.OperationKey<T['operations']>];
 
-    type OperationInput<
-      T extends nexus.ServiceDefinition,
-      Op extends OperationReference<T>,
-    > = Op extends nexus.OperationKey<T['operations']>
-      ? nexus.OperationInput<T['operations'][Op]>
-      : nexus.OperationInput<Op>;
+    type OperationInput<T extends nexus.ServiceDefinition, Op extends OperationReference<T>> =
+      Op extends nexus.OperationKey<T['operations']>
+        ? nexus.OperationInput<T['operations'][Op]>
+        : nexus.OperationInput<Op>;
 
-    type OperationOutput<
-      T extends nexus.ServiceDefinition,
-      Op extends OperationReference<T>,
-    > = Op extends nexus.OperationKey<T['operations']>
-      ? nexus.OperationOutput<T['operations'][Op]>
-      : nexus.OperationOutput<Op>;
+    type OperationOutput<T extends nexus.ServiceDefinition, Op extends OperationReference<T>> =
+      Op extends nexus.OperationKey<T['operations']>
+        ? nexus.OperationOutput<T['operations'][Op]>
+        : nexus.OperationOutput<Op>;
 
     const startOperation = async <Op extends OperationReference<T>>(
       operation: Op,
       input: OperationInput<T, Op>,
-      options: StartNexusOperationOptions
+      options: StartNexusOperationOptions<OperationOutput<T, Op>>
     ): Promise<NexusOperationHandle<OperationOutput<T, Op>>> => {
       let operationName: string;
       let inputType: TypeInfo | undefined;
@@ -277,6 +279,7 @@ export class NexusClient extends BaseClient {
         idConflictPolicy: options.idConflictPolicy,
         searchAttributes: options.searchAttributes,
         headers: options.headers,
+        completionCallbacks: options.completionCallbacks,
         inputType,
         outputType,
       });
@@ -289,7 +292,7 @@ export class NexusClient extends BaseClient {
     const executeOperation = async <Op extends OperationReference<T>>(
       operation: Op,
       input: OperationInput<T, Op>,
-      options: StartNexusOperationOptions
+      options: StartNexusOperationOptions<OperationOutput<T, Op>>
     ): Promise<OperationOutput<T, Op>> => {
       const handle = await startOperation(operation, input, options);
       return await handle.result();
@@ -311,15 +314,22 @@ export class NexusClient extends BaseClient {
    *
    * @experimental Nexus Standalone Operations are experimental.
    */
+  public getHandle<Op extends nexus.OperationDefinition<any, any>>(
+    operationId: string,
+    options: NexusOperationHandleDefinitionOptions<Op>
+  ): NexusOperationHandle<nexus.OperationOutput<Op>>;
   public getHandle<T>(
     operationId: string,
-    options?: GetNexusOperationHandleOptions
+    options?: GetNexusOperationHandleOptions<NexusOperationHandleResult<T>>
   ): NexusOperationHandle<NexusOperationHandleResult<T>>;
-  public getHandle(operationId: string, options?: GetNexusOperationHandleOptions): NexusOperationHandle {
+  public getHandle(
+    operationId: string,
+    options?: Replace<GetNexusOperationHandleOptions, { operation?: nexus.OperationDefinition<any, any> }>
+  ): NexusOperationHandle {
     return this.createNexusOperationHandle({
       operationId,
       runId: options?.runId,
-      outputType: options?.typeInfo?.outputType,
+      outputType: options?.typeInfo?.outputType ?? options?.operation?.outputType,
     });
   }
 
@@ -420,12 +430,48 @@ export class NexusClient extends BaseClient {
       searchAttributes,
       nexusHeader: input.headers ?? {},
       userMetadata,
+      // Callback source contexts use the started operation's serialization context, like the rest of the request.
+      completionCallbacks: await Promise.all(
+        (input.completionCallbacks ?? []).map(async (callback) => ({
+          nexusHandler: {
+            service: callback.service,
+            operation: callback.operation,
+            taskQueueName: callback.taskQueue,
+            sourceContext: await encodeToPayload(
+              this.dataConverter,
+              callback.sourceContext,
+              context,
+              callback.sourceContextType
+            ),
+          },
+        }))
+      ),
+      // Without this, USE_EXISTING silently drops the callbacks.
+      onConflictOptions: input.completionCallbacks?.length
+        ? { attachRequestId: true, attachCompletionCallbacks: true }
+        : undefined,
     };
-    const externalStorage = this.dataConverter.externalStorage;
     let res: temporal.api.workflowservice.v1.IStartNexusOperationExecutionResponse;
     try {
+      const externalStorage = this.dataConverter.externalStorage;
       if (externalStorage) {
-        await visit(req, walkStartNexusOperationExecutionRequest, extstoreStoreOptions(externalStorage));
+        await visit(
+          req,
+          walkStartNexusOperationExecutionRequest,
+          externalStorageStoreVisitOptions({
+            externalStorage,
+            namespace: this.options.namespace,
+            initialTarget: nexusStorageTarget(context),
+            payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
+          })
+        );
+        await encodeExternalStorageReferences(req, walkStartNexusOperationExecutionRequest, this.dataConverter, {
+          initialContext: context,
+          // User metadata carries no operation context.
+          deriveContext: (_message, typeName, current) =>
+            typeName === 'temporal.api.sdk.v1.UserMetadata' ? undefined : current,
+        });
       }
       res = await this.connection.workflowService.startNexusOperationExecution(req);
     } catch (err: unknown) {
@@ -506,9 +552,9 @@ export class NexusClient extends BaseClient {
   }
 
   protected async getResultHandler(input: GetNexusOperationResultInput): Promise<unknown> {
-    // These three are set together or not at all: a handle that started the operation has all of
-    // them, while a handle obtained by operation ID alone has none and decodes without context.
-    const context: NexusSerializationContext | undefined =
+    // Fallback for older servers that don't return the context when polling. These three are set
+    // together or not at all: a handle obtained by operation ID alone has none of them.
+    const startContext: NexusSerializationContext | undefined =
       input.endpoint && input.service && input.operation
         ? { type: 'nexus', endpoint: input.endpoint, service: input.service, operation: input.operation }
         : undefined;
@@ -520,14 +566,26 @@ export class NexusClient extends BaseClient {
     };
     for (;;) {
       let res: temporal.api.workflowservice.v1.IPollNexusOperationExecutionResponse;
-      const externalStorage = this.dataConverter.externalStorage;
       try {
         res = await this.connection.workflowService.pollNexusOperationExecution(req);
-        await visit(res, walkPollNexusOperationExecutionResponse, extstoreInboundOptions(externalStorage));
+        await decodeExternalStorageReferences(res, walkPollNexusOperationExecutionResponse, this.dataConverter, {
+          initialContext: nexusSerializationContextFromProto(res.propagatedNexusSerializationContext) ?? startContext,
+        });
+        await visit(
+          res,
+          walkPollNexusOperationExecutionResponse,
+          externalStorageRetrieveVisitOptions({
+            externalStorage: this.dataConverter.externalStorage,
+            payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
+          })
+        );
       } catch (err: unknown) {
         this.rethrowGrpcError(err, 'Failed to poll Nexus operation result', input.operationId);
       }
-
+      // The context the server returns also identifies an operation whose handle was obtained by
+      // operation ID
+      const context = nexusSerializationContextFromProto(res.propagatedNexusSerializationContext) ?? startContext;
       // The operation is closed if we have a result or failure
       if (res.result) {
         return await decodeFromPayloadsAtIndex(this.dataConverter, 0, [res.result], context, input.outputType);
@@ -549,10 +607,31 @@ export class NexusClient extends BaseClient {
       runId: input.runId ?? '',
     };
     let res: temporal.api.workflowservice.v1.IDescribeNexusOperationExecutionResponse;
-    const externalStorage = this.dataConverter.externalStorage;
     try {
       res = await this.connection.workflowService.describeNexusOperationExecution(req);
-      await visit(res, walkDescribeNexusOperationExecutionResponse, extstoreInboundOptions(externalStorage));
+      await decodeExternalStorageReferences(res, walkDescribeNexusOperationExecutionResponse, this.dataConverter, {
+        // Failures use the operation's context; user metadata carries none.
+        deriveContext: (message, typeName, current) => {
+          if (typeName === 'temporal.api.sdk.v1.UserMetadata') return undefined;
+          if (typeName !== 'temporal.api.nexus.v1.NexusOperationExecutionInfo') return current;
+          const info = message as temporal.api.nexus.v1.INexusOperationExecutionInfo;
+          return {
+            type: 'nexus',
+            endpoint: info.endpoint ?? '',
+            service: info.service ?? '',
+            operation: info.operation ?? '',
+          };
+        },
+      });
+      await visit(
+        res,
+        walkDescribeNexusOperationExecutionResponse,
+        externalStorageRetrieveVisitOptions({
+          externalStorage: this.dataConverter.externalStorage,
+          payloadCache: this.payloadCache,
+          driverOperationLimit: this.driverOperationLimit,
+        })
+      );
     } catch (err: unknown) {
       this.rethrowGrpcError(err, 'Failed to describe Nexus operation', input.operationId);
     }
@@ -598,7 +677,6 @@ export class NexusClient extends BaseClient {
     let nextPageToken: Uint8Array | undefined = undefined;
     for (;;) {
       let response: temporal.api.workflowservice.v1.IListNexusOperationExecutionsResponse;
-      const externalStorage = this.dataConverter.externalStorage;
       try {
         response = await this.connection.workflowService.listNexusOperationExecutions({
           namespace: this.options.namespace,
@@ -606,7 +684,16 @@ export class NexusClient extends BaseClient {
           pageSize: input.pageSize,
           nextPageToken,
         });
-        await visit(response, walkListNexusOperationExecutionsResponse, extstoreInboundOptions(externalStorage));
+        await decodeExternalStorageReferences(response, walkListNexusOperationExecutionsResponse, this.dataConverter);
+        await visit(
+          response,
+          walkListNexusOperationExecutionsResponse,
+          externalStorageRetrieveVisitOptions({
+            externalStorage: this.dataConverter.externalStorage,
+            payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
+          })
+        );
       } catch (err: unknown) {
         this.rethrowGrpcError(err, 'Failed to list Nexus operations', undefined);
       }

@@ -57,13 +57,14 @@ export async function decodePayload(
   dataConverter: LoadedDataConverter,
   payload: temporal.api.common.v1.IPayload | undefined,
   typeInfo?: TypeInfo,
-  context?: NexusSerializationContext
+  context?: NexusSerializationContext,
+  codecHeaders = false
 ): Promise<unknown> {
   const isSystemPayload = payload != null && isSystemNexusEnvelope(payload);
   let decoded: Payload | undefined | null;
   try {
     decoded = isSystemPayload
-      ? await decodeSystemNexus(dataConverter, payload)
+      ? await decodeSystemNexus(dataConverter, payload, context, codecHeaders)
       : await decodeOptionalSingle(dataConverter.payloadCodecs, payload, context);
   } catch (err) {
     if (isPayloadValidationFailure(err)) {
@@ -83,7 +84,7 @@ export async function decodePayload(
 
   try {
     return isSystemPayload
-      ? fromSystemNexusPayload(decoded, dataConverter.payloadConverter, typeInfo)
+      ? fromSystemNexusPayload(decoded, dataConverter, typeInfo, context)
       : fromPayloadWithTypeInfo(dataConverter.payloadConverter, decoded, context, typeInfo);
   } catch (err) {
     if (isPayloadValidationFailure(err)) {
@@ -100,7 +101,12 @@ export async function decodePayload(
   }
 }
 
-async function decodeSystemNexus(dataConverter: LoadedDataConverter, payload: Payload): Promise<Payload> {
+async function decodeSystemNexus(
+  dataConverter: LoadedDataConverter,
+  payload: Payload,
+  context: NexusSerializationContext | undefined,
+  codecHeaders: boolean
+): Promise<Payload> {
   const messageType = systemNexusRequestType(payload);
   if (!isKnownSystemNexusRequestType(messageType)) {
     // Retryable: a newer server may send a request type this SDK version does not know yet.
@@ -118,11 +124,13 @@ async function decodeSystemNexus(dataConverter: LoadedDataConverter, payload: Pa
 
   if (dataConverter.payloadCodecs.length === 0) return payload;
   await visit(message, walkPayloadsInMessage, {
-    transformPayload: async (nestedPayload, context) =>
-      (await decode(dataConverter.payloadCodecs, [nestedPayload], context))[0]!,
-    transformPayloads: (nestedPayloads, context) => decode(dataConverter.payloadCodecs, nestedPayloads, context),
-    initialContext: undefined,
-    skipHeaders: true,
+    transformPayload: async (nestedPayload, nestedContext) =>
+      (await decode(dataConverter.payloadCodecs, [nestedPayload], nestedContext))[0]!,
+    transformPayloads: (nestedPayloads, nestedContext) =>
+      decode(dataConverter.payloadCodecs, nestedPayloads, nestedContext),
+    // The request doesn't identify the source operation, so nested payloads use the handler operation's context.
+    initialContext: context,
+    skipHeaders: !codecHeaders,
     skipSearchAttributes: true,
   });
   return encodeSystemNexusEnvelope(payload, message);

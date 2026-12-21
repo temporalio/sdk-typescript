@@ -7,7 +7,6 @@ import {
   type StorageDriver,
   type StorageDriverStoreContext,
   type StorageDriverRetrieveContext,
-  type StorageDriverTargetInfo,
 } from '@temporalio/common';
 import type { GcsStorageDriverClient } from './client';
 
@@ -17,6 +16,7 @@ const DRIVER_TYPE = 'gcp.gcsdriver';
 const DEFAULT_MAX_PAYLOAD_SIZE = 50 * 1024 * 1024;
 /** Object name segment written when a context value is empty or absent. */
 const NULL_SEGMENT = 'null';
+const MAX_OBJECT_NAME_BYTES = 1024;
 
 /** Picks the destination bucket for a given payload. Enables dynamic per-payload routing. */
 export type BucketSelector = (context: StorageDriverStoreContext, payload: Payload) => string;
@@ -55,7 +55,7 @@ export interface GcsStorageDriverOptions {
  * encoding stays injective), leaving readable Unicode intact.
  * See https://cloud.google.com/storage/docs/objects#naming.
  */
-// eslint-disable-next-line no-control-regex -- intentionally matches the control characters GCS recommends avoiding
+// oxlint-disable-next-line no-control-regex -- intentionally matches the control characters GCS recommends avoiding
 const GCS_UNSAFE_SEGMENT = /[\u0000-\u001f\u007f-\u009f#[\]*?:"<>|/%]/g;
 
 function percentEncodeChar(char: string): string {
@@ -74,24 +74,49 @@ function encodeObjectNameSegment(value: string | undefined): string {
   return encoded;
 }
 
-function buildContextSegments(target: StorageDriverTargetInfo | undefined): string {
+interface ContextSegments {
+  /** The namespace or endpoint segment. */
+  scope: string;
+  /** The segments that identify the target within the scope. */
+  target: string;
+}
+
+function buildContextSegments({ target, namespace }: StorageDriverStoreContext): ContextSegments {
   if (target?.kind === 'workflow') {
-    return (
-      `/ns/${encodeObjectNameSegment(target.namespace)}` +
-      `/wt/${encodeObjectNameSegment(target.type)}` +
-      `/wi/${encodeObjectNameSegment(target.id)}` +
-      `/ri/${encodeObjectNameSegment(target.runId)}`
-    );
+    return {
+      scope: `/ns/${encodeObjectNameSegment(target.namespace)}`,
+      target:
+        `/wt/${encodeObjectNameSegment(target.type)}` +
+        `/wi/${encodeObjectNameSegment(target.id)}` +
+        `/ri/${encodeObjectNameSegment(target.runId)}`,
+    };
   }
   if (target?.kind === 'activity') {
-    return (
-      `/ns/${encodeObjectNameSegment(target.namespace)}` +
-      `/at/${encodeObjectNameSegment(target.type)}` +
-      `/ai/${encodeObjectNameSegment(target.id)}` +
-      `/ri/${encodeObjectNameSegment(target.runId)}`
-    );
+    return {
+      scope: `/ns/${encodeObjectNameSegment(target.namespace)}`,
+      target:
+        `/at/${encodeObjectNameSegment(target.type)}` +
+        `/ai/${encodeObjectNameSegment(target.id)}` +
+        `/ri/${encodeObjectNameSegment(target.runId)}`,
+    };
   }
-  return '';
+  // Without an endpoint there is no authorization scope to key by.
+  if (target?.kind === 'nexus' && target.endpoint) {
+    return {
+      scope: `/ep/${encodeObjectNameSegment(target.endpoint)}`,
+      target: `/sv/${encodeObjectNameSegment(target.service)}/op/${encodeObjectNameSegment(target.operation)}`,
+    };
+  }
+  return { scope: `/ns/${encodeObjectNameSegment(namespace)}`, target: '' };
+}
+
+function objectName({ scope, target }: ContextSegments, hashValue: string): string {
+  const digest = `/d/sha256/${hashValue}`;
+  const name = `v0${scope}${target}${digest}`;
+  if (Buffer.byteLength(name) <= MAX_OBJECT_NAME_BYTES) return name;
+  // Keep the namespace or endpoint scope for authorization policies. A name
+  // that is still too long is left for GCS to reject.
+  return `v0${scope}${digest}`;
 }
 
 /**
@@ -158,7 +183,7 @@ export class GcsStorageDriver implements StorageDriver {
   }
 
   async store(context: StorageDriverStoreContext, payloads: Payload[]): Promise<StorageDriverClaim[]> {
-    const contextSegments = buildContextSegments(context.target);
+    const contextSegments = buildContextSegments(context);
     return runAllWithAbortOnError(context.abortSignal, (signal) => {
       const uploads = new Map<string, Promise<void>>();
       return payloads.map((payload) => this.storePayload(context, payload, contextSegments, signal, uploads));
@@ -174,38 +199,42 @@ export class GcsStorageDriver implements StorageDriver {
   private async storePayload(
     context: StorageDriverStoreContext,
     payload: Payload,
-    contextSegments: string,
+    contextSegments: ContextSegments,
     abortSignal: AbortSignal,
     uploads: Map<string, Promise<void>>
   ): Promise<StorageDriverClaim> {
     const bucket = this.bucket(context, payload);
-
-    const payloadBytes = PayloadProto.encode(payload).finish();
-    if (payloadBytes.length > this.maxPayloadSize) {
-      throw new ValueError(
-        `Payload size ${payloadBytes.length} bytes exceeds the configured maxPayloadSize of ${this.maxPayloadSize} bytes`
-      );
-    }
-
-    const hashValue = createHash('sha256').update(payloadBytes).digest('hex');
-    const object = `v0${contextSegments}/d/sha256/${hashValue}`;
+    let object: string | undefined;
 
     try {
-      const dedupeKey = `${bucket} ${object}`;
-      let upload = uploads.get(dedupeKey);
-      if (!upload) {
-        upload = context.limiter.permit(payload, () => this.client.save(bucket, object, payloadBytes, { abortSignal }));
-        uploads.set(dedupeKey, upload);
-      }
-      await upload;
+      return await context.limiter.permit(payload, async () => {
+        const payloadBytes = PayloadProto.encode(payload).finish();
+        if (payloadBytes.length > this.maxPayloadSize) {
+          throw new ValueError(
+            `Payload size ${payloadBytes.length} bytes exceeds the configured maxPayloadSize of ${this.maxPayloadSize} bytes`
+          );
+        }
+
+        const hashValue = createHash('sha256').update(payloadBytes).digest('hex');
+        object = objectName(contextSegments, hashValue);
+
+        const dedupeKey = `${bucket} ${object}`;
+        let upload = uploads.get(dedupeKey);
+        if (!upload) {
+          upload = this.client.save(bucket, object, payloadBytes, { abortSignal });
+          uploads.set(dedupeKey, upload);
+        }
+        await upload;
+
+        return new StorageDriverClaim({ bucket, object_name: object, hash_algorithm: 'sha256', hash_value: hashValue });
+      });
     } catch (err) {
+      if (err instanceof ValueError) throw err;
       throw new Error(
         `GcsStorageDriver store failed [bucket=${bucket}, object=${object}${formatClientContext(this.client)}]`,
         { cause: err }
       );
     }
-
-    return new StorageDriverClaim({ bucket, object_name: object, hash_algorithm: 'sha256', hash_value: hashValue });
   }
 
   private async retrievePayload(claim: StorageDriverClaim, abortSignal: AbortSignal): Promise<Payload> {
@@ -245,8 +274,7 @@ export class GcsStorageDriver implements StorageDriver {
     const actualHash = createHash('sha256').update(payloadBytes).digest('hex');
     if (actualHash !== expectedHash) {
       throw new ValueError(
-        `GcsStorageDriver integrity check failed [bucket=${bucket}, object=${object}]: ` +
-          `expected ${hashAlgorithm}:${expectedHash}, got ${hashAlgorithm}:${actualHash}`
+        `GcsStorageDriver integrity check failed [bucket=${bucket}, object=${object}]: retrieved object does not match the hash in its claim`
       );
     }
 

@@ -4,8 +4,14 @@
 import * as http2 from 'http2';
 import * as path from 'path';
 import * as otelApi from '@opentelemetry/api';
-import { SpanStatusCode, createTraceState } from '@opentelemetry/api';
-import { ExportResultCode, W3CTraceContextPropagator } from '@opentelemetry/core';
+import { SpanStatusCode } from '@opentelemetry/api';
+import {
+  CompositePropagator,
+  ExportResultCode,
+  TraceState,
+  W3CBaggagePropagator,
+  W3CTraceContextPropagator,
+} from '@opentelemetry/core';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-grpc';
 import * as opentelemetry from '@opentelemetry/sdk-node';
 import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
@@ -456,7 +462,6 @@ if (RUN_INTEGRATION_TESTS) {
       const worker = await Worker.create({
         workflowsPath: require.resolve('./workflows'),
         activities,
-        enableSDKTracing: true,
         taskQueue: 'test-otel-v2',
         interceptors: {
           workflowModules: [require.resolve('./workflows/otel-interceptors')],
@@ -921,7 +926,7 @@ if (RUN_INTEGRATION_TESTS) {
 
         // Get the span context and create a new one with traceState
         const originalSpanContext = parentSpan.spanContext();
-        const traceState = createTraceState('vendor1=value1,vendor2=value2');
+        const traceState = new TraceState('vendor1=value1,vendor2=value2');
         const spanContextWithTraceState = {
           ...originalSpanContext,
           traceState,
@@ -956,6 +961,61 @@ if (RUN_INTEGRATION_TESTS) {
       t.is(serialized, 'vendor1=value1,vendor2=value2');
       t.is(traceState!.get('vendor1'), 'value1');
       t.is(traceState!.get('vendor2'), 'value2');
+    }
+  });
+
+  test.serial('baggage crosses the client -> Workflow -> Activity boundary', async (t) => {
+    Runtime.install({});
+    try {
+      const staticResource = opentelemetry.resources.resourceFromAttributes({
+        [ATTR_SERVICE_NAME]: 'ts-test-otel-v2-baggage',
+      });
+      const traceExporter: opentelemetry.tracing.SpanExporter = {
+        export(_spans, resultCallback) {
+          resultCallback({ code: ExportResultCode.SUCCESS });
+        },
+        async shutdown() {},
+      };
+      // Explicit composite propagator (trace context + baggage), the same shape a consumer following
+      // the package README's setup would register, rather than relying on NodeSDK's implicit default.
+      const otel = new opentelemetry.NodeSDK({
+        resource: staticResource,
+        traceExporter,
+        textMapPropagator: new CompositePropagator({
+          propagators: [new W3CTraceContextPropagator(), new W3CBaggagePropagator()],
+        }),
+      });
+      otel.start();
+
+      const plugin = new OpenTelemetryPlugin({
+        resource: staticResource,
+        spanProcessor: new SimpleSpanProcessor(traceExporter),
+      });
+      const worker = await Worker.create({
+        workflowsPath: require.resolve('./workflows'),
+        activities,
+        taskQueue: 'test-otel-v2-baggage',
+        plugins: [plugin],
+      });
+      const client = new Client({ plugins: [plugin] });
+
+      const baggage = otelApi.propagation.createBaggage({
+        userId: { value: 'user-42' },
+        tenant: { value: 'acme' },
+      });
+      const observed = await worker.runUntil(
+        otelApi.context.with(otelApi.propagation.setBaggage(otelApi.context.active(), baggage), () =>
+          client.workflow.execute(workflows.baggagePropagation, {
+            taskQueue: 'test-otel-v2-baggage',
+            workflowId: uuid4(),
+          })
+        )
+      );
+      await otel.shutdown();
+
+      t.deepEqual(observed, { userId: 'user-42', tenant: 'acme' });
+    } finally {
+      await Runtime._instance?.shutdown();
     }
   });
 
@@ -1095,7 +1155,7 @@ test.skip('otel interceptors are complete', async (t) => {
   // Doing this instead of directly changing the `implements` to avoid leaking this in the docs
   const _wfl_inbound = {} as OpenTelemetryInboundInterceptor satisfies Required<WorkflowInboundCallsInterceptor>;
   const _wfl_outbound = {} as OpenTelemetryOutboundInterceptor satisfies Required<
-    Omit<WorkflowOutboundCallsInterceptor, 'startTimer' | 'startSystemNexusOperation'>
+    Omit<WorkflowOutboundCallsInterceptor, 'startTimer'>
   >;
   const _act_inbound =
     {} as OpenTelemetryActivityInboundInterceptor satisfies Required<ActivityInboundCallsInterceptor>;

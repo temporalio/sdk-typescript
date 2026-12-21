@@ -91,15 +91,15 @@ export async function queryWorkflowMetadata(): Promise<void> {
   const dummySignal1 = workflow.defineSignal('dummySignal1');
   const dummyUpdate1 = workflow.defineUpdate<void>('dummyUpdate1');
 
-  workflow.setHandler(dummyQuery1, () => void {}, { description: 'ignore' });
+  workflow.setHandler(dummyQuery1, () => {}, { description: 'ignore' });
   // Override description
-  workflow.setHandler(dummyQuery1, () => void {}, { description: 'query1' });
-  workflow.setHandler(dummyQuery2, () => void {}, { description: 'query2' });
-  workflow.setHandler(dummyQuery3, () => void {}, { description: 'query3' });
+  workflow.setHandler(dummyQuery1, () => {}, { description: 'query1' });
+  workflow.setHandler(dummyQuery2, () => {}, { description: 'query2' });
+  workflow.setHandler(dummyQuery3, () => {}, { description: 'query3' });
   // Remove handler
   workflow.setHandler(dummyQuery3, undefined);
-  workflow.setHandler(dummySignal1, () => void {}, { description: 'signal1' });
-  workflow.setHandler(dummyUpdate1, () => void {}, { description: 'update1' });
+  workflow.setHandler(dummySignal1, () => {}, { description: 'signal1' });
+  workflow.setHandler(dummyUpdate1, () => {}, { description: 'update1' });
   await workflow.condition(() => false);
 }
 

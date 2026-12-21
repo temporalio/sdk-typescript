@@ -1,11 +1,13 @@
 import type { Service as ProtobufService, Type as ProtobufType } from 'protobufjs';
-import type { Payload, PayloadConverter, SerializationContext, TypeInfo } from '@temporalio/common';
+import type { Payload, SerializationContext, StorageDriverTargetInfo, TypeInfo } from '@temporalio/common';
 import { defaultPayloadConverter, fromPayloadWithTypeInfo, METADATA_MESSAGE_TYPE_KEY } from '@temporalio/common';
 import { ProtobufBinaryPayloadConverter } from '@temporalio/common/lib/protobufs';
+import { type SystemNexusDataConverter, withSystemNexusPayloadConversion } from '@temporalio/common/internal/nexus';
 import {
   decode,
   decodeSystemNexusEnvelopeBytes,
   SYSTEM_NEXUS_CONTEXT_METADATA_KEY,
+  SYSTEM_NEXUS_STORAGE_TARGET_METADATA_KEY,
   SYSTEM_NEXUS_PAYLOAD_METADATA_KEY,
   SYSTEM_NEXUS_PAYLOAD_METADATA_VALUE,
 } from '@temporalio/common/internal/internal-workflow';
@@ -19,7 +21,6 @@ import {
 import * as protoRoot from '@temporalio/proto';
 import type { coresdk } from '@temporalio/proto';
 import { operationRegistry } from '@temporalio/workflow/internal/nexus/system/generated/registry';
-import { withSystemNexusPayloadConversion } from '@temporalio/workflow/internal';
 
 const protobufPayloadConverter = new ProtobufBinaryPayloadConverter(protoRoot);
 const protoRootWithLookup = protoRoot as typeof protoRoot & {
@@ -27,6 +28,9 @@ const protoRootWithLookup = protoRoot as typeof protoRoot & {
   lookupService(name: string): ProtobufService;
 };
 type SystemOperation = (typeof operationRegistry)[number];
+const onCompleteRequestType: string = protoRootWithLookup
+  .lookupType('temporal.api.notificationservice.v1.OnCompleteRequest')
+  .fullName.slice(1);
 
 function operationDefinition(
   service: string | null | undefined,
@@ -41,8 +45,10 @@ export function systemNexusRequestType(payload: Payload): string {
   return value == null ? '<missing>' : decode(value);
 }
 
-/** Whether `messageType` is the request type of a known System Nexus operation. */
+/** Whether `messageType` is a System Nexus request type that a Nexus handler can receive. */
 export function isKnownSystemNexusRequestType(messageType: string): boolean {
+  // Nexus Handler Callbacks deliver this request to on-complete operations in a System Nexus envelope.
+  if (messageType === onCompleteRequestType) return true;
   return operationRegistry.some(
     (entry) => requestMessageType(entry.service, entry.operation).fullName.replace(/^\./, '') === messageType
   );
@@ -69,10 +75,11 @@ export function encodeSystemNexusEnvelope(envelope: Payload, message: Record<str
 /** Converts a System Nexus request and applies the operation's input TypeInfo. */
 export function fromSystemNexusPayload(
   payload: Payload,
-  converter: PayloadConverter,
-  typeInfo: TypeInfo | undefined
+  dataConverter: SystemNexusDataConverter,
+  typeInfo: TypeInfo | undefined,
+  context: SerializationContext | undefined
 ): unknown {
-  return withSystemNexusPayloadConversion(converter, undefined, () =>
+  return withSystemNexusPayloadConversion(dataConverter, context, () =>
     fromPayloadWithTypeInfo(protobufPayloadConverter, payload, undefined, typeInfo)
   );
 }
@@ -80,6 +87,7 @@ export function fromSystemNexusPayload(
 export interface EncodedSystemNexusInput {
   payload: Payload;
   context: SerializationContext | undefined;
+  storageTarget: StorageDriverTargetInfo | undefined;
 }
 
 /** Converts the isolate JSON envelope to the protobuf-binary server envelope. */
@@ -93,8 +101,12 @@ export async function encodeSystemNexusInput(
   if (payload == null) return undefined;
   const definition = requireSystemOperation(service, operation);
   const metadataContext = contextFromMetadata(payload);
+  const storageTarget = storageTargetFromMetadata(payload);
   if (definition.serializationContext != null && metadataContext == null) {
     throw new TypeError('missing System Nexus serialization context metadata');
+  }
+  if (definition.storageTarget != null && storageTarget == null) {
+    throw new TypeError('missing System Nexus storage target metadata');
   }
   const context = metadataContext ?? workflowContext;
   const properties = decodeSystemNexusEnvelopeBytes(defaultPayloadConverter.fromPayload(payload)) as Record<
@@ -107,7 +119,7 @@ export async function encodeSystemNexusInput(
   if (encoded == null) throw new Error('failed to encode System Nexus protobuf envelope');
   encoded.metadata ??= {};
   encoded.metadata[SYSTEM_NEXUS_PAYLOAD_METADATA_KEY] = SYSTEM_NEXUS_PAYLOAD_METADATA_VALUE;
-  return { payload: encoded, context };
+  return { payload: encoded, context, storageTarget };
 }
 
 /** Applies a payload transformation to values nested in a protobuf-binary System Nexus envelope. */
@@ -148,6 +160,30 @@ export async function visitNexusTask<Ctx>(task: coresdk.nexus.INexusTask, option
   // The start operation payload is the only payload in a Nexus task, so walking the nested request covers the task.
   await visit(message, walkPayloadsInMessage, options);
   start.payload = encodeSystemNexusEnvelope(envelope, message);
+}
+
+function isStorageDriverTargetInfo(value: unknown): value is StorageDriverTargetInfo {
+  if (value == null || typeof value !== 'object') return false;
+  const target = value as Record<string, unknown>;
+  return (
+    (target.kind === 'workflow' || target.kind === 'activity') &&
+    typeof target.namespace === 'string' &&
+    ['id', 'runId', 'type'].every((key) => !(key in target) || typeof target[key] === 'string')
+  );
+}
+
+function storageTargetFromMetadata(payload: Payload): StorageDriverTargetInfo | undefined {
+  const value = payload.metadata?.[SYSTEM_NEXUS_STORAGE_TARGET_METADATA_KEY];
+  if (value == null) return undefined;
+  try {
+    const target: unknown = JSON.parse(new TextDecoder().decode(value));
+    if (!isStorageDriverTargetInfo(target)) {
+      throw new TypeError('invalid System Nexus storage target metadata');
+    }
+    return target;
+  } catch {
+    throw new TypeError('invalid System Nexus storage target metadata');
+  }
 }
 
 function contextFromMetadata(payload: Payload): SerializationContext | undefined {

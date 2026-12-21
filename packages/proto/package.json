@@ -1,6 +1,6 @@
 {
   "name": "@temporalio/proto",
-  "version": "1.24.0",
+  "version": "1.28.0",
   "description": "Temporal.io SDK compiled protobuf definitions",
   "main": "protos/index.js",
   "types": "protos/index.d.ts",
@@ -13,8 +13,8 @@
     "build": "pnpm run gen && pnpm run build:ts",
     "build:ts": "tsc --build",
     "gen": "pnpm run gen:protos && pnpm run gen:payload-visitor",
-    "gen:protos": "tsx ./scripts/compile-proto.ts",
-    "gen:payload-visitor": "tsx ./scripts/gen-payload-visitor.ts"
+    "gen:protos": "node ./scripts/compile-proto.ts",
+    "gen:payload-visitor": "node ./scripts/gen-payload-visitor.ts"
   },
   "keywords": [
     "temporal",
@@ -28,7 +28,7 @@
     "protobufjs": "^8.7.1"
   },
   "devDependencies": {
-    "glob": "^10.3.10",
+    "glob": "^14.0.2",
     "protobufjs-cli": "^2.6.1"
   },
   "bugs": {

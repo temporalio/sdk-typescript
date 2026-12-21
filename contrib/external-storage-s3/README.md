@@ -92,16 +92,24 @@ Activity key:
 v0/ns/{namespace}/at/{activity-type}/ai/{activity-id}/ri/{run-id}/d/{hash-algorithm}/{hex-digest}
 ```
 
-Fallback key (unknown target):
+Nexus operation key:
 
 ```text
-v0/d/{hash-algorithm}/{hex-digest}
+v0/ep/{endpoint}/sv/{service}/op/{operation}/d/{hash-algorithm}/{hex-digest}
 ```
 
-- If no namespace, workflow, or activity information is available, the fallback is used.
+Namespace-only key (no target, a Nexus target without an endpoint, or a target kind without a namespace; `namespace` is the namespace of the storing client or worker, or the string `"null"` when it is unknown):
+
+```text
+v0/ns/{namespace}/d/{hash-algorithm}/{hex-digest}
+```
+
+- When a workflow or activity target is present, its namespace is used, even if it differs from the namespace of the storing client or worker.
+- A Nexus operation's payloads are scoped by endpoint, not namespace: the caller and the handler of an operation can run in different namespaces, and each reads what the other stores. Grant both access to the `v0/ep/{endpoint}/` prefix. Some of an operation's payloads can be stored without the endpoint, under the storing side's namespace instead, so also grant each side read access to the other side's `v0/ns/{namespace}/` prefix.
 - Dynamic path segments are percent-encoded (rules below).
-- Missing values (including a missing `run-id`) are encoded as `null`.
+- Missing values (including a missing `run-id`) are encoded as the string `"null"`.
 - `hex-digest` is lower-case SHA-256 hex (64 characters).
+- Keys over 1,024 bytes fall back to `v0/ns/{namespace}/d/{hash-algorithm}/{hex-digest}`, or `v0/ep/{endpoint}/d/{hash-algorithm}/{hex-digest}` for a Nexus operation, retaining the namespace or endpoint for access policies.
 
 ### Percent-encoding rules
 

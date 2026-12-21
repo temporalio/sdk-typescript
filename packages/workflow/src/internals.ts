@@ -15,11 +15,13 @@ import type {
   VersioningBehavior,
   WorkflowDefinitionOptions,
   WorkflowSerializationContext,
+  NexusSerializationContext,
   SerializationContext,
   PayloadTypeInfo,
   TypeInfo,
 } from '@temporalio/common';
 import {
+  CancelledFailure,
   defaultFailureConverter,
   arrayFromPayloads,
   defaultPayloadConverter,
@@ -35,6 +37,7 @@ import {
   fromPayloadWithTypeInfo,
   fromPayloadsAtIndex,
   toPayloadWithTypeInfo,
+  toPayloadsWithContext,
   RawValue,
 } from '@temporalio/common';
 import {
@@ -42,12 +45,14 @@ import {
   decodeTypedSearchAttributes,
   ENHANCED_STACK_TRACE_QUERY_NAME,
   makeProtoEnumConverters,
+  nexusSerializationContextFromProto,
   STACK_TRACE_QUERY_NAME,
   TEMPORAL_RESERVED_PREFIX,
 } from '@temporalio/common/internal/internal-workflow';
 import type { coresdk, temporal } from '@temporalio/proto';
 import type { RNG } from './alea';
 import { alea } from './alea';
+import type { CancellationScope } from './cancellation-scope';
 import { RootCancellationScope } from './cancellation-scope';
 import { composeInterceptors } from './interceptor-composition';
 import { AsyncLocalStorage, UpdateScope } from './update-scope';
@@ -203,6 +208,14 @@ export class Activator implements ActivationHandler {
     cancelWorkflow: new Map<number, Completion<void, WorkflowSerializationContext>>(),
   };
 
+  /**
+   * Cancellation scopes of pending timers created with the global `setTimeout`, keyed by timer seq.
+   *
+   * Kept per Activator because timer seqs restart at 1 for each run, and with `reuseV8Context`
+   * runs share the same global `setTimeout` and `clearTimeout` overrides.
+   */
+  readonly timeoutCancellationScopes = new Map<number, CancellationScope>();
+
   /** System Nexus operation metadata retained until its response is decoded. */
   readonly systemNexusOperationContexts = new Map<
     number,
@@ -321,6 +334,13 @@ export class Activator implements ActivationHandler {
    * `tryUnblockConditions()`). While this flag is set, it is safe to let errors bubble up.
    */
   public rethrowSynchronously = false;
+
+  /**
+   * Whether conditions may be checked in the current activation, which requires that it may have
+   * changed workflow state. Set from the activation's jobs at the start of each activation, and when
+   * an update is accepted.
+   */
+  public checkConditions = false;
 
   public readonly rootScope = new RootCancellationScope();
 
@@ -487,6 +507,12 @@ export class Activator implements ActivationHandler {
 
   public payloadConverter: PayloadConverter = defaultPayloadConverter;
   public failureConverter: FailureConverter = defaultFailureConverter;
+
+  /**
+   * Serialization context of the Nexus operation handler that started this Workflow, if any. The
+   * Workflow's result and closing failure go back to the Nexus caller, which decodes them with it.
+   */
+  private nexusSerializationContext?: NexusSerializationContext;
 
   /**
    * Patches we know the status of for this workflow, as in {@link patched}
@@ -679,6 +705,9 @@ export class Activator implements ActivationHandler {
   public initializeWorkflow(activation: coresdk.workflow_activation.IInitializeWorkflow): void {
     const { continuedFailure, lastCompletionResult, memo, searchAttributes } = activation;
     const context = this.workflowSerializationContext();
+    this.nexusSerializationContext = nexusSerializationContextFromProto(activation.propagatedNexusSerializationContext);
+    // The previous run of a retry or cron chain encoded these with the result context
+    const previousRunContext = this.resultSerializationContext();
 
     // Most things related to initialization have already been handled in the constructor
     this.mutateWorkflowInfo((info) => ({
@@ -688,10 +717,10 @@ export class Activator implements ActivationHandler {
       typedSearchAttributes: decodeTypedSearchAttributes(searchAttributes?.indexedFields),
 
       memo: mapFromPayloads(this.payloadConverter, memo?.fields, context) ?? {},
-      lastResult: fromPayloadsAtIndex(this.payloadConverter, 0, lastCompletionResult?.payloads, context),
+      lastResult: fromPayloadsAtIndex(this.payloadConverter, 0, lastCompletionResult?.payloads, previousRunContext),
       lastFailure:
         continuedFailure != null
-          ? this.failureConverter.failureToError(continuedFailure, this.payloadConverter, context)
+          ? this.failureConverter.failureToError(continuedFailure, this.payloadConverter, previousRunContext)
           : undefined,
     }));
     const workflowDefinitionOpts = this.workflowDefinitionOptionsGetter?.();
@@ -870,7 +899,7 @@ export class Activator implements ActivationHandler {
           systemNexus?.service,
           systemNexus?.operation,
           activation.result.completed,
-          this.payloadConverter,
+          { payloadConverter: this.payloadConverter, failureConverter: this.failureConverter },
           systemNexus?.context,
           systemNexus?.outputType
         ) ?? fromPayloadWithTypeInfo(this.payloadConverter, activation.result.completed, context, outputTypeInfo);
@@ -1049,6 +1078,7 @@ export class Activator implements ActivationHandler {
     // Note that there is a deliberately unhandled promise rejection below.
     // These are caught elsewhere and fail the corresponding activation.
     const implicitMarker = createInboundUpdateMarker(updateId);
+    const resultContext = this.updateResultSerializationContext(activation);
     const doUpdateImpl = async () => {
       let input: UpdateInput;
       try {
@@ -1076,7 +1106,7 @@ export class Activator implements ActivationHandler {
         }
         input = makeInput();
       } catch (error) {
-        this.rejectUpdate(protocolInstanceId, error);
+        this.rejectUpdate(protocolInstanceId, error, resultContext);
         return;
       }
       this.acceptUpdate(protocolInstanceId);
@@ -1089,10 +1119,10 @@ export class Activator implements ActivationHandler {
       this.inProgressUpdates.set(updateId, { name, unfinishedPolicy, id: updateId });
       const res = implicitMarker
         .withScope(() => execute(input))
-        .then((result) => this.completeUpdate(protocolInstanceId, result, entry.typeInfo?.outputType))
+        .then((result) => this.completeUpdate(protocolInstanceId, result, resultContext, entry.typeInfo?.outputType))
         .catch((error) => {
           if (error instanceof TemporalFailure) {
-            this.rejectUpdate(protocolInstanceId, error);
+            this.rejectUpdate(protocolInstanceId, error, resultContext);
           } else {
             this.handleWorkflowFailure(error);
           }
@@ -1141,7 +1171,8 @@ export class Activator implements ActivationHandler {
       if (update) {
         this.rejectUpdate(
           update.protocolInstanceId!,
-          ApplicationFailure.nonRetryable(`No registered handler for update: ${update.name}`)
+          ApplicationFailure.nonRetryable(`No registered handler for update: ${update.name}`),
+          this.updateResultSerializationContext(update)
         );
       }
     }
@@ -1388,7 +1419,13 @@ export class Activator implements ActivationHandler {
    */
   handleWorkflowFailure(error: unknown): void {
     if (this.cancelled && isCancellation(error)) {
-      this.pushCommand({ cancelWorkflowExecution: {} }, true);
+      const cancelWorkflowExecution: coresdk.workflow_commands.ICancelWorkflowExecution = {};
+      if (error instanceof CancelledFailure && error.details.length > 0) {
+        cancelWorkflowExecution.details = {
+          payloads: toPayloadsWithContext(this.payloadConverter, this.resultSerializationContext(), error.details),
+        };
+      }
+      this.pushCommand({ cancelWorkflowExecution }, true);
     } else if (error instanceof ContinueAsNew) {
       this.pushCommand(
         {
@@ -1405,7 +1442,7 @@ export class Activator implements ActivationHandler {
       this.pushCommand(
         {
           failWorkflowExecution: {
-            failure: this.errorToFailure(ensureTemporalFailure(error)),
+            failure: this.errorToFailure(ensureTemporalFailure(error), this.resultSerializationContext()),
           },
         },
         true
@@ -1489,11 +1526,16 @@ export class Activator implements ActivationHandler {
   }
 
   private acceptUpdate(protocolInstanceId: string): void {
+    this.checkConditions = true;
     this.pushCommand({ updateResponse: { protocolInstanceId, accepted: {} } });
   }
 
-  private completeUpdate(protocolInstanceId: string, result: unknown, typeInfo?: TypeInfo): void {
-    const context = this.workflowSerializationContext();
+  private completeUpdate(
+    protocolInstanceId: string,
+    result: unknown,
+    context: SerializationContext,
+    typeInfo?: TypeInfo
+  ): void {
     this.pushCommand({
       updateResponse: {
         protocolInstanceId,
@@ -1502,11 +1544,11 @@ export class Activator implements ActivationHandler {
     });
   }
 
-  private rejectUpdate(protocolInstanceId: string, error: unknown): void {
+  private rejectUpdate(protocolInstanceId: string, error: unknown, context: SerializationContext): void {
     this.pushCommand({
       updateResponse: {
         protocolInstanceId,
-        rejected: this.errorToFailure(ensureTemporalFailure(error)),
+        rejected: this.errorToFailure(ensureTemporalFailure(error), context),
       },
     });
   }
@@ -1536,7 +1578,7 @@ export class Activator implements ActivationHandler {
   }
 
   private completeWorkflow(result: unknown): void {
-    const context = this.workflowSerializationContext();
+    const context = this.resultSerializationContext();
     this.pushCommand(
       {
         completeWorkflowExecution: {
@@ -1547,8 +1589,7 @@ export class Activator implements ActivationHandler {
     );
   }
 
-  errorToFailure(err: unknown): ProtoFailure {
-    const context = this.workflowSerializationContext();
+  errorToFailure(err: unknown, context: SerializationContext = this.workflowSerializationContext()): ProtoFailure {
     return this.failureConverter.errorToFailure(err, this.payloadConverter, context);
   }
 
@@ -1562,6 +1603,22 @@ export class Activator implements ActivationHandler {
       namespace: this.info.namespace,
       workflowId: this.info.workflowId,
     };
+  }
+
+  /** Context for the Workflow's result and closing failure, which go back to a Nexus caller if a handler started it. */
+  private resultSerializationContext(): SerializationContext {
+    return this.nexusSerializationContext ?? this.workflowSerializationContext();
+  }
+
+  /**
+   * Context for an Update's result, failure and rejection, which go back to a Nexus caller if a
+   * handler sent the Update. Its arguments keep the Workflow context.
+   */
+  private updateResultSerializationContext(activation: coresdk.workflow_activation.IDoUpdate): SerializationContext {
+    return (
+      nexusSerializationContextFromProto(activation.propagatedNexusSerializationContext) ??
+      this.workflowSerializationContext()
+    );
   }
 }
 

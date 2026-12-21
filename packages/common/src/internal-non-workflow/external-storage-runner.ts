@@ -20,44 +20,85 @@ import type {
 } from '../converter/extstore';
 import {
   ExternalStorageDriverError,
+  ExternalStorageDriverSelectorError,
   ExternalStorageReferenceError,
   ExternalStorageUnregisteredDriverError,
 } from '../errors';
 import type { Logger } from '../logger';
 import type { Payload } from '../interfaces';
+import type { PayloadCache } from '../payload-cache';
 import type { ExternalStorageMetricsAccumulator } from './external-storage-metrics';
-import { decodeReferencePayload, encodeReferencePayload, isReferencePayload } from './extstore-helpers';
+import {
+  decodeReferencePayload,
+  encodeReferencePayload,
+  externalStorageClaimCacheKey,
+  hasReferenceMarker,
+  isReferencePayload,
+  undecodableReferenceError,
+} from './extstore-helpers';
 
 const PayloadProto = temporal.api.common.v1.Payload;
 
 /**
- * The map that holds extstore operation limits for each {@link ExternalStorage} instance.
- * Each time an {@link ExternalStorageRunner} is created, it retrieves the limit from this
- * based on the `ExternalStorage` config it's passed.
+ * Creates the limit a single client or worker applies to its own driver operations.
+ *
+ * @internal
+ * @experimental
  */
-const driverOperationLimits = new WeakMap<ExternalStorage, ConcurrencyLimit>();
-
-function driverOperationLimitFor(externalStorage: ExternalStorage): ConcurrencyLimit {
-  let operationLimit = driverOperationLimits.get(externalStorage);
-  if (operationLimit === undefined) {
-    operationLimit = limit(externalStorage.concurrency.maxDriverOperations);
-    driverOperationLimits.set(externalStorage, operationLimit);
-  }
-  return operationLimit;
+export function newDriverOperationLimit(externalStorage: ExternalStorage | undefined): ConcurrencyLimit {
+  // Without External Storage nothing runs through this limit, so its size does not matter.
+  return limit(externalStorage?.concurrency.maxDriverOperations ?? 1);
 }
 
 /** @internal @experimental */
-export interface ExternalStoreOptions {
+export interface ExternalStorageStoreOptions {
   /** Identity of the workflow or activity that produced the payloads. */
   target?: StorageDriverTargetInfo;
+  /** Namespace of the client or worker performing the store. */
+  namespace: string;
   /** Aborts the in-flight store operation. */
   abortSignal?: AbortSignal;
+  /** Collects metrics for this store operation. */
+  metrics?: ExternalStorageMetricsAccumulator;
 }
 
 /** @internal @experimental */
-export interface ExternalRetrieveOptions {
+export interface ExternalStorageRetrieveOptions {
   /** Aborts the in-flight retrieve operation. */
   abortSignal?: AbortSignal;
+  /** Collects metrics for this retrieve operation. */
+  metrics?: ExternalStorageMetricsAccumulator;
+}
+
+interface RetrieveItem {
+  index: number;
+  driver: StorageDriver;
+  claim: StorageDriverClaim;
+  size: number;
+}
+
+interface CachedRetrieveItem {
+  item: RetrieveItem;
+  payload: Payload;
+}
+
+/**
+ * A {@link PayloadCache} paired with the namespace of the client or Worker that attached it.
+ *
+ * @internal
+ * @experimental
+ */
+export interface NamespacedPayloadCache {
+  cache: PayloadCache;
+  /** Namespace included in every cache key. */
+  namespace: string;
+}
+
+export interface ExternalStorageRunnerOptions {
+  payloadCache: NamespacedPayloadCache | false;
+  logger?: Logger;
+  /** The driver operation limit of the client or worker running this runner. */
+  driverOperationLimit: ConcurrencyLimit;
 }
 
 /**
@@ -69,14 +110,17 @@ export interface ExternalRetrieveOptions {
 export class ExternalStorageRunner {
   private readonly messageLimit: ConcurrencyLimit;
   private readonly driverOperationLimit: ConcurrencyLimit;
+  private readonly payloadCache: NamespacedPayloadCache | false;
+  private readonly logger?: Logger;
 
   constructor(
     private readonly externalStorage: ExternalStorage,
-    private readonly metrics?: ExternalStorageMetricsAccumulator,
-    private readonly logger?: Logger
+    { payloadCache, logger, driverOperationLimit }: ExternalStorageRunnerOptions
   ) {
     this.messageLimit = limit(externalStorage.concurrency.maxOperationsPerMessage);
-    this.driverOperationLimit = driverOperationLimitFor(externalStorage);
+    this.driverOperationLimit = driverOperationLimit;
+    this.payloadCache = payloadCache;
+    this.logger = logger;
   }
 
   /**
@@ -113,17 +157,62 @@ export class ExternalStorageRunner {
     );
   }
 
+  private async cacheGet(driverName: string, claimData: Record<string, string>): Promise<Payload | undefined> {
+    if (this.payloadCache === false) return undefined;
+    const { cache, namespace } = this.payloadCache;
+    try {
+      return await cache.get(externalStorageClaimCacheKey(namespace, driverName, claimData));
+    } catch {
+      return undefined;
+    }
+  }
+
+  private cacheSet(driverName: string, claimData: Record<string, string>, payload: Payload): void {
+    if (this.payloadCache === false) return;
+    const { cache, namespace } = this.payloadCache;
+    try {
+      void cache.set(externalStorageClaimCacheKey(namespace, driverName, claimData), payload).catch(() => {});
+    } catch {
+      // cache is best effort and shouldn't throw
+    }
+  }
+
+  private async retrieveFromCache(
+    items: RetrieveItem[]
+  ): Promise<{ retrieved: CachedRetrieveItem[]; missing: RetrieveItem[] }> {
+    const cachedPayloads = await Promise.all(
+      items.map((item) => this.cacheGet(item.driver.name, item.claim.claimData))
+    );
+    const retrieved: CachedRetrieveItem[] = [];
+    const missing: RetrieveItem[] = [];
+
+    for (const [index, item] of items.entries()) {
+      const cachedPayload = cachedPayloads[index];
+      if (cachedPayload === undefined) {
+        missing.push(item);
+      } else {
+        retrieved.push({ item, payload: cachedPayload });
+      }
+    }
+
+    return { retrieved, missing };
+  }
+
   /**
    * Replace each payload above the configured size threshold with a reference payload.
    * Payloads below the threshold (or that the selector keeps inline) pass through
    * unchanged. Order is preserved.
    */
-  async store(payloads: Payload[], options: ExternalStoreOptions = {}): Promise<Payload[]> {
+  async store(payloads: Payload[], options: ExternalStorageStoreOptions): Promise<Payload[]> {
     if (payloads.length === 0) return payloads;
 
     const { driverSelector, payloadSizeThreshold } = this.externalStorage;
     const { batchSignal, batchController } = makeBatchSignal(options.abortSignal);
-    const selectCtx: StorageDriverSelectContext = { abortSignal: batchSignal, target: options.target };
+    const selectCtx: StorageDriverSelectContext = {
+      abortSignal: batchSignal,
+      target: options.target,
+      namespace: options.namespace,
+    };
 
     interface StoreItem {
       index: number;
@@ -136,7 +225,12 @@ export class ExternalStorageRunner {
       const size = payloadProtoSize(payload);
       if (size < payloadSizeThreshold) continue;
 
-      const selected = driverSelector(selectCtx, payload);
+      let selected: StorageDriver | null;
+      try {
+        selected = driverSelector(selectCtx, payload);
+      } catch (cause) {
+        throw new ExternalStorageDriverSelectorError('Storage driver selector failed', { cause });
+      }
       if (selected === null) continue;
       if (this.externalStorage.getDriver(selected.name) !== selected) {
         throw new ExternalStorageUnregisteredDriverError(
@@ -155,11 +249,16 @@ export class ExternalStorageRunner {
     if (driverGroups.size === 0) return payloads;
 
     const result = payloads.slice();
-    const { metrics } = this;
+    const { metrics } = options;
     await runWithAbortOnFirstError(batchController, [...driverGroups.values()], async (group) => {
       const startMs = metrics ? performance.now() : 0;
       const { limiter, used } = this.makeLimiter<Payload>(batchSignal);
-      const storeCtx: StorageDriverStoreContext = { abortSignal: batchSignal, target: options.target, limiter };
+      const storeCtx: StorageDriverStoreContext = {
+        abortSignal: batchSignal,
+        target: options.target,
+        namespace: options.namespace,
+        limiter,
+      };
       let claims: StorageDriverClaim[];
       try {
         claims = await group.driver.store(
@@ -179,11 +278,13 @@ export class ExternalStorageRunner {
       }
       for (const [j, claim] of claims.entries()) {
         const item = group.items[j]!;
-        result[item.index] = encodeReferencePayload({
+        const referencePayload = encodeReferencePayload({
           driverName: group.driver.name,
           claim,
           sizeBytes: item.size,
         });
+        result[item.index] = referencePayload;
+        this.cacheSet(group.driver.name, claim.claimData, item.payload);
       }
       if (metrics) {
         const sizeBytes = group.items.reduce((sum, it) => sum + it.size, 0);
@@ -198,20 +299,18 @@ export class ExternalStorageRunner {
    * Replace each reference payload in `payloads` with the payload bytes returned by the
    * named driver. Non-reference payloads are passed through unchanged. Order is preserved.
    */
-  async retrieve(payloads: Payload[], options: ExternalRetrieveOptions = {}): Promise<Payload[]> {
+  async retrieve(payloads: Payload[], options: ExternalStorageRetrieveOptions = {}): Promise<Payload[]> {
     if (payloads.length === 0) return payloads;
 
     const { batchSignal, batchController } = makeBatchSignal(options.abortSignal);
 
-    interface RetrieveItem {
-      index: number;
-      claim: StorageDriverClaim;
-      size: number;
-    }
-    const driverGroups = new Map<string, { driver: StorageDriver; items: RetrieveItem[] }>();
-
+    const payloadsToRetrieve: RetrieveItem[] = [];
     for (const [i, payload] of payloads.entries()) {
-      if (!isReferencePayload(payload)) continue;
+      if (!isReferencePayload(payload)) {
+        // Still marked after the reference decode visit, which callers skip when there are no codecs
+        if (hasReferenceMarker(payload)) throw undecodableReferenceError();
+        continue;
+      }
       let decoded: ReturnType<typeof decodeReferencePayload>;
       try {
         decoded = decodeReferencePayload(payload);
@@ -222,18 +321,36 @@ export class ExternalStorageRunner {
       if (driver === null) {
         throw new ExternalStorageUnregisteredDriverError(`No driver registered with name '${decoded.driverName}'`);
       }
-      let group = driverGroups.get(decoded.driverName);
-      if (group === undefined) {
-        group = { driver, items: [] };
-        driverGroups.set(decoded.driverName, group);
-      }
-      group.items.push({ index: i, claim: new StorageDriverClaim(decoded.claimData), size: decoded.sizeBytes });
+      payloadsToRetrieve.push({
+        index: i,
+        driver,
+        claim: new StorageDriverClaim(decoded.claimData),
+        size: decoded.sizeBytes,
+      });
     }
 
-    if (driverGroups.size === 0) return payloads;
+    if (payloadsToRetrieve.length === 0) return payloads;
 
     const result = payloads.slice();
-    const { metrics } = this;
+    const { retrieved, missing } = await this.retrieveFromCache(payloadsToRetrieve);
+    for (const { item, payload } of retrieved) {
+      result[item.index] = payload;
+    }
+
+    if (missing.length === 0) return result;
+
+    // get remaining payloads from the storage drivers
+    const driverGroups = new Map<string, { driver: StorageDriver; items: RetrieveItem[] }>();
+    for (const item of missing) {
+      let group = driverGroups.get(item.driver.name);
+      if (group === undefined) {
+        group = { driver: item.driver, items: [] };
+        driverGroups.set(item.driver.name, group);
+      }
+      group.items.push(item);
+    }
+
+    const { metrics } = options;
     await runWithAbortOnFirstError(batchController, [...driverGroups.values()], async (group) => {
       const startMs = metrics ? performance.now() : 0;
       const { limiter, used } = this.makeLimiter<StorageDriverClaim>(batchSignal);
@@ -255,9 +372,11 @@ export class ExternalStorageRunner {
           `Driver '${group.driver.name}' returned ${retrieved.length} payloads for ${group.items.length} claims`
         );
       }
+
       for (const [j, retrievedPayload] of retrieved.entries()) {
         const item = group.items[j]!;
         result[item.index] = retrievedPayload;
+        this.cacheSet(item.driver.name, item.claim.claimData, retrievedPayload);
       }
       if (metrics) {
         const sizeBytes = group.items.reduce((sum, it) => sum + it.size, 0);

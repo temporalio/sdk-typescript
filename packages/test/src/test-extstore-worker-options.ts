@@ -1,4 +1,5 @@
 import test from 'ava';
+import type { PayloadCache } from '@temporalio/common';
 import { Runtime } from '@temporalio/worker';
 import { compileWorkerOptions, toNativeWorkerOptions } from '@temporalio/worker/internal';
 import { ExternalStorage, type StorageDriver } from '@temporalio/common';
@@ -20,6 +21,27 @@ function reportedDriverTypes(externalStorage?: ExternalStorage): string[] {
   });
   return native.storageDrivers;
 }
+
+function compilePayloadCache(payloadCache?: PayloadCache | false): PayloadCache | false {
+  const runtime = Runtime.instance();
+  return compileWorkerOptions({ ...defaultOptions, payloadCache }, runtime.logger, runtime.metricMeter).payloadCache;
+}
+
+test('has no payload cache by default', (t) => {
+  t.is(compilePayloadCache(), false);
+});
+
+test('disables the payload cache when configured with false', (t) => {
+  t.is(compilePayloadCache(false), false);
+});
+
+test('keeps a user-provided payload cache as given', (t) => {
+  const userCache: PayloadCache = {
+    get: () => Promise.resolve(undefined),
+    set: () => Promise.resolve(true),
+  };
+  t.is(compilePayloadCache(userCache), userCache);
+});
 
 test('reports no storage drivers when external storage is unset', (t) => {
   t.deepEqual(reportedDriverTypes(undefined), []);

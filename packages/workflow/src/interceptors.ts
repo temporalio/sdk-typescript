@@ -167,12 +167,6 @@ export interface WorkflowOutboundCallsInterceptor extends SystemNexusWorkflowOut
     next: Next<WorkflowOutboundCallsInterceptor, 'startNexusOperation'>
   ) => Promise<StartNexusOperationOutput>;
 
-  /** Called when Workflow starts a Temporal System Nexus operation. */
-  startSystemNexusOperation?: (
-    input: StartNexusOperationInput,
-    next: Next<WorkflowOutboundCallsInterceptor, 'startSystemNexusOperation'>
-  ) => Promise<StartNexusOperationOutput>;
-
   /**
    * Called when Workflow starts a child workflow execution.
    *
@@ -480,7 +474,7 @@ export interface ActivateInput {
 /**
  * Input for {@link WorkflowInternalsInterceptor.dispose}
  */
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+// oxlint-disable-next-line typescript/no-empty-object-type
 export interface DisposeInput {}
 
 /**

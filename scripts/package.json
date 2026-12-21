@@ -1,10 +1,22 @@
 {
   "name": "scripts",
   "private": true,
-  "version": "1.24.0",
+  "type": "module",
   "description": "Internal scripts for TS SDK repository",
+  "bin": {
+    "ava-ci": "./ava-ci.ts"
+  },
   "scripts": {
-    "build": "tsc --noEmit"
+    "build": "tsc --noEmit",
+    "test": "ava-ci __tests__/test-*.ts"
+  },
+  "ava": {
+    "timeout": "60s",
+    "concurrency": 1,
+    "workerThreads": false,
+    "extensions": {
+      "ts": "module"
+    }
   },
   "keywords": [
     "temporal",
@@ -13,5 +25,13 @@
     "worker"
   ],
   "author": "Temporal Technologies Inc. <sdk@temporal.io>",
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "@temporalio/cloud": "workspace:*",
+    "@temporalio/proto": "workspace:*",
+    "glob": "^14.0.2"
+  },
+  "devDependencies": {
+    "ava": "^5.3.1"
+  }
 }

@@ -8,6 +8,7 @@ import {
   parseHttpConnectProxyAddress,
   ProxyConfig,
   TLSConfig,
+  validateVerificationServerNames,
 } from '@temporalio/common/internal/internal-non-workflow';
 import type { Metadata } from '@temporalio/client';
 import pkg from './pkg';
@@ -35,6 +36,19 @@ export interface DNSLoadBalancingConfig {
    * How often Core should re-resolve DNS records for the target host.
    */
   resolutionInterval: Duration;
+}
+
+/**
+ * HTTP/2 keepalive configuration for a native connection.
+ *
+ * @experimental
+ */
+export interface KeepAliveConfig {
+  /** Interval between HTTP/2 keepalive pings. */
+  interval: Duration;
+
+  /** Time to wait for a ping response before closing the connection. */
+  timeout: Duration;
 }
 
 /**
@@ -127,6 +141,15 @@ export interface NativeConnectionOptions {
   grpcCompression?: GrpcCompressionConfig;
 
   /**
+   * HTTP/2 keepalive configuration. Set to `false` to disable keepalive.
+   *
+   * Defaults to a 30-second ping interval and a 15-second response timeout.
+   *
+   * @experimental
+   */
+  keepAlive?: KeepAliveConfig | false;
+
+  /**
    * Optional mapping of gRPC metadata (HTTP headers) to send with each request to the server.
    *
    * Set statically at connection time, can be replaced later using {@link NativeConnection.setMetadata}.
@@ -183,6 +206,7 @@ export function toNativeClientOptions(options: NativeConnectionOptions): native.
               clientPrivateKey: tlsInput.clientCertPair.key && Buffer.from(tlsInput.clientCertPair.key),
             }
           : null,
+        verificationServerNames: validateVerificationServerNames(tlsInput) ?? null,
       }
     : null;
 
@@ -243,6 +267,13 @@ export function toNativeClientOptions(options: NativeConnectionOptions): native.
     httpConnectProxy,
     dnsLoadBalancingConfig,
     grpcCompression,
+    keepAlive:
+      options.keepAlive === false
+        ? null
+        : {
+            interval: msToNumber(options.keepAlive?.interval ?? '30s'),
+            timeout: msToNumber(options.keepAlive?.timeout ?? '15s'),
+          },
     headers,
     apiKey: options.apiKey ?? null,
     disableErrorCodeMetricTags: options.disableErrorCodeMetricTags ?? false,

@@ -65,7 +65,8 @@ export class NexusHandler {
     public readonly dataConverter: LoadedDataConverter,
     workerLogger: Logger,
     workerMetricMeter: MetricMeter,
-    interceptors: NexusInterceptorsFactory[]
+    interceptors: NexusInterceptorsFactory[],
+    private readonly codecHeaders = false
   ) {
     this.logger = LoggerWithComposedMetadata.compose(workerLogger, this.getLogAttributes.bind(this));
     this.metricMeter = MetricMeterWithComposedTags.compose(workerMetricMeter, this.getMetricTags.bind(this));
@@ -118,7 +119,7 @@ export class NexusHandler {
   ): Promise<coresdk.nexus.INexusTaskCompletion> {
     try {
       const handler = this.getOperationHandler(ctx);
-      const input = await decodePayload(this.dataConverter, payload, handler.inputType, context);
+      const input = await decodePayload(this.dataConverter, payload, handler.inputType, context, this.codecHeaders);
 
       const executeNextHandler = async (interceptorInput: NexusStartOperationInput) => {
         const result = await this.invokeUserCode(
@@ -250,6 +251,22 @@ export class NexusHandler {
   }
 
   /**
+   * The serialization context that the payloads of this handler's task completion are encoded with.
+   *
+   * @experimental
+   */
+  public serializationContext(
+    task: temporal.api.workflowservice.v1.IPollNexusTaskQueueResponse
+  ): NexusSerializationContext {
+    return {
+      type: 'nexus',
+      endpoint: task.request?.endpoint ?? '',
+      service: this.context.service,
+      operation: this.context.operation,
+    };
+  }
+
+  /**
    * Actually executes the Operation.
    *
    * Any call up to this function and including this one will be trimmed out of stack traces.
@@ -261,12 +278,7 @@ export class NexusHandler {
     // request's failure is encoded with the same context as one raised by the handler itself.
     // Errors raised before this method — while determining the service and operation — have no
     // context to use and are encoded without one by the worker.
-    const serializationContext: NexusSerializationContext = {
-      type: 'nexus',
-      endpoint: task.request?.endpoint ?? '',
-      service: this.context.service,
-      operation: this.context.operation,
-    };
+    const serializationContext = this.serializationContext(task);
 
     try {
       if (task.request?.startOperation != null) {
@@ -321,6 +333,10 @@ export class NexusHandler {
           namespace: this.namespace,
           taskQueue: this.taskQueue,
           endpoint: task.request?.endpoint ?? '',
+          service: this.context.service,
+          operation: this.context.operation,
+          requestId: task.request?.startOperation?.requestId || undefined,
+          cancellationSignal: this.abortController.signal,
           log: LoggerWithComposedMetadata.compose(this.logger, { sdkComponent: SdkComponent.nexus }),
           metrics: this.metricMeter,
         },

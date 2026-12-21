@@ -1,6 +1,13 @@
 import test from 'ava';
 import * as nexus from 'nexus-rpc';
-import type { LoadedDataConverter, Payload, PayloadCodec, TypeInfo } from '@temporalio/common';
+import type {
+  LoadedDataConverter,
+  NexusSerializationContext,
+  Payload,
+  PayloadCodec,
+  SerializationContext,
+  TypeInfo,
+} from '@temporalio/common';
 import {
   ApplicationFailure,
   defaultDataConverter,
@@ -12,7 +19,7 @@ import {
 } from '@temporalio/common';
 import {
   ExternalStorageRunner,
-  extstoreInboundOptions,
+  externalStorageRetrieveVisitOptions,
   isReferencePayload,
 } from '@temporalio/common/internal/internal-non-workflow';
 import { ProtobufBinaryPayloadConverter } from '@temporalio/common/protobufs';
@@ -25,7 +32,8 @@ import type { coresdk, temporal } from '@temporalio/proto';
 import type { SignalWithStartWorkflowRequest } from '@temporalio/workflow';
 import { workflowService } from '@temporalio/workflow/internal';
 import { decodePayload, PAYLOAD_VALIDATION_ERROR_TYPE, visitNexusTask } from '@temporalio/worker/internal';
-import { makeFakeDriver } from './extstore-fake-driver';
+import { createOnCompleteRequestTransferTypeConverter, type OnCompleteRequest } from '@temporalio/nexus/notifications';
+import { testDriverOperationLimit, makeFakeDriver } from './extstore-fake-driver';
 
 const protobufPayloadConverter = new ProtobufBinaryPayloadConverter(protoRoot);
 const signalWithStartInputType = workflowService.operations.signalWithStartWorkflow.inputType;
@@ -50,6 +58,8 @@ function systemNexusPayloadWith(
     taskQueue: { name: 'target-task-queue' },
     signalName: 'test-signal',
     namespace: 'target-namespace',
+    workflowIdReusePolicy:
+      protoRoot.temporal.api.enums.v1.WorkflowIdReusePolicy.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
     ...overrides,
   });
   const payload = protobufPayloadConverter.toPayload(request)!;
@@ -333,6 +343,7 @@ test('decodePayload applies the configured converter to nested System Nexus payl
   const decoded: string[] = [];
   const dataConverter: LoadedDataConverter = {
     ...defaultDataConverter,
+    payloadCodecs: [shiftingCodec],
     payloadConverter: {
       toPayload(value) {
         return defaultPayloadConverter.toPayload(value);
@@ -346,15 +357,74 @@ test('decodePayload applies the configured converter to nested System Nexus payl
     },
   };
 
+  const [input, signal, header] = await shiftingCodec.encode([
+    defaultPayloadConverter.toPayload('workflow-input'),
+    defaultPayloadConverter.toPayload('signal-input'),
+    defaultPayloadConverter.toPayload('header'),
+  ]);
   const result = (await decodePayload(
     dataConverter,
-    systemNexusPayload('workflow-input', 'signal-input'),
-    signalWithStartInputType
+    systemNexusPayloadWith(input!, signal!, { header: { fields: { custom: header! } } }),
+    signalWithStartInputType,
+    undefined,
+    true
   )) as SignalWithStartWorkflowRequest;
 
   t.deepEqual(result.args, ['converted-workflow-input']);
   t.deepEqual(result.signalArgs, ['converted-signal-input']);
-  t.deepEqual(decoded, ['workflow-input', 'signal-input']);
+  t.deepEqual(result.headers, { custom: 'converted-header' });
+  t.deepEqual(decoded.sort(), ['header', 'signal-input', 'workflow-input']);
+});
+
+test('decodePayload decodes an OnCompleteRequest with the handler operation context', async (t) => {
+  const context: NexusSerializationContext = {
+    type: 'nexus',
+    endpoint: 'my-endpoint',
+    service: 'NotificationService',
+    operation: 'OnComplete',
+  };
+  const codecContexts: (SerializationContext | undefined)[] = [];
+  const converterContexts: (SerializationContext | undefined)[] = [];
+  const dataConverter: LoadedDataConverter = {
+    ...defaultDataConverter,
+    payloadCodecs: [
+      {
+        async encode(payloads) {
+          return payloads;
+        },
+        async decode(payloads, codecContext) {
+          codecContexts.push(codecContext);
+          return payloads;
+        },
+      },
+    ],
+    payloadConverter: {
+      toPayload(value) {
+        return defaultPayloadConverter.toPayload(value);
+      },
+      fromPayload<T>(payload: Payload, converterContext?: SerializationContext) {
+        converterContexts.push(converterContext);
+        return defaultPayloadConverter.fromPayload<T>(payload);
+      },
+    },
+  };
+  const request = protoRoot.temporal.api.notificationservice.v1.OnCompleteRequest.create({
+    success: defaultPayloadConverter.toPayload('result'),
+    sourceContext: defaultPayloadConverter.toPayload('source'),
+  });
+  const payload = protobufPayloadConverter.toPayload(request)!;
+  payload.metadata![SYSTEM_NEXUS_PAYLOAD_METADATA_KEY] = SYSTEM_NEXUS_PAYLOAD_METADATA_VALUE;
+
+  const result = (await decodePayload(
+    dataConverter,
+    payload,
+    { transferTypeConverter: createOnCompleteRequestTransferTypeConverter() },
+    context
+  )) as OnCompleteRequest<string, string>;
+
+  t.deepEqual(result, { result: { tag: 'success', value: 'result' }, sourceContext: 'source' });
+  t.deepEqual(codecContexts, [context, context]);
+  t.deepEqual(converterContexts, [context, context]);
 });
 
 test('decodePayload uses the configured converter for an unmarked input', async (t) => {
@@ -397,14 +467,24 @@ function nestedPayloads(envelope: Payload): { input: Payload[]; signalInput: Pay
 test('visitNexusTask resolves External Storage references nested in a System Nexus input', async (t) => {
   const driver = makeFakeDriver();
   const externalStorage = new ExternalStorage({ drivers: [driver], payloadSizeThreshold: 0 });
-  const runner = new ExternalStorageRunner(externalStorage);
-  const [inputReference, signalReference] = await runner.store([
-    defaultPayloadConverter.toPayload('workflow-input'),
-    defaultPayloadConverter.toPayload('signal-input'),
-  ]);
+  const runner = new ExternalStorageRunner(externalStorage, {
+    payloadCache: false,
+    driverOperationLimit: testDriverOperationLimit(),
+  });
+  const [inputReference, signalReference] = await runner.store(
+    [defaultPayloadConverter.toPayload('workflow-input'), defaultPayloadConverter.toPayload('signal-input')],
+    { namespace: 'ns' }
+  );
   const task = nexusStartTask(systemNexusPayloadWith(inputReference!, signalReference!));
 
-  await visitNexusTask(task, extstoreInboundOptions(externalStorage));
+  await visitNexusTask(
+    task,
+    externalStorageRetrieveVisitOptions({
+      payloadCache: false,
+      driverOperationLimit: testDriverOperationLimit(),
+      externalStorage,
+    })
+  );
 
   const envelope = task.task!.request!.startOperation!.payload as Payload;
   t.deepEqual(envelope.metadata?.[SYSTEM_NEXUS_PAYLOAD_METADATA_KEY], SYSTEM_NEXUS_PAYLOAD_METADATA_VALUE);
@@ -421,14 +501,26 @@ test('visitNexusTask resolves External Storage references nested in a System Nex
 
 test('visitNexusTask rejects a nested reference when External Storage is not configured', async (t) => {
   const externalStorage = new ExternalStorage({ drivers: [makeFakeDriver()], payloadSizeThreshold: 0 });
-  const [reference] = await new ExternalStorageRunner(externalStorage).store([
-    defaultPayloadConverter.toPayload('workflow-input'),
-  ]);
+  const [reference] = await new ExternalStorageRunner(externalStorage, {
+    payloadCache: false,
+    driverOperationLimit: testDriverOperationLimit(),
+  }).store([defaultPayloadConverter.toPayload('workflow-input')], { namespace: 'ns' });
   const task = nexusStartTask(systemNexusPayloadWith(reference!));
 
-  await t.throwsAsync(() => visitNexusTask(task, extstoreInboundOptions(undefined)), {
-    instanceOf: ExternalStorageNotConfiguredError,
-  });
+  await t.throwsAsync(
+    () =>
+      visitNexusTask(
+        task,
+        externalStorageRetrieveVisitOptions({
+          payloadCache: false,
+          driverOperationLimit: testDriverOperationLimit(),
+          externalStorage: undefined,
+        })
+      ),
+    {
+      instanceOf: ExternalStorageNotConfiguredError,
+    }
+  );
 });
 
 test('visitNexusTask leaves an unrecognized or corrupt marked input for decodePayload to reject', async (t) => {
@@ -438,7 +530,14 @@ test('visitNexusTask leaves an unrecognized or corrupt marked input for decodePa
   ] as const) {
     const task = nexusStartTask(payload);
 
-    await visitNexusTask(task, extstoreInboundOptions(undefined));
+    await visitNexusTask(
+      task,
+      externalStorageRetrieveVisitOptions({
+        payloadCache: false,
+        driverOperationLimit: testDriverOperationLimit(),
+        externalStorage: undefined,
+      })
+    );
 
     t.is(task.task!.request!.startOperation!.payload, payload, name);
   }
@@ -450,10 +549,20 @@ test('visitNexusTask retrieves nested references before codecs decode them', asy
     defaultPayloadConverter.toPayload('workflow-input'),
     defaultPayloadConverter.toPayload('signal-input'),
   ]);
-  const [inputReference, signalReference] = await new ExternalStorageRunner(externalStorage).store(encoded);
+  const [inputReference, signalReference] = await new ExternalStorageRunner(externalStorage, {
+    payloadCache: false,
+    driverOperationLimit: testDriverOperationLimit(),
+  }).store(encoded, { namespace: 'ns' });
   const task = nexusStartTask(systemNexusPayloadWith(inputReference!, signalReference!));
 
-  await visitNexusTask(task, extstoreInboundOptions(externalStorage));
+  await visitNexusTask(
+    task,
+    externalStorageRetrieveVisitOptions({
+      payloadCache: false,
+      driverOperationLimit: testDriverOperationLimit(),
+      externalStorage,
+    })
+  );
   const result = (await decodePayload(
     { ...defaultDataConverter, payloadCodecs: [shiftingCodec] },
     task.task!.request!.startOperation!.payload as Payload,

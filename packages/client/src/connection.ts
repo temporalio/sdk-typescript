@@ -1,8 +1,13 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { checkServerIdentity, type PeerCertificate } from 'node:tls';
 import * as grpc from '@grpc/grpc-js';
 import type * as proto from 'protobufjs';
 import type { TLSConfig } from '@temporalio/common/internal/internal-non-workflow';
-import { normalizeTlsConfig, normalizeGrpcEndpointAddress } from '@temporalio/common/internal/internal-non-workflow';
+import {
+  normalizeTlsConfig,
+  normalizeGrpcEndpointAddress,
+  validateVerificationServerNames,
+} from '@temporalio/common/internal/internal-non-workflow';
 import { filterNullAndUndefined } from '@temporalio/common/internal/internal-workflow';
 import type { Duration } from '@temporalio/common/lib/time';
 import { msOptionalToNumber } from '@temporalio/common/lib/time';
@@ -201,10 +206,16 @@ function normalizeGRPCConfig(options: ConnectionOptions): ConnectionOptions {
     const serverRootCert = tls.serverRootCACertificate && Buffer.from(tls.serverRootCACertificate);
     const clientCertKey = tls.clientCertPair?.key && Buffer.from(tls.clientCertPair?.key);
     const clientCertCrt = tls.clientCertPair?.crt && Buffer.from(tls.clientCertPair?.crt);
+    const verificationServerNames = validateVerificationServerNames(tls);
     return {
       ...rest,
       credentials: grpc.credentials.combineChannelCredentials(
-        grpc.credentials.createSsl(serverRootCert, clientCertKey, clientCertCrt),
+        grpc.credentials.createSsl(
+          serverRootCert,
+          clientCertKey,
+          clientCertCrt,
+          verificationServerNames ? { checkServerIdentity: anyServerNameIdentityCheck(verificationServerNames) } : {}
+        ),
         ...(callCredentials ?? [])
       ),
       channelArgs: {
@@ -226,6 +237,25 @@ function normalizeGRPCConfig(options: ConnectionOptions): ConnectionOptions {
       ),
     };
   }
+}
+
+/**
+ * Accept the peer certificate if it is valid for any of `names`. Node has already verified the
+ * certificate chain against the configured roots by the time this runs; only the name check is
+ * replaced.
+ */
+function anyServerNameIdentityCheck(names: string[]): (hostname: string, cert: PeerCertificate) => Error | undefined {
+  return (_hostname, cert) => {
+    let firstError: Error | undefined;
+    for (const name of names) {
+      const error = checkServerIdentity(name, cert);
+      if (error === undefined) {
+        return undefined;
+      }
+      firstError ??= error;
+    }
+    return firstError;
+  };
 }
 
 export interface RPCImplOptions {
@@ -438,15 +468,21 @@ export class Connection {
    * Create a lazy `Connection` instance.
    *
    * This method does not verify connectivity with the server. We recommend using {@link connect} instead.
+   *
+   * Plugins' {@link ConnectionPlugin.configureConnection} hooks are applied, but their asynchronous
+   * {@link ConnectionPlugin.connect} hooks are not.
    */
   static lazy(options?: ConnectionOptions): Connection {
-    options = options ?? {};
+    return new this(this.createCtorOptions(this.applyConfigureHooks(options ?? {})));
+  }
+
+  private static applyConfigureHooks(options: ConnectionOptions): ConnectionOptions {
     for (const plugin of options.plugins ?? []) {
       if (plugin.configureConnection !== undefined) {
         options = plugin.configureConnection(options);
       }
     }
-    return new this(this.createCtorOptions(options));
+    return options;
   }
 
   /**
@@ -456,9 +492,29 @@ export class Connection {
    * {@link ensureConnected}.
    */
   static async connect(options?: ConnectionOptions): Promise<Connection> {
-    const conn = this.lazy(options);
-    await conn.ensureConnected();
-    return conn;
+    options = this.applyConfigureHooks(options ?? {});
+    let connect = async (opts: ConnectionOptions): Promise<Connection> => {
+      const conn = new this(this.createCtorOptions(opts));
+      await conn.ensureConnected();
+      return conn;
+    };
+    const plugins = options.plugins ?? [];
+    for (let i = plugins.length - 1; i >= 0; --i) {
+      const plugin = plugins[i]!;
+      const next = connect;
+      if (plugin.connect !== undefined) {
+        connect = async (opts) => {
+          const conn = await plugin.connect!(opts, next);
+          if (!(conn instanceof Connection)) {
+            throw new TypeError(
+              `Plugin "${plugin.name}" connect hook must return a Connection, but returned ${conn === null ? 'null' : typeof conn}`
+            );
+          }
+          return conn;
+        };
+      }
+    }
+    return connect(options);
   }
 
   protected constructor({
@@ -675,7 +731,7 @@ export class Connection {
   ): temporal.api.workflowservice.v1.WorkflowService {
     const wrapper: any = {};
 
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-function-type
+    // oxlint-disable-next-line typescript/no-unsafe-function-type
     for (const [methodName, methodImpl] of Object.entries(workflowService) as [string, Function][]) {
       if (typeof methodImpl !== 'function') continue;
 
@@ -707,4 +763,14 @@ export interface ConnectionPlugin {
    * Hook called when creating a connection to allow modification of configuration.
    */
   configureConnection?(options: ConnectionOptions): ConnectionOptions;
+
+  /**
+   * Hook that wraps {@link Connection.connect}, e.g. to asynchronously modify the options before
+   * connecting or to use the connection afterward. Must call `next` to continue the connection
+   * process, and return the connection it returns.
+   *
+   * Hooks are called in plugin order, after all {@link configureConnection} hooks. Not called by
+   * {@link Connection.lazy}.
+   */
+  connect?(options: ConnectionOptions, next: (options: ConnectionOptions) => Promise<Connection>): Promise<Connection>;
 }

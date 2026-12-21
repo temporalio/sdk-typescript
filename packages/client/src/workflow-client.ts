@@ -11,9 +11,12 @@ import type {
   Workflow,
   WorkflowResultType,
   WorkflowIdConflictPolicy,
+  NexusSerializationContext,
+  SerializationContext,
   WorkflowSerializationContext,
   WorkflowTypeOptions,
   PayloadTypeInfo,
+  OutputTypeInfo,
   TypeInfo,
   WorkflowQueryOptions,
   WorkflowSignalOptions,
@@ -37,13 +40,15 @@ import {
 import {
   decodeArrayFromPayloads,
   decodeFromPayloadsAtIndex,
+  decodeExternalStorageReferences,
   decodeOptionalFailureToOptionalError,
   decodeOptionalSinglePayload,
+  encodeExternalStorageReferences,
   encodeMapToPayloads,
   encodeToPayloadsWithContext,
   encodeUserMetadata,
-  extstoreInboundOptions,
-  extstoreStoreOptions,
+  externalStorageRetrieveVisitOptions,
+  externalStorageStoreVisitOptions,
   visit,
   walkDescribeWorkflowExecutionResponse,
   walkExecuteMultiOperationRequest,
@@ -60,12 +65,14 @@ import {
   walkUpdateWorkflowExecutionRequest,
   walkUpdateWorkflowExecutionResponse,
 } from '@temporalio/common/internal/internal-non-workflow';
-import type { History } from '@temporalio/common/lib/proto-utils';
+import type { History } from '@temporalio/common/proto-utils';
 import {
   composeInterceptors,
   encodeUnifiedSearchAttributes,
   filterNullAndUndefined,
+  nexusSerializationContextFromProto,
   SymbolBasedInstanceOfError,
+  type Replace,
 } from '@temporalio/common/internal/internal-workflow';
 import { temporal } from '@temporalio/proto';
 import {
@@ -81,6 +88,8 @@ import type {
   WorkflowClientInterceptor,
   WorkflowClientInterceptors,
   WorkflowDescribeInput,
+  WorkflowFetchHistoryInput,
+  WorkflowListInput,
   WorkflowQueryInput,
   WorkflowSignalInput,
   WorkflowSignalWithStartInput,
@@ -119,6 +128,7 @@ import {
   executionInfoFromRaw,
   extractWorkflowExecutionAlreadyStartedRunId,
   rethrowKnownErrorTypes,
+  workflowContextDeriver,
 } from './helpers';
 import type { BaseClientOptions, LoadedWithDefaults, WithDefaults } from './base-client';
 import { BaseClient, defaultBaseClientOptions } from './base-client';
@@ -318,8 +328,9 @@ export interface WorkflowHandleWithFirstExecutionRunId<T extends Workflow = Work
  * This interface is exactly the same as {@link WorkflowHandleWithFirstExecutionRunId} except it
  * includes the `eagerlyStarted` returned from {@link WorkflowClient.start}.
  */
-export interface WorkflowHandleWithStartDetails<T extends Workflow = Workflow>
-  extends WorkflowHandleWithFirstExecutionRunId<T> {
+export interface WorkflowHandleWithStartDetails<
+  T extends Workflow = Workflow,
+> extends WorkflowHandleWithFirstExecutionRunId<T> {
   readonly eagerlyStarted: boolean;
 }
 
@@ -372,6 +383,19 @@ function assertRequiredWorkflowOptions(opts: WorkflowOptions): asserts opts is W
   }
 }
 
+/**
+ * Serialization context the server returned with an Update outcome, if not the Workflow's. An
+ * Update sent by a Nexus operation handler encodes its outcome with the handler's Nexus context.
+ */
+function outcomeSerializationContext(response: {
+  outcome?: temporal.api.update.v1.IOutcome | null;
+  propagatedNexusSerializationContext?: temporal.api.nexus.v1.IPropagatedSerializationContext | null;
+}): NexusSerializationContext | undefined {
+  return response.outcome != null
+    ? nexusSerializationContextFromProto(response.propagatedNexusSerializationContext)
+    : undefined;
+}
+
 function ensureArgs<W extends Workflow, T extends WorkflowStartOptions<W>>(
   opts: T
 ): Omit<T, 'args'> & { args: unknown[] } {
@@ -382,7 +406,7 @@ function ensureArgs<W extends Workflow, T extends WorkflowStartOptions<W>>(
 /**
  * Options for getting a result of a Workflow execution.
  */
-export interface WorkflowResultOptions {
+export interface WorkflowResultOptions<R = any> {
   /**
    * If set to true, instructs the client to follow the chain of execution before returning a Workflow's result.
    *
@@ -401,13 +425,18 @@ export interface WorkflowResultOptions {
    *
    * @experimental
    */
-  typeInfo?: PayloadTypeInfo;
+  typeInfo?: Replace<PayloadTypeInfo, OutputTypeInfo<R>>;
 }
 
 /**
  * Options for {@link WorkflowClient.getHandle}
  */
-export interface GetWorkflowHandleOptions extends WorkflowResultOptions {
+export interface GetWorkflowHandleOptions<R = any> extends WorkflowResultOptions<R> {
+  /**
+   * Workflow definitions are accepted through {@link WorkflowHandleDefinitionOptions}.
+   */
+  workflow?: never;
+
   /**
    * ID of the first execution in the Workflow execution chain.
    *
@@ -417,6 +446,14 @@ export interface GetWorkflowHandleOptions extends WorkflowResultOptions {
    */
   firstExecutionRunId?: string;
 }
+
+/**
+ * Options for getting a Workflow handle using a Workflow definition.
+ */
+export type WorkflowHandleDefinitionOptions<T extends Workflow> = Replace<
+  GetWorkflowHandleOptions<WorkflowResultType<T>>,
+  { workflow: T; typeInfo?: never }
+>;
 
 interface WorkflowHandleOptions extends GetWorkflowHandleOptions {
   workflowId: string;
@@ -879,11 +916,12 @@ export class WorkflowClient extends BaseClient {
     const updateOutput = await fn(startUpdateWithStartInput);
 
     let outcome = updateOutput.updateOutcome;
+    let outcomeContext = updateOutput.updateOutcomeSerializationContext;
     if (!outcome && waitForStage === WorkflowUpdateStage.COMPLETED) {
-      outcome = await this._pollForUpdateOutcome(updateOutput.updateId, {
+      ({ outcome, context: outcomeContext } = await this.pollForUpdateOutcomeWithContext(updateOutput.updateId, {
         workflowId,
         runId: updateOutput.workflowExecution.runId,
-      });
+      }));
     }
 
     return this.createWorkflowUpdateHandle(
@@ -891,7 +929,8 @@ export class WorkflowClient extends BaseClient {
       workflowId,
       updateOutput.workflowExecution.runId,
       outcome,
-      updateOutput.updateOutputTypeInfo
+      updateOutput.updateOutputTypeInfo,
+      outcomeContext
     );
   }
 
@@ -937,13 +976,33 @@ export class WorkflowClient extends BaseClient {
       historyEventFilterType: temporal.api.enums.v1.HistoryEventFilterType.HISTORY_EVENT_FILTER_TYPE_CLOSE_EVENT,
     };
     let ev: temporal.api.history.v1.IHistoryEvent;
+    // A Workflow started by a Nexus operation handler encodes its result and closing failure with the
+    // handler's Nexus context. The server returns it with the first page of each run's history, and
+    // may omit it from later pages.
+    let closeEventContext: SerializationContext = context;
 
     for (;;) {
       let res: temporal.api.workflowservice.v1.GetWorkflowExecutionHistoryResponse;
-      const externalStorage = this.dataConverter.externalStorage;
       try {
         res = await this.workflowService.getWorkflowExecutionHistory(req);
-        await visit(res, walkGetWorkflowExecutionHistoryResponse, extstoreInboundOptions(externalStorage));
+        const serverContext = nexusSerializationContextFromProto(res.propagatedNexusSerializationContext);
+        if (serverContext != null) {
+          closeEventContext = serverContext;
+        } else if (!req.nextPageToken?.length) {
+          closeEventContext = context;
+        }
+        await decodeExternalStorageReferences(res, walkGetWorkflowExecutionHistoryResponse, this.dataConverter, {
+          initialContext: closeEventContext,
+        });
+        await visit(
+          res,
+          walkGetWorkflowExecutionHistoryResponse,
+          externalStorageRetrieveVisitOptions({
+            externalStorage: this.dataConverter.externalStorage,
+            payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
+          })
+        );
       } catch (err) {
         this.rethrowGrpcError(err, 'Failed to get Workflow execution history', { workflowId, runId });
       }
@@ -971,7 +1030,7 @@ export class WorkflowClient extends BaseClient {
           dataConverter,
           0,
           ev.workflowExecutionCompletedEventAttributes.result?.payloads,
-          context,
+          closeEventContext,
           opts?.typeInfo?.outputType as TypeInfo<WorkflowResultType<T>, unknown> | undefined
         );
         return result;
@@ -984,7 +1043,7 @@ export class WorkflowClient extends BaseClient {
         const { failure, retryState } = ev.workflowExecutionFailedEventAttributes;
         throw new WorkflowFailedError(
           'Workflow execution failed',
-          await decodeOptionalFailureToOptionalError(dataConverter, failure, context),
+          await decodeOptionalFailureToOptionalError(dataConverter, failure, closeEventContext),
           decodeRetryState(retryState)
         );
       } else if (ev.workflowExecutionCanceledEventAttributes) {
@@ -993,7 +1052,7 @@ export class WorkflowClient extends BaseClient {
           await decodeArrayFromPayloads(
             dataConverter,
             ev.workflowExecutionCanceledEventAttributes.details?.payloads,
-            context
+            closeEventContext
           )
         );
         failure.stack = '';
@@ -1099,24 +1158,42 @@ export class WorkflowClient extends BaseClient {
         header: { fields: input.headers },
       },
     };
-    const externalStorage = this.dataConverter.externalStorage;
     let response: temporal.api.workflowservice.v1.QueryWorkflowResponse;
     try {
+      const externalStorage = this.dataConverter.externalStorage;
       if (externalStorage) {
         await visit(
           req,
           walkQueryWorkflowRequest,
-          extstoreStoreOptions(externalStorage, {
+          externalStorageStoreVisitOptions({
+            externalStorage,
+            namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
               id: input.workflowExecution.workflowId ?? undefined,
             },
+            payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(req, walkQueryWorkflowRequest, this.dataConverter, {
+          initialContext: context,
+        });
       }
       response = await this.workflowService.queryWorkflow(req);
-      await visit(response, walkQueryWorkflowResponse, extstoreInboundOptions(externalStorage));
+      await decodeExternalStorageReferences(response, walkQueryWorkflowResponse, this.dataConverter, {
+        initialContext: context,
+      });
+      await visit(
+        response,
+        walkQueryWorkflowResponse,
+        externalStorageRetrieveVisitOptions({
+          externalStorage: this.dataConverter.externalStorage,
+          payloadCache: this.payloadCache,
+          driverOperationLimit: this.driverOperationLimit,
+        })
+      );
     } catch (err) {
       if (isGrpcServiceError(err)) {
         rethrowKnownErrorTypes(err);
@@ -1181,6 +1258,7 @@ export class WorkflowClient extends BaseClient {
         requestId: internalOptions?.requestId,
         completionCallbacks: internalOptions?.completionCallbacks,
         links: internalOptions?.links,
+        propagatedNexusSerializationContext: internalOptions?.propagatedNexusSerializationContext,
       },
     };
   }
@@ -1204,32 +1282,51 @@ export class WorkflowClient extends BaseClient {
         : UpdateWorkflowExecutionLifecycleStage.UPDATE_WORKFLOW_EXECUTION_LIFECYCLE_STAGE_ACCEPTED;
 
     const request = await this._createUpdateWorkflowRequest(waitForStageProto, input);
-    const externalStorage = this.dataConverter.externalStorage;
-
     // Repeatedly send UpdateWorkflowExecution until update is durable (if the server receives a request with
     // an update ID that already exists, it responds with information for the existing update). If the
     // requested wait stage is COMPLETED, further polling is done before returning the UpdateHandle.
     let response: temporal.api.workflowservice.v1.UpdateWorkflowExecutionResponse;
     try {
+      const externalStorage = this.dataConverter.externalStorage;
       if (externalStorage) {
         await visit(
           request,
           walkUpdateWorkflowExecutionRequest,
-          extstoreStoreOptions(externalStorage, {
+          externalStorageStoreVisitOptions({
+            externalStorage,
+            namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
               id: input.workflowExecution.workflowId ?? undefined,
             },
+            payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(request, walkUpdateWorkflowExecutionRequest, this.dataConverter, {
+          initialContext: this.workflowSerializationContext(input.workflowExecution.workflowId!),
+        });
       }
       do {
         response = await this.workflowService.updateWorkflowExecution(request);
       } while (
         response.stage < UpdateWorkflowExecutionLifecycleStage.UPDATE_WORKFLOW_EXECUTION_LIFECYCLE_STAGE_ACCEPTED
       );
-      await visit(response, walkUpdateWorkflowExecutionResponse, extstoreInboundOptions(externalStorage));
+      await decodeExternalStorageReferences(response, walkUpdateWorkflowExecutionResponse, this.dataConverter, {
+        initialContext:
+          outcomeSerializationContext(response) ??
+          this.workflowSerializationContext(input.workflowExecution.workflowId!),
+      });
+      await visit(
+        response,
+        walkUpdateWorkflowExecutionResponse,
+        externalStorageRetrieveVisitOptions({
+          externalStorage: this.dataConverter.externalStorage,
+          payloadCache: this.payloadCache,
+          driverOperationLimit: this.driverOperationLimit,
+        })
+      );
     } catch (err) {
       this.rethrowUpdateGrpcError(err, 'Workflow Update failed', input.workflowExecution);
     }
@@ -1247,6 +1344,7 @@ export class WorkflowClient extends BaseClient {
 
       workflowRunId: response.updateRef!.workflowExecution!.runId!,
       outcome: response.outcome ?? undefined,
+      outcomeSerializationContext: outcomeSerializationContext(response),
       outputTypeInfo: input.typeInfo?.outputType,
     };
   }
@@ -1307,19 +1405,40 @@ export class WorkflowClient extends BaseClient {
         await visit(
           multiOpReq,
           walkExecuteMultiOperationRequest,
-          extstoreStoreOptions(externalStorage, {
+          externalStorageStoreVisitOptions({
+            externalStorage,
+            namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
               id: input.workflowStartOptions.workflowId,
               type: input.workflowType,
             },
+            payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(multiOpReq, walkExecuteMultiOperationRequest, this.dataConverter, {
+          initialContext: this.workflowSerializationContext(input.workflowStartOptions.workflowId),
+        });
       }
       do {
         multiOpResp = await this.workflowService.executeMultiOperation(multiOpReq);
-        await visit(multiOpResp, walkExecuteMultiOperationResponse, extstoreInboundOptions(externalStorage));
+        const multiOpUpdateResp = multiOpResp.responses?.[1]?.updateWorkflow;
+        await decodeExternalStorageReferences(multiOpResp, walkExecuteMultiOperationResponse, this.dataConverter, {
+          initialContext:
+            (multiOpUpdateResp != null ? outcomeSerializationContext(multiOpUpdateResp) : undefined) ??
+            this.workflowSerializationContext(input.workflowStartOptions.workflowId),
+        });
+        await visit(
+          multiOpResp,
+          walkExecuteMultiOperationResponse,
+          externalStorageRetrieveVisitOptions({
+            externalStorage: this.dataConverter.externalStorage,
+            payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
+          })
+        );
         startResp = multiOpResp.responses?.[0]
           ?.startWorkflow as temporal.api.workflowservice.v1.IStartWorkflowExecutionResponse;
         if (!seenStart) {
@@ -1339,6 +1458,7 @@ export class WorkflowClient extends BaseClient {
         },
         updateId: updateRequest.request!.meta!.updateId!,
         updateOutcome: updateResp.outcome ?? undefined,
+        updateOutcomeSerializationContext: outcomeSerializationContext(updateResp),
         updateOutputTypeInfo: input.updateTypeInfo?.outputType,
       };
     } catch (thrownError) {
@@ -1366,17 +1486,23 @@ export class WorkflowClient extends BaseClient {
     workflowId: string,
     workflowRunId?: string,
     outcome?: temporal.api.update.v1.IOutcome,
-    outputTypeInfo?: TypeInfo
+    outputTypeInfo?: TypeInfo,
+    outcomeContext?: NexusSerializationContext
   ): WorkflowUpdateHandle<Ret> {
     const dataConverter = this.dataConverter;
-    const context = this.workflowSerializationContext(workflowId);
+    const workflowContext = this.workflowSerializationContext(workflowId);
     return {
       updateId,
       workflowId,
       workflowRunId,
       result: async () => {
-        const completedOutcome =
-          outcome ?? (await this._pollForUpdateOutcome(updateId, { workflowId, runId: workflowRunId }));
+        const completed =
+          outcome != null
+            ? { outcome, context: outcomeContext }
+            : await this.pollForUpdateOutcomeWithContext(updateId, { workflowId, runId: workflowRunId });
+        const completedOutcome = completed.outcome;
+        // An Update sent by a Nexus operation handler encodes its outcome with the handler's context
+        const context = completed.context ?? workflowContext;
         if (completedOutcome.failure) {
           throw new WorkflowUpdateFailedError(
             'Workflow Update failed',
@@ -1405,6 +1531,17 @@ export class WorkflowClient extends BaseClient {
     updateId: string,
     workflowExecution: temporal.api.common.v1.IWorkflowExecution
   ): Promise<temporal.api.update.v1.IOutcome> {
+    return (await this.pollForUpdateOutcomeWithContext(updateId, workflowExecution)).outcome;
+  }
+
+  /**
+   * Poll Update until a response with an outcome is received; return that outcome and the
+   * serialization context it was encoded with, if not the Workflow's.
+   */
+  private async pollForUpdateOutcomeWithContext(
+    updateId: string,
+    workflowExecution: temporal.api.common.v1.IWorkflowExecution
+  ): Promise<{ outcome: temporal.api.update.v1.IOutcome; context?: NexusSerializationContext }> {
     const req: temporal.api.workflowservice.v1.IPollWorkflowExecutionUpdateRequest = {
       namespace: this.options.namespace,
       updateRef: { workflowExecution, updateId },
@@ -1416,10 +1553,24 @@ export class WorkflowClient extends BaseClient {
     for (;;) {
       try {
         const response = await this.workflowService.pollWorkflowExecutionUpdate(req);
-        const externalStorage = this.dataConverter.externalStorage;
-        await visit(response, walkPollWorkflowExecutionUpdateResponse, extstoreInboundOptions(externalStorage));
+        await decodeExternalStorageReferences(response, walkPollWorkflowExecutionUpdateResponse, this.dataConverter, {
+          initialContext:
+            outcomeSerializationContext(response) ??
+            (workflowExecution.workflowId
+              ? this.workflowSerializationContext(workflowExecution.workflowId)
+              : undefined),
+        });
+        await visit(
+          response,
+          walkPollWorkflowExecutionUpdateResponse,
+          externalStorageRetrieveVisitOptions({
+            externalStorage: this.dataConverter.externalStorage,
+            payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
+          })
+        );
         if (response.outcome) {
-          return response.outcome;
+          return { outcome: response.outcome, context: outcomeSerializationContext(response) };
         }
       } catch (err) {
         const wE = typeof workflowExecution.workflowId === 'string' ? workflowExecution : undefined;
@@ -1441,7 +1592,7 @@ export class WorkflowClient extends BaseClient {
       identity: this.options.identity,
       namespace: this.options.namespace,
       workflowExecution: input.workflowExecution,
-      requestId: randomUUID(),
+      requestId: internalOptions?.requestId ?? randomUUID(),
       // control is unused,
       signalName: input.signalName,
       header: { fields: input.headers },
@@ -1456,14 +1607,21 @@ export class WorkflowClient extends BaseClient {
         await visit(
           req,
           walkSignalWorkflowExecutionRequest,
-          extstoreStoreOptions(externalStorage, {
+          externalStorageStoreVisitOptions({
+            externalStorage,
+            namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
               id: input.workflowExecution.workflowId,
             },
+            payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(req, walkSignalWorkflowExecutionRequest, this.dataConverter, {
+          initialContext: context,
+        });
       }
       const response = await this.workflowService.signalWorkflowExecution(req);
       if (internalOptions != null) {
@@ -1490,7 +1648,7 @@ export class WorkflowClient extends BaseClient {
     const req: temporal.api.workflowservice.v1.ISignalWithStartWorkflowExecutionRequest = {
       namespace: this.options.namespace,
       identity,
-      requestId: randomUUID(),
+      requestId: internalOptions?.requestId ?? randomUUID(),
       workflowId: options.workflowId,
       workflowIdReusePolicy: encodeWorkflowIdReusePolicy(options.workflowIdReusePolicy),
       workflowIdConflictPolicy: encodeWorkflowIdConflictPolicy(options.workflowIdConflictPolicy),
@@ -1531,15 +1689,22 @@ export class WorkflowClient extends BaseClient {
         await visit(
           req,
           walkSignalWithStartWorkflowExecutionRequest,
-          extstoreStoreOptions(externalStorage, {
+          externalStorageStoreVisitOptions({
+            externalStorage,
+            namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
               id: req.workflowId ?? undefined,
               type: workflowType,
             },
+            payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(req, walkSignalWithStartWorkflowExecutionRequest, this.dataConverter, {
+          initialContext: context,
+        });
       }
       const response = await this.workflowService.signalWithStartWorkflowExecution(req);
       if (internalOptions != null) {
@@ -1576,15 +1741,22 @@ export class WorkflowClient extends BaseClient {
         await visit(
           req,
           walkStartWorkflowExecutionRequest,
-          extstoreStoreOptions(externalStorage, {
+          externalStorageStoreVisitOptions({
+            externalStorage,
+            namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: req.namespace ?? this.options.namespace,
               id: req.workflowId ?? undefined,
               type: workflowType,
             },
+            payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(req, walkStartWorkflowExecutionRequest, this.dataConverter, {
+          initialContext: this.workflowSerializationContext(opts.workflowId),
+        });
       }
       const response = await this.workflowService.startWorkflowExecution(req);
       if (internalOptions != null) {
@@ -1685,14 +1857,21 @@ export class WorkflowClient extends BaseClient {
         await visit(
           req,
           walkTerminateWorkflowExecutionRequest,
-          extstoreStoreOptions(externalStorage, {
+          externalStorageStoreVisitOptions({
+            externalStorage,
+            namespace: this.options.namespace,
+            driverOperationLimit: this.driverOperationLimit,
             initialTarget: {
               kind: 'workflow',
               namespace: this.options.namespace,
               id: input.workflowExecution.workflowId ?? undefined,
             },
+            payloadCache: this.payloadCache,
           })
         );
+        await encodeExternalStorageReferences(req, walkTerminateWorkflowExecutionRequest, this.dataConverter, {
+          initialContext: context,
+        });
       }
       return await this.workflowService.terminateWorkflowExecution(req);
     } catch (err) {
@@ -1730,12 +1909,44 @@ export class WorkflowClient extends BaseClient {
         namespace: this.options.namespace,
         execution: input.workflowExecution,
       });
-      const externalStorage = this.dataConverter.externalStorage;
-      await visit(response, walkDescribeWorkflowExecutionResponse, extstoreInboundOptions(externalStorage));
+      await decodeExternalStorageReferences(response, walkDescribeWorkflowExecutionResponse, this.dataConverter, {
+        initialContext: this.workflowSerializationContext(input.workflowExecution.workflowId!),
+      });
+      await visit(
+        response,
+        walkDescribeWorkflowExecutionResponse,
+        externalStorageRetrieveVisitOptions({
+          externalStorage: this.dataConverter.externalStorage,
+          payloadCache: this.payloadCache,
+          driverOperationLimit: this.driverOperationLimit,
+        })
+      );
       return response;
     } catch (err) {
       this.rethrowGrpcError(err, 'Failed to describe workflow', input.workflowExecution);
     }
+  }
+
+  /**
+   * Uses given input to make getWorkflowExecutionHistory call(s) to the service
+   *
+   * Used as the final function of the fetchHistory interceptor chain
+   */
+  protected async _fetchHistoryHandler(input: WorkflowFetchHistoryInput): Promise<History> {
+    let nextPageToken: Uint8Array | undefined = undefined;
+    const events = Array<temporal.api.history.v1.IHistoryEvent>();
+    for (;;) {
+      const response: temporal.api.workflowservice.v1.GetWorkflowExecutionHistoryResponse =
+        await this.workflowService.getWorkflowExecutionHistory({
+          nextPageToken,
+          namespace: this.options.namespace,
+          execution: input.workflowExecution,
+        });
+      events.push(...(response.history?.events ?? []));
+      nextPageToken = response.nextPageToken;
+      if (nextPageToken == null || nextPageToken.length === 0) break;
+    }
+    return temporal.api.history.v1.History.create({ events });
   }
 
   /**
@@ -1788,7 +1999,8 @@ export class WorkflowClient extends BaseClient {
         input.workflowExecution.workflowId,
         output.workflowRunId,
         output.outcome,
-        output.outputTypeInfo
+        output.outputTypeInfo,
+        output.outcomeSerializationContext
       );
       if (!output.outcome && waitForStage === WorkflowUpdateStage.COMPLETED) {
         await this._pollForUpdateOutcome(handle.updateId, input.workflowExecution);
@@ -1887,20 +2099,11 @@ export class WorkflowClient extends BaseClient {
         };
       },
       async fetchHistory() {
-        let nextPageToken: Uint8Array | undefined = undefined;
-        const events = Array<temporal.api.history.v1.IHistoryEvent>();
-        for (;;) {
-          const response: temporal.api.workflowservice.v1.GetWorkflowExecutionHistoryResponse =
-            await this.client.workflowService.getWorkflowExecutionHistory({
-              nextPageToken,
-              namespace: this.client.options.namespace,
-              execution: { workflowId, runId },
-            });
-          events.push(...(response.history?.events ?? []));
-          nextPageToken = response.nextPageToken;
-          if (nextPageToken == null || nextPageToken.length === 0) break;
-        }
-        return temporal.api.history.v1.History.create({ events });
+        const next = this.client._fetchHistoryHandler.bind(this.client);
+        const fn = composeInterceptors(interceptors, 'fetchHistory', next);
+        return await fn({
+          workflowExecution: { workflowId, runId },
+        });
       },
       async startUpdate<Ret, Args extends any[]>(
         def: UpdateDefinition<Ret, Args> | string,
@@ -1976,9 +2179,21 @@ export class WorkflowClient extends BaseClient {
    */
   public getHandle<T extends Workflow>(
     workflowId: string,
+    runId: string | undefined,
+    options: WorkflowHandleDefinitionOptions<T>
+  ): WorkflowHandle<T>;
+  public getHandle<T extends Workflow>(
+    workflowId: string,
     runId?: string,
-    options?: GetWorkflowHandleOptions
+    options?: GetWorkflowHandleOptions<WorkflowResultType<T>>
+  ): WorkflowHandle<T>;
+  public getHandle<T extends Workflow>(
+    workflowId: string,
+    runId?: string,
+    options?: Replace<GetWorkflowHandleOptions, { workflow?: Workflow }>
   ): WorkflowHandle<T> {
+    const typeInfo =
+      options?.typeInfo ?? (options?.workflow ? extractWorkflowTypeAndConfig(options.workflow).typeInfo : undefined);
     const interceptors = this.getOrMakeInterceptors(workflowId, runId);
 
     return this._createWorkflowHandle({
@@ -1988,23 +2203,33 @@ export class WorkflowClient extends BaseClient {
       runIdForResult: runId ?? options?.firstExecutionRunId,
       interceptors,
       followRuns: options?.followRuns ?? true,
-      typeInfo: options?.typeInfo,
+      typeInfo,
     });
   }
 
-  protected async *_list(options?: ListOptions): AsyncIterable<WorkflowExecutionInfo> {
+  protected async *_list(input: WorkflowListInput): AsyncIterable<WorkflowExecutionInfo> {
     let nextPageToken: Uint8Array = Buffer.alloc(0);
     for (;;) {
       let response: temporal.api.workflowservice.v1.ListWorkflowExecutionsResponse;
-      const externalStorage = this.dataConverter.externalStorage;
       try {
         response = await this.workflowService.listWorkflowExecutions({
           namespace: this.options.namespace,
-          query: options?.query,
+          query: input.query,
           nextPageToken,
-          pageSize: options?.pageSize,
+          pageSize: input.pageSize,
         });
-        await visit(response, walkListWorkflowExecutionsResponse, extstoreInboundOptions(externalStorage));
+        await decodeExternalStorageReferences(response, walkListWorkflowExecutionsResponse, this.dataConverter, {
+          deriveContext: workflowContextDeriver(this.options.namespace),
+        });
+        await visit(
+          response,
+          walkListWorkflowExecutionsResponse,
+          externalStorageRetrieveVisitOptions({
+            externalStorage: this.dataConverter.externalStorage,
+            payloadCache: this.payloadCache,
+            driverOperationLimit: this.driverOperationLimit,
+          })
+        );
       } catch (e) {
         this.rethrowGrpcError(e, 'Failed to list workflows', undefined);
       }
@@ -2028,16 +2253,29 @@ export class WorkflowClient extends BaseClient {
    * https://docs.temporal.io/visibility
    */
   public list(options?: ListOptions): AsyncWorkflowListIterable {
+    const input: WorkflowListInput = {
+      query: options?.query,
+      pageSize: options?.pageSize,
+    };
+    // Deprecated interceptor factories require a workflowId and are skipped for client-level list.
+    const interceptors = Array.isArray(this.options.interceptors) ? this.options.interceptors : [];
+    const list = composeInterceptors(interceptors, 'list', this._list.bind(this));
+    const interceptedList: AsyncIterable<WorkflowExecutionInfo> = {
+      [Symbol.asyncIterator]: () => list(input)[Symbol.asyncIterator](),
+    };
     return {
-      [Symbol.asyncIterator]: () => this._list(options)[Symbol.asyncIterator](),
+      [Symbol.asyncIterator]: () => interceptedList[Symbol.asyncIterator](),
       intoHistories: (intoHistoriesOptions?: IntoHistoriesOptions) => {
         return mapAsyncIterable(
-          this._list(options),
+          interceptedList,
           async ({ workflowId, runId }) => ({
             workflowId,
             history: await this.getHandle(workflowId, runId).fetchHistory(),
           }),
-          { concurrency: intoHistoriesOptions?.concurrency ?? 5 }
+          {
+            concurrency: intoHistoriesOptions?.concurrency ?? 5,
+            bufferLimit: intoHistoriesOptions?.bufferLimit,
+          }
         );
       },
     };
@@ -2068,7 +2306,7 @@ export class WorkflowClient extends BaseClient {
 
   protected getOrMakeInterceptors(workflowId: string, runId?: string): WorkflowClientInterceptor[] {
     if (typeof this.options.interceptors === 'object' && 'calls' in this.options.interceptors) {
-      // eslint-disable-next-line @typescript-eslint/no-deprecated
+      // oxlint-disable-next-line typescript/no-deprecated
       const factories = (this.options.interceptors as WorkflowClientInterceptors).calls ?? [];
       return factories.map((ctor) => ctor({ workflowId, runId }));
     }

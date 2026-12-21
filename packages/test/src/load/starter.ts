@@ -172,7 +172,9 @@ function followProgress(): OperatorFunction<any, Progress> {
   let numCompletePrevIteration = 0;
 
   return pipe(
-    tap(() => void ++numComplete),
+    tap(() => {
+      ++numComplete;
+    }),
     bufferTime(1000),
     map(() => {
       const numCompleteThisIteration = numComplete - numCompletePrevIteration;

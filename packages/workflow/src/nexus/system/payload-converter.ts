@@ -1,13 +1,13 @@
 import {
   defaultPayloadConverter,
   type Payload,
-  type PayloadConverter,
   type SerializationContext,
+  type StorageDriverTargetInfo,
   type TypeInfo,
   fromPayloadWithTypeInfo,
 } from '@temporalio/common';
+import { type SystemNexusDataConverter, withSystemNexusPayloadConversion } from '@temporalio/common/internal/nexus';
 import { operationRegistry } from './generated/registry';
-import { withSystemNexusPayloadConversion } from './user-payload-converter';
 
 export function isSystemNexusOperation(service: string | undefined, operation: string | undefined): boolean {
   return (
@@ -17,11 +17,18 @@ export function isSystemNexusOperation(service: string | undefined, operation: s
   );
 }
 
+interface SystemNexusOperationDefinition {
+  readonly serializationContext?: (input: unknown) => SerializationContext;
+  readonly storageTarget?: (input: unknown) => StorageDriverTargetInfo;
+}
+
 export function systemNexusOperationDefinition(
   service: string,
   operation: string
-): (typeof operationRegistry)[number] | undefined {
-  return operationRegistry.find((entry) => entry.service === service && entry.operation === operation);
+): SystemNexusOperationDefinition | undefined {
+  return operationRegistry.find((entry) => entry.service === service && entry.operation === operation) as
+    | SystemNexusOperationDefinition
+    | undefined;
 }
 
 /** Decode the JSON envelope returned by the Worker runtime to its generated protobuf shape. */
@@ -29,12 +36,12 @@ export function deserializeSystemNexusOutput(
   service: string | undefined,
   operation: string | undefined,
   payload: Payload | undefined,
-  converter: PayloadConverter,
+  dataConverter: SystemNexusDataConverter,
   context: SerializationContext | undefined,
   outputType: TypeInfo | undefined
 ): unknown | undefined {
   if (!isSystemNexusOperation(service, operation) || payload == null) return undefined;
-  return withSystemNexusPayloadConversion(converter, context, () =>
+  return withSystemNexusPayloadConversion(dataConverter, context, () =>
     fromPayloadWithTypeInfo(defaultPayloadConverter, payload, undefined, outputType)
   );
 }

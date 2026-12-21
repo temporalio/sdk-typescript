@@ -1,129 +1,262 @@
-<!--
-High-level release notes.
-Loosely based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-
-When your PR includes a user-facing change, add an entry below under the
-appropriate heading (create the heading if it does not yet exist). Within
-each heading content can be free-form. Feel free to include examples, links
-to docs, or any other relevant information.
-
-### Added            — new features
-### Changed          — changes in existing functionality
-### Deprecated       — soon-to-be-removed features
-### Breaking Changes — removed or backwards-incompatible features
-### Fixed            — notable bug fixes
-### Security         — notable security fixes
--->
-
 # Changelog
 
-## [Unreleased]
-
-### Breaking Changes
-
-- The `@temporalio/google-adk-agents` compatibility wrapper now requires Node.js 22.12.0
-  or later and Google ADK 2.0, matching `@temporalio/google-adk`. The wrapper preserves
-  import paths, but the ADK upgrade and renamed workflow random stream still require
-  draining affected in-flight Workflows or using separate task queues for the cutover.
-- SDK and contrib packages now declare `protobufjs` (`^8.7.1`) and `long` (`^5.3.2`) as peer
-  dependencies rather than relying on separately installed copies. Package managers that do not
-  automatically install peers require applications to add these dependencies explicitly.
-  `@temporalio/proto` retains its regular runtime dependencies.
-- Undocumented package subpaths that are not covered by a package's explicit export map no longer
-  resolve.
-- **Experimental**: Nexus Workflow Updates now require `waitForStage` to be explicitly set to `ACCEPTED`.
+## [1.28.0] - 2026-12-09
 
 ### Added
 
-- `@temporalio/interceptors-opentelemetry` and `@temporalio/interceptors-opentelemetry-v2` now expose
-  Workflow-only `/workflow` entrypoints. Existing root exports and `lib/*` imports remain available.
-- `SearchAttributeKey` is now exported from the `@temporalio/common` package root.
-- **Experimental**: `ChildWorkflowOptions.versioningOverride` can pin, auto-upgrade, or one-time route
-  a Child Workflow independently of its parent. One-time routing is also available for client-started
-  Workflows through `{ oneTimeTo: WorkerDeploymentVersion }`. Both require Temporal Server 1.32.0 or
-  later. Invalid child overrides reject with `InvalidVersioningOverrideError`.
-- **Experimental**: Workflows can signal another Workflow and start it when absent with
-  `signalWithStartWorkflow`.
-- **Experimental**: Workflow outbound interceptors can intercept Temporal System Nexus calls
-  generically with `startSystemNexusOperation` or specifically with `signalWithStartWorkflow`.
-- **Experimental**: Nexus workers decode Temporal System Nexus inputs sent by the server with the
-  System Nexus converter.
-- **Experimental**: `NexusSerializationContext` is now passed to payload converters, payload codecs,
-  and failure converters for Nexus operation payloads, identifying the operation's endpoint, service,
-  and operation name. Callers use it for inputs, summaries, results, and failures; handlers use it
-  for inputs, synchronous results, and failures. A standalone handle obtained from
-  `NexusClient.getHandle` has none of that information and therefore decodes without Nexus context,
-  so contextual encodings must be self-describing and decoders must keep accepting payloads encoded
-  without context. `GetNexusOperationResultInput` now carries the operation's `endpoint`, `service`,
-  and `operation` when known.
-
-- **Experimental**: New External Storage concurrency controls.
-
-  - `ExternalStorage` takes a new `concurrency` option that holds two new concurrency limiting config values: `maxDriverOperations` caps how many are in flight across every driver registered on that `ExternalStorage` instance and `maxOperationsPerMessage` caps how many a single "message" may have in flight, where a message is any top-level input or ouput (e.g. a Workflow Task activation, a client request, a Nexus operation, etc)
-  - Both limits are cooperative and drivers must use the new `context.limiter` to take out a permit for each request.
-  - The bundled S3 and GCS drivers were updated to use the limiter.
-
-- **Experimental**: External storage failures now surface as dedicated error types exported from
-  `@temporalio/common`: `ExternalStorageDriverError`, `ExternalStorageUnregisteredDriverError`, and
-  `ExternalStorageReferenceError`, all extending the new `ExternalStorageError` base type.
-- The Workflow sandbox now exposes `URLPattern`, both as a global and from the `url` module, when
-  the Worker runs on Node.js 23.8 or later. On older Node.js versions, `URLPattern` remains undefined
-  inside Workflows.
+- **Experimental**: Workers and clients can now read External Storage reference payloads that are encoded with the configured payload codecs and marked with `__temporal_external_storage_reference` metadata, including references in headers whether or not `codecHeaders` is set.
 
 ### Changed
 
-- AI integrations are now maintained and released independently in
-  [temporalio/ai-integrations](https://github.com/temporalio/ai-integrations/tree/main/typescript).
-  `@temporalio/ai-sdk` and `@temporalio/google-adk-agents` remain as compatibility wrappers
-  forwarding their public entrypoints to `@temporalio/vercel-ai-sdk` and `@temporalio/google-adk`.
-  Existing import paths can be retained; new applications should use the standalone names.
-  `@temporalio/langsmith`, `@temporalio/openai-agents`, and `@temporalio/strands-agents` retain their
-  package names. The integrations' implementations, tests, and API documentation are no longer
-  built in this repository; the two wrappers have separate forwarding tests.
-- `RetryPolicy.maximumAttempts` accepts `0` as another way to specify unlimited attempts, alongside `Infinity`.
-- Updated the following dependencies: `unionfs` from 4.5.1 to 4.6.0, `@grpc/grpc-js` from 1.12.4 to 1.12.7, `smol-toml` from 1.6.1 to 1.7.1
-  and `tar` from 7.5.11 to 7.5.21.
-- A Worker will now refuse to load and execute a Workflow bundle produced with a different version
-  of the SDK. This practice has never been supported, but was never formally prevented, resulting
-  in various subtle, hard to diagnose issues. This change could potentially result in
+- **Experimental**: `ExternalStorage.concurrency.maxDriverOperations` now applies to each client and each worker separately, instead of being shared by every client and worker that uses the same `ExternalStorage` instance.
 
-### Deprecated
+- Core: TLS now uses AWS-LC and prefers `X25519MLKEM768` hybrid post-quantum key exchange, with classical fallback for compatibility. Building an SDK's native bridge from source requires a native C/C++ toolchain; prebuilt SDK packages do not require these build tools.
+- Core: The error logged when worker shutdown times out waiting for slots to be released now names the task queue and how many workflow, activity, and local activity slots were still held.
+- Core: New Core workflow compatibility flags become eligible for automatic adoption at their target Core release, normally the next minor release after introduction. Patch releases do not advance eligibility. New flags are recorded only when a workflow adopts the behavior they control. Build-time opt-ins still apply, and replay honors flags already recorded in history.
 
-- Undocumented imports through `@temporalio/*/lib/*` are deprecated. Where present, the wildcard remains
-  temporarily as a compatibility fallback. `@temporalio/common` explicitly supports
-  `@temporalio/common/encoding`, `@temporalio/common/protobufs`, `@temporalio/common/proto-utils`, and
-  `@temporalio/common/time`
+- **Experimental**: Workflow and Activity tasks that fail because of an external storage error now report the `EXTERNAL_STORAGE_FAILURE` task failure cause and are counted with `failure_reason="ExternalStorageError"`, instead of `WorkflowError` or `ActivityError`.
+- **Experimental**: An error thrown by an `ExternalStorage` `driverSelector` is now wrapped in the new `ExternalStorageDriverSelectorError`, so it is reported as an external storage failure.
+
+### :boom: Breaking Changes
+
+- The deprecated `@temporalio/ai-sdk` and `@temporalio/google-adk-agents` compatibility packages are no longer shipped with the TypeScript SDK. Replace them in your dependencies and imports with `@temporalio/vercel-ai-sdk` and `@temporalio/google-adk`, respectively, from [temporalio/ai-integrations](https://github.com/temporalio/ai-integrations/tree/main/typescript).
 
 ### Fixed
 
-- Workflow Stream subscriptions drain retained items through Queries after workflow closure, including subscriptions started after the run closes.
-- Update-with-Start gRPC errors now include the decoded operation error code and message in the
-  first line of the stack trace.
-- Corrected the protobufjs dependency declarations to prevent `historyFromJSON` failing with
-  `type must be a Type` when npm installs separate protobufjs copies alongside a dependency on an
-  older protobufjs major (#2514).
-- Corrected the Schedule `catchupWindow` documentation to state that omitted values use the Temporal
-  Server's configured default.
-- `JsonPayloadConverter` no longer produces a payload with undefined data for values that have no JSON
-  representation, such as functions, symbols, and objects whose `toJSON` returns `undefined`. The default
-  payload converter now throws a `ValueError` for these values, including symbols, which previously caused a
-  `TypeError` while building the error message.
-- The Workflow sandbox now exposes `atob` and `btoa`, allowing integrations such as `@temporalio/vercel-ai-sdk` to
-  process image and file tool results containing base64 data.
-- `@temporalio/create` now supports comments and trailing commas in `tsconfig.json` files when
-  creating projects.
-- `WorkflowExecutionAlreadyStartedError` now exposes the `runId` of the already-running Workflow Execution when the server provides it in the error details (#1838).
-- Workflow code that blocks the sandbox past its time limit now fails with the `[TMPRL1101]` deadlock diagnostic (#2426).
-- A workflow task that arrives while a Workflow waits on a Local Activity, such as a legacy query, now
-  waits until the current workflow task is reported. Previously it replaced that workflow task, which then
-  timed out on the server and could leave the Workflow stuck on a nondeterminism error (temporalio/sdk-rust#1640).
-- **Experimental**: A Standalone Activity started from a Nexus operation handler directly through
-  `ActivityClient`, rather than through `TemporalNexusClient.startActivity()`'s guarded call, now
-  inherits the handler's Nexus request ID and inbound links.
+- Core: Task polls now measure the 60-second grace for non-retryable errors from the first such error, not from the start of the poll. An error ending a long poll no longer stops the worker at once.
+- Core: A failed History fetch for an uncached legacy query no longer sends its token to the Workflow Task failure RPC, which the server rejects.
+- Core: Avoid an extra task poll when shutdown races with a task slot becoming available.
+- Core: Replayed Local Activity timeouts now report an Activity failure with the timeout as its cause, matching live execution.
+- Core: A cancellation request for an already terminated Child Workflow no longer fails the parent Workflow Task.
+- Core: Canceling an external Workflow Signal whose delivery has already failed no longer fails the sending Workflow Task.
+- Core: With `WorkflowErrorType::Nondeterminism` in `workflow_failure_errors`, a workflow that lang fails for nondeterminism during replay now fails once, with lang's failure, and the completion has only that `FailWorkflowExecution` command. Previously, the next event in history could replace that failure with a nondeterminism error from Core, or add a second terminal command after it, which the server refused, so the workflow task timed out and later attempts failed it without failing the workflow. A nondeterminism error that Core finds during replay no longer sends lang's commands of the replayed task, such as its `CompleteWorkflowExecution`, next to Core's fail command.
+- Core: When configured to fail workflows on nondeterminism, report the failure even if replay still needs more history pages.
+- Core: Calling into a worker after its shutdown has been finalized, such as completing or heartbeating an activity that finishes late, now returns an error instead of aborting the process.
+- Core: Workflow task heartbeats sent while a Local Activity runs now report the Workflow's versioning behavior instead of the worker's default. Previously, a Pinned Workflow on a worker defaulting to Auto-Upgrade could be moved to a new Worker Deployment Version and fail with a nondeterminism error.
+- Core: Cancelling a child workflow after it has continued-as-new now requests cancellation of the child's latest run rather than the original run, so the cancellation takes effect.
+
+- **Experimental**: Standalone Nexus operations started with `USE_EXISTING` now attach `completionCallbacks` to an already-running operation instead of silently dropping them.
+
+## [1.27.0] - 2026-11-25
+
+### Added
+
+- Core: Cloud API bindings support v0.27.0, including user group memberships, projects, project-scoped custom roles, and caller rate limit operations.
+- Core: Low-level Operator Service calls support namespace soft deletion, restoration, and restore progress queries.
+
+- Connection and native connection plugins can now wrap connecting with the experimental `connect` and `connectNative` hooks, which run in `Connection.connect` and `NativeConnection.connect` and may modify the options asynchronously before connecting.
+
+- Core: SDK bridges can opt in at build time to preserving workflow task boundaries during replay, for new workflows only. The mode is recorded on the first successful task completion and defaults to off. Core handles tasks with no activation jobs internally, without polling workflow routines; see [Disabling chunking](../../arch_docs/workflow_task_chunking.md#disabling-chunking).
+
+- **Experimental**: Added Nexus Handler Callbacks for standalone Nexus operations.
+
+- Added `TLSConfig.verificationServerNames` for `Connection` and `NativeConnection` to accept a server certificate that is valid for any one of several names, for targets whose servers present different certificate names (for example, regional servers behind one global address). Requires `serverRootCACertificate`.
+
+- New experimental `@temporalio/aws-secrets-manager` package: an `@temporalio/envconfig` extension that loads the client API key and mTLS material from AWS Secrets Manager secret IDs.
+- `@temporalio/lambda-worker` now loads Temporal client credentials from AWS Secrets Manager when secret IDs are configured with `TEMPORAL_EXT_AWS_SECRETS_MANAGER_*` env vars or in the TOML config.
 
 ### Changed
 
-- **Experimental**: `createEventGroup(...)` now takes the Event Group's ID as its first and only required argument; user-provided ID is used verbatim and should not contain sensitive information. The label is now optional and passed as a property on the second, object argument; it is a codec-encoded Payload. The user-facing type is now `EventGroup` (previously `EventGroupMarker`). Direct Event Group attachment is now supported on more APIs.
+- Core: Workflow task completions and failures set `resource_id` to `workflow:<workflow_id>`, on every page of a paginated completion. Activity task completions, failures, cancellations, and heartbeats set it to `workflow:<workflow_id>`, or `activity:<activity_id>` for a standalone activity. Worker heartbeats set it to `worker:<worker_grouping_key>`, the grouping key each heartbeat already reports in its host info. Proxies can identify the workflow, activity, or worker without decoding task tokens or heartbeat contents.
+
+- **Experimental**: `signalWithStartWorkflow` now defaults an omitted task queue to the caller's task queue.
+
+- Nexus handlers now pass the handler operation's serialization context to payload codecs and converters when decoding payloads nested in System Nexus requests, instead of no context.
+
+### :boom: Breaking Changes
+
+- Bun versions older than 1.4.0 are no longer supported.
+
+- **Experimental**: Remove the generic `WorkflowOutboundCallsInterceptor.startSystemNexusOperation` hook. System Nexus operations use only their operation-specific interceptor chain before scheduling.
+
+- The final planned release of `@temporalio/google-adk-agents` forwards to `@temporalio/google-adk` 1.x and raises the minimum Node.js version to 22.17.0.
+
+### Fixed
+
+- Core: Nexus operations cancelled or timed out before starting retain their cancellation or timeout failure type even when the corresponding history event omits its failure.
+- Core: A Nexus operation cancelled with the `ABANDON` cancellation type that later completes, fails, or times out no longer fails workflow tasks with a nondeterminism error.
+- Core: Cancelling a Nexus operation with `ABANDON` or `TRY_CANCEL` before it starts now resolves it with a failed `ResolveNexusOperationStart` carrying a cancelled failure, instead of a `ResolveNexusOperation`. Core no longer sends a second resolution when the server later records the operation's start or outcome, which lang SDKs rejected as an unknown sequence number.
+- Core: With `WAIT_CANCELLATION_REQUESTED`, an operation whose cancel request fails is no longer resolved a second time when it later finishes.
+- Core: Workflows no longer get stuck failing workflow tasks when an activity cancelled with the `ABANDON` cancellation type later fails or times out. Those late outcomes are now ignored, as late completions of abandoned activities already were.
+- Core: Draining a metrics buffer after it has overflowed no longer panics with "You must initialize the reference before using it" (Python: `MetricBuffer.retrieve_updates`). Core already drops an instrument or attribute set when the buffer cannot accept its creation, and now also drops later recordings that depend on that dropped creation, so the next drain keeps working.
+- Core: Slot gauges now reflect the current number of used and available slots after concurrent worker updates.
+
+- Apply `maxConcurrentWorkflowTaskPolls`, `maxConcurrentActivityTaskPolls` and `maxConcurrentNexusTaskPolls`: each was accepted but ignored, so the worker polled with `min(10, maxConcurrent*Executions)` pollers whatever value was set.
+
+- Core: Core and lang SDK flags sent with a workflow task completion that the server discards, such as an update rejected on the first task of a workflow started with a start delay, are no longer treated as recorded. Core keeps sending them with later completions until history records them. On a cached run, live and query activations still list lang flags that lang already reported in `available_internal_flags`, even before history records them, while activations that replay history list only the lang flags history has recorded, as a fresh replay would. Previously, a later `patched` call could fail replay with a nondeterminism error, and lang flags used afterward could be missing from history so that replay selected different flag-dependent behavior.
+- Core: Downloading an ephemeral dev or test server binary retries a transfer that breaks while the archive streams in, such as a reset connection, instead of failing the server start.
+- Core: A workflow whose first workflow task completion only rejects updates, such as an update rejected during a start delay, is now evicted from the cache afterward (reason `UNSPECIFIED`), because the server may discard that completion without recording it. Previously the cached workflow kept state from initialization that history never recorded, so it could fail a later task with a nondeterminism error when another worker had handled the first recorded task.
+- Core: A local activity that finishes while the SDK answers a query attached to a workflow task now records its result on the task that delivers it. This prevents replay nondeterminism when a signal or other event arrives before that task. Command-free task coalescing remains subject to [#1737](https://github.com/temporalio/sdk-rust/issues/1737).
+
+- Native connections now support the Operator Service RPCs for soft-deleting namespaces, restoring namespaces, and describing namespace restores.
+
+## [1.26.0] - 2026-11-16
+
+### Added
+
+- **Experimental**: `StorageDriverStoreContext` and `StorageDriverSelectContext` now have an optional `namespace` field holding the namespace of the client or worker performing the operation.
+
+- **Experimental**: Added Nexus completion notification bindings in `@temporalio/nexus/notifications`.
+
+- Add `LocalActivityOptions.includeArgumentsInMarker` to optionally record serialized local Activity arguments in Workflow history. Defaults to `false`.
+
+- Add opt-in `WorkerOptions.codecHeaders` to decode incoming Workflow and Activity headers and encode headers emitted by Workflows, including tracing headers. User-provided Payload headers supplied through client APIs are not automatically encoded.
+- Both OpenTelemetry plugins can opt into encoding their own client tracing headers with `encodeClientHeaders: true`, using the configured client codecs without encoding other user-supplied headers.
+
+- Workers that don't configure poller behavior now auto-enroll in poller autoscaling when the server enables it (`frontend.pollerAutoscalingAutoEnroll`); otherwise they keep using a fixed 5-poller maximum.
+
+- `@temporalio/envconfig` adds experimental client config extensions: `loadClientConnectConfig` accepts `extensions` that read their own config from `profile.<profile>.ext.<name>` TOML tables (never rejected by strict mode) and env vars, and contribute plugins to `connectionOptions.plugins`.
+
+- **Experimental**: `@temporalio/core-bridge` can be built from source with `--fips` or `TEMPORALIO_FIPS=1` to use FIPS-approved TLS algorithms from AWS-LC's FIPS module. See the package README.
+
+- Nexus operation handlers now propagate their `NexusSerializationContext` to the Workflows and standalone Activities they start, which encode their results and failures (and a standalone Activity's heartbeat details) with it because these are returned to the Nexus caller. Clients decode them with the context the server returns, including handles obtained by ID and standalone Nexus operation handles. Requires a server that propagates the context.
+- Added `ActivityInfo.nexusSerializationContext`. To complete a Nexus-started standalone Activity asynchronously, pass it as the `serializationContext` option of the task-token `complete`, `fail`, `reportCancellation` and `heartbeat` calls.
+
+- Worker plugins can report a version in worker heartbeats, with the new optional `version` property on `WorkerPlugin` or the `version` option of `SimplePlugin`.
+
+- Added `NativeConnectionOptions.keepAlive` to configure the HTTP/2 keepalive interval and response timeout, or disable keepalive with `false`. Defaults remain a 30-second interval and a 15-second timeout.
+
+- Core: A local activity's `ActivityTask.Start` has `workflow_task` (field 21), with the started event id, attempt and start time of the workflow task in which Core dispatched it. `workflow_task` also has `previous_started_event_id`, `previous_attempt` and `previous_started_time`, which name the run's last completed workflow task, and `failed_tasks`, the started event ids of the run's last 100 failed or timed out workflow tasks. Retries that Core runs locally keep the value. Core leaves it unset for other activities.
+- Core: Client environment config profiles include the raw TOML tables under `profile.<name>.ext`, keyed by extension name, for SDK envconfig extensions. Strict mode accepts any content under `ext`. The C bridge's profile JSON includes them as an `ext` object, with TOML datetimes as strings.
+
+- Added support for an optional synchronous `flush()` hook on worker runtime loggers through the public `FlushableLogger` interface. The SDK flushes these loggers without closing them and isolates synchronous logger failures, with a stderr fallback for WARN/ERROR messages and flush-failure diagnostics.
+
+- `@temporalio/testing` adds `DevServerConfig.startupTimeout` and `TimeSkippingServerConfig.startupTimeout`
+-   to configure how long to wait for dev and time-skipping test servers to become ready.
+
+- Nexus operation handlers now propagate their `NexusSerializationContext` to the Workflow Updates they send, which encode their result, failure and rejection with it. Update handles decode them with the context the server returns. Requires a server that propagates the context.
+
+### Changed
+
+- Workers that set no poller options and aren't auto-enrolled now default to a 5-poller maximum instead of `min(10, maxConcurrent*Executions)`, matching the other SDKs.
+
+- **Experimental**: The S3 and GCS storage drivers now key payloads stored without a target under `v0/ns/{namespace}/d/sha256/...`, using the namespace of the storing client or worker (or the string `"null"` when it is unknown). Previously these payloads used `v0/d/sha256/...`.
+
+- `@temporalio/worker` now loads the Workflow bundler, including webpack, only when Workflow code is first bundled. Workers using a prebuilt `workflowBundle` no longer load the bundler on import (#1718).
+
+- Core: Poller pools now report their poller target to the server on each poll and in the worker heartbeat: the current target for autoscaling pools, the configured maximum for fixed-size pools. (We'll use this count on the server side for now for load balancing pollers between workers, and for creating a per-worker poller count metric.)
+
+- Document TypeScript 5.7 as the minimum supported consumer compiler
+
+### :boom: Breaking Changes
+
+- `Runtime.logger` and `Runtime.options.logger` now return an SDK wrapper around the logger passed to `Runtime.install()` rather than that logger itself. The SDK no longer calls a `close()` method on runtime loggers at shutdown, and `isFlushableLogger()` is no longer exported from `@temporalio/worker/lib/logger`.
+
+- Core: Core now rejects activation responses with a nondeterminism error if the activation contained only updates and the response rejects every update but also includes another workflow command. SDKs must return only update rejections when all validators reject an update-only activation.
+
+- **Experimental**: A Temporal operation handler can now send only one signal per invocation through `TemporalNexusClient.signalWithStartWorkflow` and `TemporalNexusClient.getWorkflowHandle().signal`; a second one throws a `BAD_REQUEST` handler error unless the first failed. Use `TemporalNexusClient.client` for additional signals, which are not deduplicated.
+
+- `@temporalio/nyc-test-coverage` now declares `ts-loader` as an optional peer dependency instead of installing it automatically. Coverage users running tests with ts-node must install a version of `ts-loader` compatible with their Node.js and TypeScript versions.
+
+- `MockActivityEnvironment.run` now accepts one generic type parameter for the Activity function instead of three; callers supplying explicit type arguments must update their calls.
+
+### Fixed
+
+- `defaultGrpcRetryOptions` now respects a custom `maxIntervalMs` callback instead of always using the default 5-second maximum backoff interval.
+
+- Fix `OpenTelemetryPlugin` (`@temporalio/interceptors-opentelemetry-v2`) dropping OpenTelemetry baggage across the client-to-Workflow and Workflow-to-Activity boundaries: the Workflow sandbox's propagator was hardcoded to trace-context-only, silently discarding the `baggage` header the client already sent. Trace ID and span parenting were unaffected.
+
+- Make native `Temporal.Now` date/time methods use deterministic Workflow time and reject unsupported clock methods.
+
+- **Experimental**: Signals sent through `TemporalNexusClient.signalWithStartWorkflow` and `TemporalNexusClient.getWorkflowHandle().signal` in a Temporal operation handler now reuse the operation's request ID, so a retried Nexus task no longer delivers the same signal twice.
+
+- Loading a Workflow bundle no longer makes `source-map-support` retain the bundle's source map in the main thread's heap, which raised memory use and slowed `Worker.create()` when `source-map-support/register` was loaded.
+
+- Cancel the Activity when storing heartbeat details in external storage fails, allowing it to report the failure instead of hanging.
+
+- `@temporalio/envconfig` now converts every underscore in gRPC metadata keys to a hyphen, so keys such as `TEMPORAL_GRPC_META_X_MY_HEADER` map to `x-my-header` instead of `x-my_header`.
+
+- Core: Preserve queued queries across workflow eviction so requests for the same run are answered instead of silently dropped.
+- Core: Rejection-only update tasks no longer dispatch local activities resumed from replay before validation, allowing those tasks to remain unrecorded in workflow history.
+- Core: Preparing a legacy query now remains in replay mode, preventing unrecorded local activity attempts that could execute twice or leave the workflow stuck.
+
+- Fix Workflow Streams incorrectly treating application objects with empty `metadata` as prebuilt payloads.
+
+- Workflow stack traces no longer percent-encode source paths that contain spaces or non-ASCII characters. `source-map` 0.7.5 and later encode the paths they return, so the Worker now escapes `%` in source names and decodes what comes back.
+
+- Core: A workflow task failure reported with the cause `WORKFLOW_TASK_FAILED_CAUSE_EXTERNAL_STORAGE_FAILURE` is now counted on `workflow_task_execution_failed` with `failure_reason="ExternalStorageError"`, matching activity failures with the storage cause. It was previously counted as `WorkflowError`.
+- Core: Ephemeral dev and test servers now complete the automatic port reservation handshake on Linux and macOS before starting, preventing intermittent address-in-use errors during TCP teardown.
+- Core: Downloading an ephemeral dev or test server binary now retries transient HTTP failures, such as a `503` returned while a release is rolling out, with backoff instead of failing on the first attempt.
+- Core: Resource-based worker tuners now read CPU usage and quotas from standard cgroup v1 mounts. Workers on cgroup v1 systems no longer fall back to host CPU usage and admit work based on understated container load.
+
+- Preserve the primary error that terminated `Worker.run()` when shutdown finalization fails, logging the cleanup error instead of masking the root cause with `IllegalStateError`.
+
+- `@temporalio/core-bridge` now loads its prebuilt native module through a literal path for each supported platform, so bundlers that embed native modules (such as `bun build --compile`) include it, and a compiled worker no longer fails at startup with `PrebuildError: No prebuilt module found at /$bunfs/...`.
+
+- Preserve and append Activity and Nexus client interceptors when SimplePlugin merges client or worker client configuration.
+
+- Fix a regression introduced in 1.24.0 where Workflow payload codecs received empty protobuf defaults instead of `undefined` for absent payload data, while preserving explicitly empty byte arrays.
+
+- Fix return type inference for `MockActivityEnvironment.run`.
+
+### Security
+
+- Bump `rustls` in the core bridge to 0.23.46 to address [GHSA-2mjx-qc3c-rqvc](https://github.com/advisories/GHSA-2mjx-qc3c-rqvc), [GHSA-c8m5-c952-6cm4](https://github.com/advisories/GHSA-c8m5-c952-6cm4), [GHSA-h2v8-394m-p7vv](https://github.com/advisories/GHSA-h2v8-394m-p7vv), and [GHSA-w44r-93j7-qv28](https://github.com/advisories/GHSA-w44r-93j7-qv28).
+
+## [1.25.0] - 2026-10-27
+
+### Added
+
+- Nexus links of type `Link.Callback` are converted to and from their Nexus wire form, so they are carried through Nexus requests and responses instead of being dropped.
+- `@temporalio/interceptors-opentelemetry` and `@temporalio/interceptors-opentelemetry-v2` now expose Workflow-only `/workflow` entrypoints. Existing root exports and `lib/*` imports remain available.
+- **Experimental**: External storage failures now surface as dedicated error types exported from `@temporalio/common`: `ExternalStorageDriverError`, `ExternalStorageUnregisteredDriverError`, and `ExternalStorageReferenceError`, all extending the new `ExternalStorageError` base type.
+- **Experimental**: `WorkflowClient.getHandle`, `ActivityClient.getHandleWithOptions`, and `NexusClient.getHandle` can infer detached handle result types and read output `TypeInfo` from supplied Workflow, Activity, and Nexus Operation definitions. Explicit output `TypeInfo` is checked against the declared handle result type.
+- **Experimental**: `ExternalStorage` now accepts cooperative concurrency limits: `maxDriverOperations` caps operations across its registered drivers, and `maxOperationsPerMessage` caps operations per top-level input or output. Drivers must acquire permits through `context.limiter`; the bundled S3 and GCS drivers use it.
+- **Experimental**: `ChildWorkflowOptions.versioningOverride` can pin, auto-upgrade, or one-time route a Child Workflow independently of its parent. One-time routing is also available for client-started Workflows through `{ oneTimeTo: WorkerDeploymentVersion }`. Both require Temporal Server 1.32.0 or later. Invalid child overrides reject with `InvalidVersioningOverrideError`.
+- **Experimental**: Added `list` and `fetchHistory` interception to `WorkflowClientInterceptor`. `list` interception spans one lazy iterable consumption across pagination and early termination.
+- **Experimental**: `NexusSerializationContext` is now passed to payload converters, payload codecs, and failure converters for Nexus operation payloads, identifying the operation's endpoint, service, and operation name. Callers use it for inputs, summaries, results, and failures; handlers use it for inputs, synchronous results, and failures. A standalone handle obtained from `NexusClient.getHandle` has none of that information and therefore decodes without Nexus context, so contextual encodings must be self-describing and decoders must keep accepting payloads encoded without context. `GetNexusOperationResultInput` now carries the operation's `endpoint`, `service`, and `operation` when known.
+- The Workflow sandbox now exposes `URLPattern`, both as a global and from the `url` module, when the Worker runs on Node.js 23.8 or later. On older Node.js versions, `URLPattern` remains undefined inside Workflows.
+- **Experimental**: Nexus workers decode Temporal System Nexus inputs sent by the server with the System Nexus converter.
+- `SearchAttributeKey` is now exported from the `@temporalio/common` package root.
+- **Experimental**: Added opt-in payload caching for External Storage. Pass a `PayloadCache`, such as `InMemoryPayloadCache`, as the `payloadCache` option of a Client or Worker to cache External Storage payloads.
+- **Experimental**: Workflows can signal another Workflow and start it when absent with `signalWithStartWorkflow`.
+- **Experimental**: Workflow outbound interceptors can intercept Temporal System Nexus calls generically with `startSystemNexusOperation` or specifically with `signalWithStartWorkflow`.
+- The Workflow sandbox now exposes `atob` and `btoa`.
+
+### Changed
+
+- **Experimental**: `createEventGroup(...)` now takes the Event Group's ID as its first and only required argument; user-provided IDs are used verbatim and should not contain sensitive information. The optional label is a codec-encoded Payload on the second argument, the type is now `EventGroup` (previously `EventGroupMarker`), and direct Event Group attachment is supported on more APIs.
+- `RetryPolicy.maximumAttempts` accepts `0` as another way to specify unlimited attempts, alongside `Infinity`.
+- Updated `unionfs` from 4.5.1 to 4.6.0, `@grpc/grpc-js` from 1.12.4 to 1.12.7, `smol-toml` from 1.6.1 to 1.7.1, and `tar` from 7.5.11 to 7.5.21.
+- Updated `ms`, adding month units and fixing duration type declarations under modern Node.js module resolution.
+- `@temporalio/create` checks for updates in the background and displays cached notifications on subsequent interactive runs.
+- AI integrations are now maintained and released independently in [temporalio/ai-integrations](https://github.com/temporalio/ai-integrations/tree/main/typescript). `@temporalio/ai-sdk` and `@temporalio/google-adk-agents` remain as compatibility wrappers forwarding their public entrypoints to `@temporalio/vercel-ai-sdk` and `@temporalio/google-adk`. Existing import paths can be retained; new applications should use the standalone names. `@temporalio/langsmith`, `@temporalio/openai-agents`, and `@temporalio/strands-agents` retain their package names. The integrations' implementations, tests, and API documentation are no longer built in this repository; the two wrappers have separate forwarding tests.
+- Workers now refuse to load and execute Workflow bundles produced with a different SDK version. This unsupported practice previously resulted in subtle, hard-to-diagnose issues.
+
+### Deprecated
+
+- Undocumented imports through `@temporalio/*/lib/*` are deprecated. Where present, the wildcard remains temporarily as a compatibility fallback. `@temporalio/common` explicitly supports `@temporalio/common/encoding`, `@temporalio/common/protobufs`, `@temporalio/common/proto-utils`, and `@temporalio/common/time`
+
+### :boom: Breaking Changes
+
+- **Experimental**: Nexus Workflow Updates now require `waitForStage` to be explicitly set to `ACCEPTED`.
+- The `@temporalio/google-adk-agents` compatibility wrapper now requires Node.js 22.12.0 or later and Google ADK 2.0, matching `@temporalio/google-adk`. The wrapper preserves import paths, but the ADK upgrade and renamed workflow random stream still require draining affected in-flight Workflows or using separate task queues for the cutover.
+- Undocumented package subpaths that are not covered by a package's explicit export map no longer resolve.
+- SDK and contrib packages now declare `protobufjs` (`^8.7.1`) and `long` (`^5.3.2`) as peer dependencies rather than relying on separately installed copies. Package managers that do not automatically install peers require applications to add these dependencies explicitly. `@temporalio/proto` retains its regular runtime dependencies.
+
+### Fixed
+
+- Workflow code that blocks the sandbox past its time limit now fails with the `[TMPRL1101]` deadlock diagnostic (#2426).
+- Corrected the Schedule `catchupWindow` documentation to state that omitted values use the Temporal Server's configured default.
+- **Experimental**: A Standalone Activity started from a Nexus operation handler directly through `ActivityClient`, rather than through `TemporalNexusClient.startActivity()`'s guarded call, now inherits the handler's Nexus request ID and inbound links.
+- A workflow task that arrives while a Workflow waits on a Local Activity, such as a legacy query, now waits until the current workflow task is reported. Previously it replaced that workflow task, which then timed out on the server and could leave the Workflow stuck on a nondeterminism error (temporalio/sdk-rust#1640).
+- `WorkflowExecutionAlreadyStartedError` now exposes the `runId` of the already-running Workflow Execution when the server provides it in the error details (#1838).
+- Corrected the protobufjs dependency declarations to prevent `historyFromJSON` failing with `type must be a Type` when npm installs separate protobufjs copies alongside a dependency on an older protobufjs major (#2514).
+- Fixed a race where finishing a Worker could shut down the shared Runtime while another Worker or replay was being prepared, causing replay creation to fail with a native handle type error.
+- Core: Replay now preserves which local activity results were delivered together for newly recorded histories. This prevents local activity scheduling which was conditional on local activity resolution order from assigning recorded results to different handles. Older markers keep their existing behavior.
+- Core: Workflow poll balancing now lets non-sticky pollers use capacity after sticky pollers reach their configured or autoscaled polling limit.
+- Core: Every path that fails a workflow task now only reports the failure to server on the task's first attempt, and later attempts are left to time out. Previously `PayloadsTooLarge` failures and history fetch failures were re-reported on every attempt.
+- Core: The `workflow_task_execution_failed` metric is now recorded for every failed workflow task attempt, including attempts whose failure was not sent to the server.
+- Core: Worker shutdown now drains activity completions that are still flushing their result to the server before finishing.
+- Workflow conditions are no longer evaluated in a workflow task that only delivers updates and rejects all of them.
+- `JsonPayloadConverter` no longer produces a payload with undefined data for values with no JSON representation, such as functions, symbols, and objects whose `toJSON` returns `undefined`. The default payload converter now throws a `ValueError` for these values, including symbols, which previously caused a `TypeError` while building the error message.
+- Update-with-Start gRPC errors now include the decoded operation error code and message in the first line of the stack trace.
+- `@temporalio/create` now supports comments and trailing commas in `tsconfig.json` files when creating projects.
+- Fixed Worker crashes when running with `node --watch` by ignoring unrecognized messages from Workflow Worker threads.
+
+### Security
+
+- Updated `rustls-webpki` to 0.103.16 ([RUSTSEC-2026-0382](https://rustsec.org/advisories/RUSTSEC-2026-0382)).
 
 ## [1.24.0] - 2026-09-14
 

@@ -1,0 +1,1 @@
+`TemporalOperationHandler` start handlers can return the output directly to complete a Nexus Operation synchronously. Wrapping results in `TemporalOperationResult` still works for both synchronous and asynchronous results.

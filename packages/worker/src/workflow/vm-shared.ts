@@ -18,7 +18,8 @@ import { UnhandledRejectionError } from '../errors';
 import type { Workflow } from './interface';
 import type { WorkflowBundleWithSourceMapAndFilename } from './workflow-worker-thread/input';
 
-import { isBunPre1_4 } from './bun';
+const unformattedStackTraceSymbol = Symbol('__temporal_unformatted_stack_trace');
+type UnformattedStackTraceError = Error & { [unformattedStackTraceSymbol]?: true };
 
 // Best effort to catch unhandled rejections from workflow code.
 // We crash the thread if we cannot find the culprit.
@@ -197,11 +198,18 @@ export class GlobalHandlers {
   bundleFilenameToSourceMapConsumer = new Map<string, SourceMapConsumer>();
   origPrepareStackTrace = Error.prepareStackTrace;
   private stopPromiseHook = () => {};
+  private readonly outerError = Error;
   promiseHookInstalled = false;
   installed = false;
 
   async addWorkflowBundle(workflowBundle: WorkflowBundleWithSourceMapAndFilename): Promise<void> {
-    const sourceMapConsumer = await new SourceMapConsumer(workflowBundle.sourceMap);
+    const { sourceMap } = workflowBundle;
+    // source-map >= 0.7.5 percent-encodes the source paths it returns. Escaping `%` first makes
+    // `decodeURIComponent` an exact inverse, so a path is reported as written on every version.
+    const sourceMapConsumer = await new SourceMapConsumer({
+      ...sourceMap,
+      sources: sourceMap.sources.map((source) => source.replaceAll('%', '%25')),
+    });
     this.bundleFilenameToSourceMapConsumer.set(workflowBundle.filename, sourceMapConsumer);
   }
 
@@ -233,55 +241,57 @@ export class GlobalHandlers {
   }
 
   private overridePrepareStackTrace(): void {
-    const OuterError = Error;
-    // Augment the vm-global Error stack trace prepare function
-    // NOTE: this means that multiple instances of this class in the same VM
-    // will override each other.
-    // This should be a non-issue in most cases since we typically construct a single instance of
-    // this class per Worker thread.
-    // See: https://v8.dev/docs/stack-trace-api#customizing-stack-traces
+    // V8 permits arbitrary return values here; only our marked captures receive raw call sites.
+    // See https://v8.dev/docs/stack-trace-api#customizing-stack-traces.
     Error.prepareStackTrace = (err, stackTraces) => {
-      const inWorkflowContext = OuterError !== err.constructor;
-      if (this.origPrepareStackTrace && !inWorkflowContext) {
+      if ((err as UnformattedStackTraceError)[unformattedStackTraceSymbol]) {
+        return stackTraces as unknown as string;
+      }
+      if (this.origPrepareStackTrace && err instanceof this.outerError) {
         return this.origPrepareStackTrace(err, stackTraces);
       }
-      // Set the currentStackTrace so it can be used in the promise `init` hook below
-      this.currentStackTrace = [];
-      const converted = stackTraces.map((callsite) => {
-        const line = callsite.getLineNumber();
-        const column = callsite.getColumnNumber();
-        const filename = callsite.getFileName();
-        const sourceMapConsumer = filename && this.bundleFilenameToSourceMapConsumer.get(filename);
-        if (sourceMapConsumer && line && column) {
-          const pos = sourceMapConsumer.originalPositionFor({ line, column });
-
-          const name = pos.name || formatCallsiteName(callsite);
-          this.currentStackTrace?.push({
-            file_path: pos.source ?? undefined,
-            function_name: name ?? undefined,
-            line: pos.line ?? undefined,
-            column: pos.column ?? undefined,
-            internal_code: false,
-          });
-
-          return name
-            ? `    at ${name} (${pos.source}:${pos.line}:${pos.column})`
-            : `    at ${pos.source}:${pos.line}:${pos.column}`;
-        } else {
-          const name = formatCallsiteName(callsite);
-
-          this.currentStackTrace?.push({
-            file_path: filename ?? undefined,
-            function_name: name ?? undefined,
-            line: line ?? undefined,
-            column: column ?? undefined,
-            internal_code: false,
-          });
-          return `    at ${callsite}`;
-        }
-      });
-      return `${err}\n${converted.join('\n')}`;
+      return this.formatStackTrace(err, stackTraces);
     };
+  }
+
+  private formatStackTrace(err: Error, stackTraces: NodeJS.CallSite[]): string {
+    // Collect structured locations alongside the formatted stack for promise diagnostics.
+    this.currentStackTrace = [];
+    const converted = stackTraces.map((callsite) => {
+      const line = callsite.getLineNumber();
+      const column = callsite.getColumnNumber();
+      const filename = callsite.getFileName();
+      const sourceMapConsumer = filename && this.bundleFilenameToSourceMapConsumer.get(filename);
+      if (sourceMapConsumer && line && column) {
+        const pos = sourceMapConsumer.originalPositionFor({ line, column });
+        const source = pos.source === null ? null : decodeURIComponent(pos.source);
+
+        const name = pos.name || formatCallsiteName(callsite);
+        this.currentStackTrace?.push({
+          file_path: source ?? undefined,
+          function_name: name ?? undefined,
+          line: pos.line ?? undefined,
+          column: pos.column ?? undefined,
+          internal_code: false,
+        });
+
+        return name
+          ? `    at ${name} (${source}:${pos.line}:${pos.column})`
+          : `    at ${source}:${pos.line}:${pos.column}`;
+      } else {
+        const name = formatCallsiteName(callsite);
+
+        this.currentStackTrace?.push({
+          file_path: filename ?? undefined,
+          function_name: name ?? undefined,
+          line: line ?? undefined,
+          column: column ?? undefined,
+          internal_code: false,
+        });
+        return `    at ${callsite}`;
+      }
+    });
+    return `${err}\n${converted.join('\n')}`;
   }
 
   private setPromiseHook(): void {
@@ -298,37 +308,56 @@ export class GlobalHandlers {
           const store = activator.promiseStackStore;
           // TODO: hide this somehow: defineProperty + symbol
           (promise as any).runId = activator.info.runId;
-          // Reset currentStackTrace just in case (it will be set in `prepareStackTrace` above)
-          this.currentStackTrace = undefined;
           const fn = promise.constructor.constructor;
-          const ErrorCtor = fn('return globalThis.Error')();
-
-          // To see the full stack replace with commented line
-          // const formatted = new ErrorCtor().stack?.replace(/^Error\n\s*at [^\n]+\n(\s*at initAll \(node:internal\/promise_hooks:\d+:\d+\)\n)?/, '')!;
-          const formatted = cutoffStackTrace(
-            new ErrorCtor().stack?.replace(
-              /^Error\n\s*at [^\n]+\n(\s*at initAll \(node:internal\/promise_hooks:\d+:\d+\)\n)?/,
-              ''
-            )
-          );
-          if (this.currentStackTrace === undefined) {
-            return;
-          }
-          const structured = this.currentStackTrace as StackTraceFileLocation[];
-          cutoffStructuredStackTrace(structured);
-          let stackTrace = { formatted, structured };
-
+          const errorLookup = fn('return globalThis.Error') as () => ErrorConstructor;
+          const captured = new (errorLookup())() as UnformattedStackTraceError;
+          captured[unformattedStackTraceSymbol] = true;
+          const raw = captured.stack as unknown as NodeJS.CallSite[];
+          if (!Array.isArray(raw)) return;
+          let resolved: { formatted: string; structured: StackTraceFileLocation[] } | undefined;
+          const resolve = () => {
+            if (!resolved) {
+              const formatted = cutoffStackTrace(
+                this.formatStackTrace(captured, raw).replace(
+                  /^Error\n\s*at [^\n]+\n(\s*at initAll \(node:internal\/promise_hooks:\d+:\d+\)\n)?/,
+                  ''
+                )
+              );
+              const structured = this.currentStackTrace ?? [];
+              cutoffStructuredStackTrace(structured);
+              resolved = { formatted, structured };
+            }
+            return resolved;
+          };
+          let stackTrace = {
+            get formatted() {
+              return resolve().formatted;
+            },
+            get structured() {
+              return resolve().structured;
+            },
+          };
+          let frameIndex = 1;
+          if (
+            raw[frameIndex]?.getFunctionName() === 'initAll' &&
+            raw[frameIndex]?.getFileName() === 'node:internal/promise_hooks'
+          )
+            frameIndex++;
+          const first = raw[frameIndex];
+          const second = raw[frameIndex + 1];
+          const isAggregation = (callsite: NodeJS.CallSite | undefined) =>
+            callsite?.getFileName() === null &&
+            /^(Function|Promise)\.(race|all|allSettled|any)$/.test(formatCallsiteName(callsite) ?? '');
           if (
             currentAggregation &&
-            /^\s+at\sPromise\.then \(<anonymous>\)\n\s+at (Function|Promise)\.(race|all|allSettled|any) \(<anonymous>\)\n/.test(
-              formatted
-            )
+            first?.getFileName() === null &&
+            formatCallsiteName(first) === 'Promise.then' &&
+            isAggregation(second)
           ) {
             // Skip internal promises created by the aggregator and link directly.
             promise = currentAggregation;
-
-            stackTrace = store.promiseToStack.get(currentAggregation)!; // Must exist
-          } else if (/^\s+at (Function|Promise)\.(race|all|allSettled|any) \(<anonymous>\)\n/.test(formatted)) {
+            stackTrace = store.promiseToStack.get(currentAggregation) ?? stackTrace;
+          } else if (isAggregation(first)) {
             currentAggregation = promise;
           } else {
             currentAggregation = undefined;
@@ -391,10 +420,6 @@ export abstract class BaseVMWorkflow implements Workflow {
 
   /**
    * Send request to the Workflow runtime's worker-interface
-   *
-   * In Bun versions before 1.4.0, `microtaskMode: afterEvaluate` is not supported. On those versions, immediately
-   * schedule a task after each call into the `workflowModule` so that microtasks from a specific workflow execute
-   * while the VM is still set up for that workflow.
    */
   public async activate(
     activation: coresdk.workflow_activation.IWorkflowActivation
@@ -416,6 +441,8 @@ export abstract class BaseVMWorkflow implements Workflow {
       if (activation.timestamp == null)
         throw new TypeError('Expected activation.timestamp to be set for non-query activation');
       this.activator.now = tsToMs(activation.timestamp);
+      // Updates can only change state once accepted, which is recorded when that happens
+      this.activator.checkConditions = activation.jobs.some(({ doUpdate }) => doUpdate == null);
       this.activator.mutateWorkflowInfo((info) => ({
         ...info,
         historyLength: activation.historyLength as number,
@@ -441,7 +468,6 @@ export abstract class BaseVMWorkflow implements Workflow {
       const initWorkflowJob = activation.jobs.find((job) => job.initializeWorkflow != null)?.initializeWorkflow;
       if (initWorkflowJob) {
         this.workflowModule.initialize(initWorkflowJob);
-        if (isBunPre1_4) await new Promise(setImmediate);
       }
 
       const hasSignals = activation.jobs.some(({ signalWorkflow }) => signalWorkflow != null);
@@ -463,11 +489,7 @@ export abstract class BaseVMWorkflow implements Workflow {
         this.workflowModule.activate(
           coresdk.workflow_activation.WorkflowActivation.fromObject({ ...activation, jobs: rest })
         );
-        if (isBunPre1_4) {
-          await this.tryUnblockConditionsAndMicrotasksWithManualFlush();
-        } else {
-          this.tryUnblockConditionsAndMicrotasks();
-        }
+        this.tryUnblockConditionsAndMicrotasks();
       } else {
         const [signals, nonSignals] = partition(
           nonPatches,
@@ -483,15 +505,10 @@ export abstract class BaseVMWorkflow implements Workflow {
             coresdk.workflow_activation.WorkflowActivation.fromObject({ ...activation, jobs }),
             batchIndex++
           );
-          if (isBunPre1_4) {
-            await this.tryUnblockConditionsAndMicrotasksWithManualFlush();
-          } else {
-            this.tryUnblockConditionsAndMicrotasks();
-          }
+          this.tryUnblockConditionsAndMicrotasks();
         }
       }
 
-      if (isBunPre1_4) await new Promise(setImmediate);
       const completion = this.workflowModule.concludeActivation();
 
       // Give unhandledRejection handler a chance to be triggered.
@@ -524,9 +541,7 @@ export abstract class BaseVMWorkflow implements Workflow {
       },
     }));
     this.workflowModule.activate(activation);
-    if (isBunPre1_4) await new Promise(setImmediate);
     const completion = this.workflowModule.concludeActivation();
-    if (isBunPre1_4) await new Promise(setImmediate);
     return completion;
   }
 
@@ -553,20 +568,6 @@ export abstract class BaseVMWorkflow implements Workflow {
    */
   protected tryUnblockConditionsAndMicrotasks(): void {
     for (;;) {
-      const numUnblocked = this.workflowModule.tryUnblockConditions();
-      if (numUnblocked === 0) break;
-    }
-  }
-
-  /**
-   * Same as `tryUnblockConditionsAndMicrotasks`, but not relying on `microtaskMode: afterEvaluate`.
-   *
-   * Instead of relying on microtasks being flushed by `microtaskMode`, await a `Promise` to give a chance for
-   * the microtasks to settle.
-   */
-  protected async tryUnblockConditionsAndMicrotasksWithManualFlush(): Promise<void> {
-    for (;;) {
-      await new Promise(setImmediate);
       const numUnblocked = this.workflowModule.tryUnblockConditions();
       if (numUnblocked === 0) break;
     }

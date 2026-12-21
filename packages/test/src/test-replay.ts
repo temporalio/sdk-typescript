@@ -1,10 +1,16 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import type { TestFn } from 'ava';
 import anyTest from 'ava';
+import type { Client } from '@temporalio/client';
 import type { temporal } from '@temporalio/proto';
 import type { WorkflowBundle } from '@temporalio/worker';
-import { bundleWorkflowCode, ReplayError } from '@temporalio/worker';
+import { bundleWorkflowCode, ReplayError, Runtime } from '@temporalio/worker';
 import { DeterminismViolationError } from '@temporalio/workflow';
+import { echo, fakeProgress, queryOwnWf } from './activities';
 import { loadHistory, Worker } from './helpers';
+import { testWorkflowHistory } from './helpers-history';
+import { smorgasbord } from './workflows/smorgasbord';
 
 async function gen2array<T>(gen: AsyncIterable<T>): Promise<T[]> {
   const out: T[] = [];
@@ -36,6 +42,52 @@ test.before(async (t) => {
   t.context = {
     bundle,
   };
+});
+
+test.serial('Replay keeps its runtime alive while another replay finishes during bundling', async (t) => {
+  const history = await loadHistory('cancel_fake_progress_history.bin');
+  let bundlingStarted!: () => void;
+  const started = new Promise<void>((resolve) => (bundlingStarted = resolve));
+  let resumeBundling!: () => void;
+  const resume = new Promise<void>((resolve) => (resumeBundling = resolve));
+  const replay = t.notThrowsAsync(
+    Worker.runReplayHistory(
+      {
+        workflowsPath: require.resolve('./workflows'),
+        bundlerOptions: {
+          webpackConfigHook(config) {
+            config.plugins ??= [];
+            config.plugins.push({
+              apply(compiler) {
+                compiler.hooks.beforeCompile.tapPromise('pause-replay-bundling', async () => {
+                  bundlingStarted();
+                  await resume;
+                });
+              },
+            });
+            return config;
+          },
+        },
+      },
+      history
+    )
+  );
+  await started;
+  try {
+    await Worker.runReplayHistory({ workflowBundle: t.context.bundle }, history);
+  } finally {
+    resumeBundling();
+  }
+  await replay;
+});
+
+test.serial('Replay releases its runtime when preparation fails', async (t) => {
+  const history = await loadHistory('cancel_fake_progress_history.bin');
+  await t.throwsAsync(
+    Worker.runReplayHistory({ workflowBundle: { codePath: `${__dirname}/nonexistent-workflow-bundle.js` } }, history),
+    { code: 'ENOENT' }
+  );
+  t.is(Runtime._instance, undefined);
 });
 
 test('cancel-fake-progress-replay', async (t) => {
@@ -170,4 +222,51 @@ test('empty-histories-replay-returns-empty-result', async (t) => {
     )
   );
   t.is(res.length, 0);
+});
+
+const smorgasbordHistoryOptions = {
+  sdkVersion: '1.24.0',
+  workflowsPath: require.resolve('./workflows'),
+  workerOptions: { activities: { echo, fakeProgress, queryOwnWf } },
+};
+
+// Each capture starts a fresh workflow at iteration 0, then selects just the run
+// for its scenario. Continue-As-New is specific to smorgasbord, not the helper.
+async function captureSmorgasbordRun(client: Client, taskQueue: string, continueAsNewCount: number) {
+  const handle = await client.workflow.start(smorgasbord, {
+    taskQueue,
+    workflowId: randomUUID(),
+    workflowExecutionTimeout: '2m',
+    args: [],
+  });
+  await handle.result();
+
+  let history = await client.workflow.getHandle(handle.workflowId, handle.firstExecutionRunId).fetchHistory();
+  for (let count = 0; count < continueAsNewCount; count++) {
+    const runId = history.events?.at(-1)?.workflowExecutionContinuedAsNewEventAttributes?.newExecutionRunId;
+    assert(runId, 'Expected smorgasbord to Continue-As-New');
+    history = await client.workflow.getHandle(handle.workflowId, runId).fetchHistory();
+  }
+  return history;
+}
+
+testWorkflowHistory({
+  ...smorgasbordHistoryOptions,
+  title: 'smorgasbord run 1',
+  filename: 'smorgasbord-cancellation-sdk-1.24.0.json',
+  generate: (client, taskQueue) => captureSmorgasbordRun(client, taskQueue, 0),
+});
+
+testWorkflowHistory({
+  ...smorgasbordHistoryOptions,
+  title: 'smorgasbord run 2',
+  filename: 'smorgasbord-activities-continue-as-new-sdk-1.24.0.json',
+  generate: (client, taskQueue) => captureSmorgasbordRun(client, taskQueue, 1),
+});
+
+testWorkflowHistory({
+  ...smorgasbordHistoryOptions,
+  title: 'smorgasbord run 3',
+  filename: 'smorgasbord-activities-completion-sdk-1.24.0.json',
+  generate: (client, taskQueue) => captureSmorgasbordRun(client, taskQueue, 2),
 });

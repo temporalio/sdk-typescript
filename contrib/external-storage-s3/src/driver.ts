@@ -7,7 +7,6 @@ import {
   type StorageDriver,
   type StorageDriverStoreContext,
   type StorageDriverRetrieveContext,
-  type StorageDriverTargetInfo,
 } from '@temporalio/common';
 import type { S3StorageDriverClient } from './client';
 
@@ -17,6 +16,7 @@ const DRIVER_TYPE = 'aws.s3driver';
 const DEFAULT_MAX_PAYLOAD_SIZE = 50 * 1024 * 1024;
 /** Key segment written when a context value is empty or absent. */
 const NULL_SEGMENT = 'null';
+const MAX_KEY_BYTES = 1024;
 
 /** Picks the destination bucket for a given payload. Enables dynamic per-payload routing. */
 export type BucketSelector = (context: StorageDriverStoreContext, payload: Payload) => string;
@@ -57,24 +57,49 @@ function encodeKeySegment(value: string | undefined): string {
   return encodeURIComponent(value).replace(/~/g, '%7E');
 }
 
-function buildContextSegments(target: StorageDriverTargetInfo | undefined): string {
+interface ContextSegments {
+  /** The namespace or endpoint segment. */
+  scope: string;
+  /** The segments that identify the target within the scope. */
+  target: string;
+}
+
+function buildContextSegments({ target, namespace }: StorageDriverStoreContext): ContextSegments {
   if (target?.kind === 'workflow') {
-    return (
-      `/ns/${encodeKeySegment(target.namespace)}` +
-      `/wt/${encodeKeySegment(target.type)}` +
-      `/wi/${encodeKeySegment(target.id)}` +
-      `/ri/${encodeKeySegment(target.runId)}`
-    );
+    return {
+      scope: `/ns/${encodeKeySegment(target.namespace)}`,
+      target:
+        `/wt/${encodeKeySegment(target.type)}` +
+        `/wi/${encodeKeySegment(target.id)}` +
+        `/ri/${encodeKeySegment(target.runId)}`,
+    };
   }
   if (target?.kind === 'activity') {
-    return (
-      `/ns/${encodeKeySegment(target.namespace)}` +
-      `/at/${encodeKeySegment(target.type)}` +
-      `/ai/${encodeKeySegment(target.id)}` +
-      `/ri/${encodeKeySegment(target.runId)}`
-    );
+    return {
+      scope: `/ns/${encodeKeySegment(target.namespace)}`,
+      target:
+        `/at/${encodeKeySegment(target.type)}` +
+        `/ai/${encodeKeySegment(target.id)}` +
+        `/ri/${encodeKeySegment(target.runId)}`,
+    };
   }
-  return '';
+  // Without an endpoint there is no authorization scope to key by.
+  if (target?.kind === 'nexus' && target.endpoint) {
+    return {
+      scope: `/ep/${encodeKeySegment(target.endpoint)}`,
+      target: `/sv/${encodeKeySegment(target.service)}/op/${encodeKeySegment(target.operation)}`,
+    };
+  }
+  return { scope: `/ns/${encodeKeySegment(namespace)}`, target: '' };
+}
+
+function objectKey({ scope, target }: ContextSegments, hashValue: string): string {
+  const digest = `/d/sha256/${hashValue}`;
+  const key = `v0${scope}${target}${digest}`;
+  if (Buffer.byteLength(key) <= MAX_KEY_BYTES) return key;
+  // Keep the namespace or endpoint scope for authorization policies. A key
+  // that is still too long is left for S3 to reject.
+  return `v0${scope}${digest}`;
 }
 
 /**
@@ -141,7 +166,7 @@ export class S3StorageDriver implements StorageDriver {
   }
 
   async store(context: StorageDriverStoreContext, payloads: Payload[]): Promise<StorageDriverClaim[]> {
-    const contextSegments = buildContextSegments(context.target);
+    const contextSegments = buildContextSegments(context);
     return runAllWithAbortOnError(context.abortSignal, (signal) => {
       const uploads = new Map<string, Promise<void>>();
       return payloads.map((payload) => this.storePayload(context, payload, contextSegments, signal, uploads));
@@ -157,38 +182,42 @@ export class S3StorageDriver implements StorageDriver {
   private async storePayload(
     context: StorageDriverStoreContext,
     payload: Payload,
-    contextSegments: string,
+    contextSegments: ContextSegments,
     abortSignal: AbortSignal,
     uploads: Map<string, Promise<void>>
   ): Promise<StorageDriverClaim> {
     const bucket = this.bucket(context, payload);
-
-    const payloadBytes = PayloadProto.encode(payload).finish();
-    if (payloadBytes.length > this.maxPayloadSize) {
-      throw new ValueError(
-        `Payload size ${payloadBytes.length} bytes exceeds the configured maxPayloadSize of ${this.maxPayloadSize} bytes`
-      );
-    }
-
-    const hashValue = createHash('sha256').update(payloadBytes).digest('hex');
-    const key = `v0${contextSegments}/d/sha256/${hashValue}`;
+    let key: string | undefined;
 
     try {
-      const dedupeKey = `${bucket} ${key}`;
-      let upload = uploads.get(dedupeKey);
-      if (!upload) {
-        upload = context.limiter.permit(payload, () => this.uploadIfAbsent(bucket, key, payloadBytes, abortSignal));
-        uploads.set(dedupeKey, upload);
-      }
-      await upload;
+      return await context.limiter.permit(payload, async () => {
+        const payloadBytes = PayloadProto.encode(payload).finish();
+        if (payloadBytes.length > this.maxPayloadSize) {
+          throw new ValueError(
+            `Payload size ${payloadBytes.length} bytes exceeds the configured maxPayloadSize of ${this.maxPayloadSize} bytes`
+          );
+        }
+
+        const hashValue = createHash('sha256').update(payloadBytes).digest('hex');
+        key = objectKey(contextSegments, hashValue);
+
+        const dedupeKey = `${bucket} ${key}`;
+        let upload = uploads.get(dedupeKey);
+        if (!upload) {
+          upload = this.uploadIfAbsent(bucket, key, payloadBytes, abortSignal);
+          uploads.set(dedupeKey, upload);
+        }
+        await upload;
+
+        return new StorageDriverClaim({ bucket, key, hash_algorithm: 'sha256', hash_value: hashValue });
+      });
     } catch (err) {
+      if (err instanceof ValueError) throw err;
       throw new Error(
         `S3StorageDriver store failed [bucket=${bucket}, key=${key}${formatClientContext(this.client)}]`,
         { cause: err }
       );
     }
-
-    return new StorageDriverClaim({ bucket, key, hash_algorithm: 'sha256', hash_value: hashValue });
   }
 
   private async uploadIfAbsent(
@@ -237,8 +266,7 @@ export class S3StorageDriver implements StorageDriver {
     const actualHash = createHash('sha256').update(payloadBytes).digest('hex');
     if (actualHash !== expectedHash) {
       throw new ValueError(
-        `S3StorageDriver integrity check failed [bucket=${bucket}, key=${key}]: ` +
-          `expected ${hashAlgorithm}:${expectedHash}, got ${hashAlgorithm}:${actualHash}`
+        `S3StorageDriver integrity check failed [bucket=${bucket}, key=${key}]: retrieved object does not match the hash in its claim`
       );
     }
 

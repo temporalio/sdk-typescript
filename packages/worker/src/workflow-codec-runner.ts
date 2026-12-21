@@ -1,21 +1,34 @@
 import type {
   ActivitySerializationContext,
+  ExternalStorage,
+  LoadedDataConverter,
   NexusSerializationContext,
   PayloadCodec,
   SerializationContext,
+  StorageDriverTargetInfo,
   WorkflowSerializationContext,
 } from '@temporalio/common';
-import type { Decoded, Encoded, VisitOptions } from '@temporalio/common/internal/internal-non-workflow';
+import type { ContextDeriver, Decoded, Encoded, VisitOptions } from '@temporalio/common/internal/internal-non-workflow';
 import {
   decode,
   encode,
+  encodeExternalStorageReferences,
+  encodesExternalStorageReferences,
+  externalStorageReferenceDecodeVisitOptions,
+  externalStorageReferenceEncodeVisitOptions,
   limit,
   visit,
   walkWorkflowActivation,
   walkWorkflowActivationCompletion,
 } from '@temporalio/common/internal/internal-non-workflow';
+import { nexusSerializationContextFromProto } from '@temporalio/common/internal/internal-workflow';
 import { coresdk } from '@temporalio/proto';
-import { decodeSystemNexusOutput, encodeSystemNexusInput, isSystemNexusEnvelope } from './system-nexus-operations';
+import {
+  decodeSystemNexusOutput,
+  encodeSystemNexusInput,
+  isSystemNexusEnvelope,
+  transformEncodedSystemNexusEnvelope,
+} from './system-nexus-operations';
 
 /**
  * Maximum number of concurrent codec calls per activation or completion.
@@ -28,7 +41,13 @@ const MAX_CONCURRENT_CODEC_OPERATIONS = 20;
  */
 type PendingNexusContext =
   | { kind: 'nexus'; context: NexusSerializationContext }
-  | { kind: 'system-nexus'; service: string; operation: string; context: SerializationContext };
+  | {
+      kind: 'system-nexus';
+      service: string;
+      operation: string;
+      context: SerializationContext;
+      storageTarget?: StorageDriverTargetInfo;
+    };
 
 /**
  * Helper class for decoding Workflow activations and encoding Workflow completions.
@@ -45,9 +64,33 @@ export class WorkflowCodecRunner {
     nexusOperation: new Map<number, PendingNexusContext>(),
   };
 
+  /**
+   * Serialization context of the Nexus operation handler that started this Workflow, if any. The
+   * Workflow's result and closing failure go back to the Nexus caller, which decodes them with it.
+   */
+  private nexusContext?: NexusSerializationContext;
+
+  /**
+   * Serialization contexts of Updates sent by a Nexus operation handler, keyed by protocol instance
+   * ID because Updates have no sequence number. An Update's result and failure go back to the Nexus
+   * caller, which decodes them with it. Kept until the response that finishes the Update is encoded.
+   */
+  private readonly nexusUpdateContexts = new Map<string, NexusSerializationContext>();
+
+  /**
+   * For each completion that {@link encodeCompletion} returned, the context it encoded each message's
+   * payloads with. The pending contexts that selected them may have changed by the time the
+   * completion's External Storage references are encoded.
+   */
+  private readonly completionContexts = new WeakMap<
+    coresdk.workflow_completion.IWorkflowActivationCompletion,
+    WeakMap<object, SerializationContext>
+  >();
+
   constructor(
     private readonly codecs: PayloadCodec[],
-    public readonly workflowContext: WorkflowSerializationContext
+    public readonly workflowContext: WorkflowSerializationContext,
+    private readonly codecHeaders = false
   ) {}
 
   /** Returns the serialization context selected for a pending System Nexus operation. */
@@ -59,13 +102,137 @@ export class WorkflowCodecRunner {
     return entry.context.type === 'nexus' ? undefined : entry.context;
   }
 
-  private consumeContext<TContext>(map: Map<number, TContext>, seq: number | null | undefined): TContext | undefined {
+  public systemNexusOperationStorageTarget(seq: number | null | undefined): StorageDriverTargetInfo | undefined {
+    const entry = seq == null ? undefined : this.pendingCompletionContexts.nexusOperation.get(seq);
+    return entry?.kind === 'system-nexus' ? entry.storageTarget : undefined;
+  }
+
+  /** Looks up a pending context, removing it when `take` is set because its command has resolved. */
+  private pendingContext<TContext>(
+    map: Map<number, TContext>,
+    seq: number | null | undefined,
+    take: boolean
+  ): TContext | undefined {
     if (seq == null) return undefined;
     const context = map.get(seq);
-    if (context !== undefined) {
+    if (context !== undefined && take) {
       map.delete(seq);
     }
     return context;
+  }
+
+  /**
+   * Derives the serialization context of each payload in an activation. When `take` is set, each
+   * pending context is removed once its command resolves.
+   */
+  private activationContextDeriver(
+    take: boolean,
+    systemResultContexts: Map<number, SerializationContext>
+  ): ContextDeriver<SerializationContext | undefined> {
+    let previousRun:
+      | {
+          continuedFailure: coresdk.workflow_activation.IInitializeWorkflow['continuedFailure'];
+          lastCompletionResult: coresdk.workflow_activation.IInitializeWorkflow['lastCompletionResult'];
+          context: NexusSerializationContext;
+        }
+      | undefined;
+    return (message, typeName, context) => {
+      if (
+        previousRun != null &&
+        (message === previousRun.continuedFailure || message === previousRun.lastCompletionResult)
+      ) {
+        return previousRun.context;
+      }
+      switch (typeName) {
+        case 'coresdk.workflow_activation.InitializeWorkflow': {
+          const init = message as coresdk.workflow_activation.IInitializeWorkflow;
+          const nexusContext = nexusSerializationContextFromProto(init.propagatedNexusSerializationContext);
+          if (nexusContext != null) {
+            previousRun = {
+              continuedFailure: init.continuedFailure,
+              lastCompletionResult: init.lastCompletionResult,
+              context: nexusContext,
+            };
+          }
+          return context;
+        }
+        case 'coresdk.workflow_activation.ResolveActivity':
+          return this.pendingContext(
+            this.pendingCompletionContexts.activity,
+            (message as coresdk.workflow_activation.IResolveActivity).seq,
+            take
+          );
+        case 'coresdk.workflow_activation.ResolveChildWorkflowExecution':
+          return this.pendingContext(
+            this.pendingCompletionContexts.childWorkflowComplete,
+            (message as coresdk.workflow_activation.IResolveChildWorkflowExecution).seq,
+            take
+          );
+        case 'coresdk.workflow_activation.ResolveChildWorkflowExecutionStart':
+          return this.pendingContext(
+            this.pendingCompletionContexts.childWorkflowStart,
+            (message as coresdk.workflow_activation.IResolveChildWorkflowExecutionStart).seq,
+            take
+          );
+        case 'coresdk.workflow_activation.ResolveSignalExternalWorkflow':
+          return this.pendingContext(
+            this.pendingCompletionContexts.signalWorkflow,
+            (message as coresdk.workflow_activation.IResolveSignalExternalWorkflow).seq,
+            take
+          );
+        case 'coresdk.workflow_activation.ResolveRequestCancelExternalWorkflow':
+          return this.pendingContext(
+            this.pendingCompletionContexts.cancelWorkflow,
+            (message as coresdk.workflow_activation.IResolveRequestCancelExternalWorkflow).seq,
+            take
+          );
+        case 'coresdk.workflow_activation.ResolveNexusOperationStart': {
+          const start = message as coresdk.workflow_activation.IResolveNexusOperationStart;
+          const seq = start.seq;
+          if (seq == null) return context;
+          const pending = this.pendingCompletionContexts.nexusOperation.get(seq);
+          if (take && start.failed != null) {
+            // A failed start is terminal: Core never sends a ResolveNexusOperation for it, so
+            // release the pending context here rather than leaving it to a resolution that will
+            // never arrive. Any other status only starts the operation, so the context is left
+            // in place for its eventual resolution to consume.
+            this.pendingCompletionContexts.nexusOperation.delete(seq);
+          }
+          return pending?.context ?? context;
+        }
+        case 'coresdk.workflow_activation.ResolveNexusOperation': {
+          const seq = (message as coresdk.workflow_activation.IResolveNexusOperation).seq;
+          return (
+            (seq != null ? systemResultContexts.get(seq) : undefined) ??
+            this.pendingContext(this.pendingCompletionContexts.nexusOperation, seq, take)?.context ??
+            context
+          );
+        }
+        default:
+          return context;
+      }
+    };
+  }
+
+  /**
+   * Decodes the activation's marked External Storage references in place, each with the context
+   * {@link decodeActivation} decodes that payload with, without consuming any pending context.
+   */
+  public async decodeActivationReferences(
+    activation: coresdk.workflow_activation.IWorkflowActivation,
+    externalStorage: ExternalStorage | undefined
+  ): Promise<void> {
+    if (this.codecs.length === 0) return;
+    await visit(
+      activation,
+      walkWorkflowActivation,
+      externalStorageReferenceDecodeVisitOptions({
+        externalStorage,
+        codecs: this.codecs,
+        deriveContext: this.activationContextDeriver(false, new Map()),
+        initialContext: this.workflowContext,
+      })
+    );
   }
 
   private activityContext(
@@ -132,6 +299,16 @@ export class WorkflowCodecRunner {
     activation: T
   ): Promise<Decoded<T>> {
     const decodedActivation = coresdk.workflow_activation.WorkflowActivation.fromObject(activation);
+    const initializeWorkflow = decodedActivation.jobs?.find((job) => job.initializeWorkflow)?.initializeWorkflow;
+    if (initializeWorkflow != null) {
+      this.nexusContext = nexusSerializationContextFromProto(initializeWorkflow.propagatedNexusSerializationContext);
+    }
+    for (const job of decodedActivation.jobs ?? []) {
+      const context = nexusSerializationContextFromProto(job.doUpdate?.propagatedNexusSerializationContext);
+      if (context != null && job.doUpdate?.protocolInstanceId) {
+        this.nexusUpdateContexts.set(job.doUpdate.protocolInstanceId, context);
+      }
+    }
     const systemOutputs: Array<{
       result: coresdk.nexus.INexusOperationResult;
       payload: import('@temporalio/common').Payload;
@@ -157,62 +334,10 @@ export class WorkflowCodecRunner {
     const visitorOptions: Omit<VisitOptions<SerializationContext | undefined>, 'initialContext'> = {
       transformPayload: async (payload, context) => (await decode(this.codecs, [payload], context))[0]!,
       transformPayloads: (payloads, context) => decode(this.codecs, payloads, context),
-      skipHeaders: true,
+      skipHeaders: !this.codecHeaders,
       skipSearchAttributes: true,
       limit: this.codecOperationLimit,
-      deriveContext: (message, typeName, context) => {
-        switch (typeName) {
-          case 'coresdk.workflow_activation.ResolveActivity':
-            return this.consumeContext(
-              this.pendingCompletionContexts.activity,
-              (message as coresdk.workflow_activation.IResolveActivity).seq
-            );
-          case 'coresdk.workflow_activation.ResolveChildWorkflowExecution':
-            return this.consumeContext(
-              this.pendingCompletionContexts.childWorkflowComplete,
-              (message as coresdk.workflow_activation.IResolveChildWorkflowExecution).seq
-            );
-          case 'coresdk.workflow_activation.ResolveChildWorkflowExecutionStart':
-            return this.consumeContext(
-              this.pendingCompletionContexts.childWorkflowStart,
-              (message as coresdk.workflow_activation.IResolveChildWorkflowExecutionStart).seq
-            );
-          case 'coresdk.workflow_activation.ResolveSignalExternalWorkflow':
-            return this.consumeContext(
-              this.pendingCompletionContexts.signalWorkflow,
-              (message as coresdk.workflow_activation.IResolveSignalExternalWorkflow).seq
-            );
-          case 'coresdk.workflow_activation.ResolveRequestCancelExternalWorkflow':
-            return this.consumeContext(
-              this.pendingCompletionContexts.cancelWorkflow,
-              (message as coresdk.workflow_activation.IResolveRequestCancelExternalWorkflow).seq
-            );
-          case 'coresdk.workflow_activation.ResolveNexusOperationStart': {
-            const start = message as coresdk.workflow_activation.IResolveNexusOperationStart;
-            const seq = start.seq;
-            if (seq == null) return context;
-            const pending = this.pendingCompletionContexts.nexusOperation.get(seq);
-            if (start.failed != null) {
-              // A failed start is terminal: Core never sends a ResolveNexusOperation for it, so
-              // release the pending context here rather than leaving it to a resolution that will
-              // never arrive. Any other status only starts the operation, so the context is left
-              // in place for its eventual resolution to consume.
-              this.pendingCompletionContexts.nexusOperation.delete(seq);
-            }
-            return pending?.context ?? context;
-          }
-          case 'coresdk.workflow_activation.ResolveNexusOperation': {
-            const seq = (message as coresdk.workflow_activation.IResolveNexusOperation).seq;
-            return (
-              (seq != null ? systemResultContexts.get(seq) : undefined) ??
-              this.consumeContext(this.pendingCompletionContexts.nexusOperation, seq)?.context ??
-              context
-            );
-          }
-          default:
-            return context;
-        }
-      },
+      deriveContext: this.activationContextDeriver(true, systemResultContexts),
     };
     await visit<coresdk.workflow_activation.IWorkflowActivation, SerializationContext | undefined>(
       decodedActivation,
@@ -237,7 +362,10 @@ export class WorkflowCodecRunner {
   public async encodeCompletion(
     completion: coresdk.workflow_completion.IWorkflowActivationCompletion
   ): Promise<Encoded<coresdk.workflow_completion.IWorkflowActivationCompletion>> {
-    const encodedCompletion = coresdk.workflow_completion.WorkflowActivationCompletion.fromObject(completion);
+    const encodedCompletion: coresdk.workflow_completion.IWorkflowActivationCompletion =
+      coresdk.workflow_completion.WorkflowActivationCompletion.toObject(
+        coresdk.workflow_completion.WorkflowActivationCompletion.create(completion)
+      );
     const systemInputs: Array<{
       command: coresdk.workflow_commands.IScheduleNexusOperation;
       payload: import('@temporalio/common').Payload;
@@ -251,13 +379,15 @@ export class WorkflowCodecRunner {
     }
     const isSystemNexus = (command: coresdk.workflow_commands.IScheduleNexusOperation): boolean =>
       systemInputs.some((input) => input.command === command);
+    const finishedUpdates: string[] = [];
+    const messageContexts = new WeakMap<object, SerializationContext>();
     const visitorOptions: Omit<VisitOptions<SerializationContext>, 'initialContext'> = {
       transformPayload: async (payload, context) => (await encode(this.codecs, [payload], context))[0]!,
       transformPayloads: (payloads, context) => encode(this.codecs, payloads, context),
-      skipHeaders: true,
+      skipHeaders: !this.codecHeaders,
       skipSearchAttributes: true,
       limit: this.codecOperationLimit,
-      deriveContext: (message, typeName, context) => {
+      deriveContext: recordingContexts(messageContexts, (message, typeName, context) => {
         if (typeName !== 'coresdk.workflow_commands.WorkflowCommand') {
           if (typeName === 'coresdk.workflow_commands.ScheduleActivity') {
             return this.activityContext(message as coresdk.workflow_commands.IScheduleActivity, false);
@@ -273,6 +403,23 @@ export class WorkflowCodecRunner {
           if (typeName === 'coresdk.workflow_commands.ScheduleNexusOperation') {
             const schedule = message as coresdk.workflow_commands.IScheduleNexusOperation;
             return this.nexusOperationContext(schedule, isSystemNexus(schedule)) ?? context;
+          }
+          if (
+            typeName === 'coresdk.workflow_commands.CancelWorkflowExecution' ||
+            typeName === 'coresdk.workflow_commands.CompleteWorkflowExecution' ||
+            typeName === 'coresdk.workflow_commands.FailWorkflowExecution'
+          ) {
+            return this.nexusContext ?? context;
+          }
+          if (typeName === 'coresdk.workflow_commands.UpdateResponse') {
+            const response = message as coresdk.workflow_commands.IUpdateResponse;
+            const updateContext = response.protocolInstanceId
+              ? this.nexusUpdateContexts.get(response.protocolInstanceId)
+              : undefined;
+            if (updateContext != null && (response.completed != null || response.rejected != null)) {
+              finishedUpdates.push(response.protocolInstanceId!);
+            }
+            return updateContext ?? context;
           }
           if (typeName === 'coresdk.workflow_commands.SignalExternalWorkflowExecution') {
             return (
@@ -325,13 +472,17 @@ export class WorkflowCodecRunner {
           this.pendingCompletionContexts.cancelWorkflow.set(cancel.seq, cancelContext);
         }
         return userMetadataContext;
-      },
+      }),
     };
     await visit<coresdk.workflow_completion.IWorkflowActivationCompletion, SerializationContext>(
       encodedCompletion,
       walkWorkflowActivationCompletion,
       { ...visitorOptions, initialContext: this.workflowContext }
     );
+    this.completionContexts.set(encodedCompletion, messageContexts);
+    for (const protocolInstanceId of finishedUpdates) {
+      this.nexusUpdateContexts.delete(protocolInstanceId);
+    }
     for (const input of systemInputs) {
       const encoded = await encodeSystemNexusInput(
         input.command.service,
@@ -351,9 +502,70 @@ export class WorkflowCodecRunner {
           service: input.command.service!,
           operation: input.command.operation!,
           context: encoded.context ?? this.workflowContext,
+          storageTarget: encoded.storageTarget,
         });
       }
     }
-    return encodedCompletion as unknown as Encoded<coresdk.workflow_completion.IWorkflowActivationCompletion>;
+    return encodedCompletion as Encoded<coresdk.workflow_completion.IWorkflowActivationCompletion>;
   }
+
+  /**
+   * Returns the context that {@link encodeCompletion} encoded `message` of `completion` with. An
+   * Update's pending context is dropped once its response is encoded, before the completion is stored.
+   */
+  public completionMessageContext(
+    completion: coresdk.workflow_completion.IWorkflowActivationCompletion,
+    message: object
+  ): SerializationContext | undefined {
+    return this.completionContexts.get(completion)?.get(message);
+  }
+
+  /**
+   * Encodes the External Storage references that a store visit wrote into a completion returned by
+   * {@link encodeCompletion}, each with the context its stored payload was encoded with. System
+   * Nexus inputs are not visited; see {@link encodeSystemNexusInputReferences}.
+   */
+  public async encodeCompletionReferences(
+    completion: coresdk.workflow_completion.IWorkflowActivationCompletion,
+    dataConverter: Pick<LoadedDataConverter, 'externalStorage' | 'payloadCodecs'>
+  ): Promise<void> {
+    const messageContexts = this.completionContexts.get(completion);
+    await encodeExternalStorageReferences(completion, walkWorkflowActivationCompletion, dataConverter, {
+      initialContext: this.workflowContext,
+      deriveContext: (message, _typeName, context) => messageContexts?.get(message) ?? context,
+    });
+  }
+
+  /**
+   * Encodes the External Storage references that a store visit wrote into the System Nexus input of
+   * `command`, from a completion returned by {@link encodeCompletion}, with the context the input
+   * was encoded with.
+   */
+  public async encodeSystemNexusInputReferences(
+    command: coresdk.workflow_commands.IScheduleNexusOperation,
+    dataConverter: Pick<LoadedDataConverter, 'externalStorage' | 'payloadCodecs'>
+  ): Promise<void> {
+    if (command.input == null || !encodesExternalStorageReferences(dataConverter.externalStorage)) return;
+    const entry = command.seq == null ? undefined : this.pendingCompletionContexts.nexusOperation.get(command.seq);
+    command.input = await transformEncodedSystemNexusEnvelope(
+      command.service,
+      command.operation,
+      command.input,
+      externalStorageReferenceEncodeVisitOptions({
+        codecs: dataConverter.payloadCodecs,
+        initialContext: entry?.kind === 'system-nexus' ? entry.context : this.workflowContext,
+      })
+    );
+  }
+}
+
+function recordingContexts<Ctx>(
+  contexts: WeakMap<object, Ctx>,
+  deriveContext: ContextDeriver<Ctx>
+): ContextDeriver<Ctx> {
+  return (message, typeName, context) => {
+    const derived = deriveContext(message, typeName, context);
+    contexts.set(message, derived);
+    return derived;
+  };
 }

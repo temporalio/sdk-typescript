@@ -1,9 +1,9 @@
-import type * as nexus from 'nexus-rpc';
 import type { DataConverter } from '@temporalio/common';
 import type {
   ClientInterceptors,
   ClientOptions,
   ClientPlugin,
+  Connection,
   ConnectionPlugin,
   ConnectionOptions,
   WorkflowClientInterceptors,
@@ -19,6 +19,7 @@ import type {
   ReplayWorkerOptions,
   Worker,
   BundleOptions,
+  NativeConnection,
   NativeConnectionOptions,
   TLSConfig,
 } from '@temporalio/worker';
@@ -40,6 +41,8 @@ type PluginParameter<T> = T | ((p: T | undefined) => T);
 export interface SimplePluginOptions {
   /** The name of the plugin */
   readonly name: string;
+  /** The version of the plugin, reported in worker heartbeats */
+  readonly version?: string;
   /** TLS configuration for connections */
   readonly tls?: PluginParameter<TLSConfig | boolean | null>;
   /** API key for authentication */
@@ -52,7 +55,7 @@ export interface SimplePluginOptions {
   /** Activities to register with the worker. When a value is provided, activities will be appended */
   readonly activities?: PluginParameter<object>;
   /** Nexus service handlers. When a value is provided, services will be appended */
-  readonly nexusServices?: PluginParameter<nexus.ServiceHandler<any>[]>;
+  readonly nexusServices?: PluginParameter<NonNullable<WorkerOptions['nexusServices']>>;
   /** Path to workflow files */
   readonly workflowsPath?: PluginParameter<string>;
   /** Workflow bundle configuration */
@@ -78,6 +81,8 @@ export class SimplePlugin
 {
   /** The name of the plugin */
   readonly name: string;
+  /** The version of the plugin, reported in worker heartbeats */
+  readonly version?: string;
 
   /**
    * Creates a new SimplePlugin instance.
@@ -85,6 +90,7 @@ export class SimplePlugin
    */
   constructor(protected readonly options: SimplePluginOptions) {
     this.name = options.name;
+    this.version = options.version;
   }
 
   /**
@@ -189,6 +195,29 @@ export class SimplePlugin
   }
 
   /**
+   * Connects with `Connection.connect`. Override to wrap connecting.
+   * @param options The connection options
+   * @param next Function to continue connecting
+   * @returns Promise that resolves to the connection
+   */
+  connect(options: ConnectionOptions, next: (options: ConnectionOptions) => Promise<Connection>): Promise<Connection> {
+    return next(options);
+  }
+
+  /**
+   * Connects with `NativeConnection.connect`. Override to wrap connecting.
+   * @param options The native connection options
+   * @param next Function to continue connecting
+   * @returns Promise that resolves to the native connection
+   */
+  connectNative(
+    options: NativeConnectionOptions,
+    next: (options: NativeConnectionOptions) => Promise<NativeConnection>
+  ): Promise<NativeConnection> {
+    return next(options);
+  }
+
+  /**
    * Configures native connection options by merging plugin parameters with existing options.
    * @param options The existing native connection options
    * @returns Modified native connection options with plugin configuration applied
@@ -264,6 +293,8 @@ function resolveClientInterceptors(
       modernWorkflowInterceptors(parameter?.workflow)
     ),
     schedule: tryConcat(existing?.schedule, parameter?.schedule),
+    activity: tryConcat(existing?.activity, parameter?.activity),
+    nexus: tryConcat(existing?.nexus, parameter?.nexus),
   }));
 }
 

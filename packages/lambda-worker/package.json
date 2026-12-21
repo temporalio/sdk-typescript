@@ -1,6 +1,6 @@
 {
   "name": "@temporalio/lambda-worker",
-  "version": "1.24.0",
+  "version": "1.28.0",
   "description": "Temporal.io SDK AWS Lambda Worker",
   "main": "lib/index.js",
   "types": "./lib/index.d.ts",
@@ -17,7 +17,7 @@
   },
   "scripts": {
     "build": "tsc --build",
-    "test": "tsx ../../scripts/ava-ci.ts ./lib/__tests__/test-*.js"
+    "test": "ava-ci ./lib/__tests__/test-*.js"
   },
   "ava": {
     "timeout": "60s",
@@ -33,12 +33,14 @@
   "author": "Temporal Technologies Inc. <sdk@temporal.io>",
   "license": "MIT",
   "dependencies": {
+    "@temporalio/aws-secrets-manager": "workspace:*",
     "@temporalio/common": "workspace:*",
     "@temporalio/envconfig": "workspace:*",
     "@temporalio/worker": "workspace:*"
   },
   "devDependencies": {
     "@aws-lambda-powertools/logger": "^2.0.0",
+    "@opentelemetry/api": "^1.9.0",
     "@types/aws-lambda": "^8.10.145",
     "ava": "^5.3.1",
     "long": "^5.3.2",

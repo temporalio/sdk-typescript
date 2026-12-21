@@ -6,6 +6,9 @@ This guide describes expectations that apply across Temporal SDK repositories. E
 repository may have additional local conventions, but the guidance below should help
 you open issues and pull requests that maintainers can evaluate efficiently.
 
+> [!IMPORTANT]
+> Non-Temporal contributors must not solicit user or customer information, including but not limited to workload, use-case, or failure information. Doing so will result in a ban from all Temporal repositories at Temporal's sole discretion.
+
 ## Before You Open an Issue
 
 Search the existing issues first. If you find an issue that describes the same bug,
@@ -67,6 +70,86 @@ Good pull requests are focused and easy to review:
 
 Run the relevant local checks when practical. CI must pass before a pull request can
 be merged.
+
+## Development workflow
+
+### Changelog fragments
+
+For user-facing changes, add a concise fragment under `changelog/<category>/`
+instead of editing `CHANGELOG.md`. Use fun, whimsical lowercase kebab-case names,
+such as `tap-dancing-teapot.md`. Each nonempty line becomes a bullet; omit the
+leading `-`. See [the fragment convention](changelog/README.md). Run
+`pnpm changelog:check` to validate pending fragments.
+
+### Updating SDK Core
+
+Run `pnpm update-core` to update to Core's latest main commit, import its changelog
+entries with a `Core: ` prefix, and refresh the bridge `Cargo.lock`. Pass
+`--revision <ref>` to select another locally available commit. Review and commit
+the pin, imported fragments, and lockfile together. Rebuild with `pnpm build`,
+regenerate changed protobuf definitions with `pnpm gen:protos`, and check bridge
+API compatibility as needed. If Cargo resolution fails, the pin and fragments
+remain for inspection. Updating Core no longer waits until release preparation
+to record its user-facing changes.
+
+### Preparing and publishing a release
+
+From a release preparation branch, run:
+
+```bash
+pnpm release:prepare 1.25.0 --date 2026-10-08
+```
+
+The version is the next minor (`1.28.0`), the next patch of one minor line (`1.27.1`), or an `-rc` of either (`1.28.0-rc.1`). A skipped number is refused. `main` is refused once `releases/X.Y.x` exists, and a patch has to be prepared from the minor that checkout already carries. `--force` continues only when that version is already published or its tag already exists.
+
+The TypeScript adapter updates versioned package manifests under `packages/`,
+`contrib/`, and `scripts/`, refreshes `pnpm-lock.yaml`, then invokes Core's shared
+`prepare` command to write the dated changelog and consume fragments. The date
+defaults to today in UTC. Review and commit the versions, lockfile, changelog, and
+fragment deletions together. If preparation fails, inspect the version and
+lockfile changes before retrying. To assemble notes after updating versions and
+the lockfile manually, use `pnpm changelog:prepare --version 1.25.0 --date 2026-10-08`.
+
+Generate publishing notes with:
+
+```bash
+pnpm release:notes --version 1.25.0 --output release-notes.md
+```
+
+This reads the completed changelog and appends Core commit links; it does not
+import entries at publish time. The shared tool selects the greatest numeric
+release tag below the requested version, including `v`-prefixed tags; pass
+`--from <previous-tag>` to override it.
+
+Merging the bump pull request triggers the merge-to-main build (the **On merge to
+main** workflow), which builds, tests, and uploads `package-tarballs` (kept 30
+days). Once that run succeeds, dispatch **Release Draft** on the same branch:
+
+```bash
+gh workflow run release-draft.yml --ref main -f version=1.25.0
+```
+
+It first runs `pnpm release:check 1.25.0`, which reports every failed check: the
+branch is `main` or `releases/1.25.x`, the commit is on it, every versioned package
+is at that version, its changelog section has at least one entry, `v1.25.0` is not
+tagged on another commit or already published, and a successful merge-to-main run
+for the commit still has its tarballs. Run the same command locally (with
+`--branch` and `--commit` if needed) before dispatching. The workflow then creates
+or replaces the draft `v1.25.0` GitHub Release with these notes and the tarballs
+from that run. It releases the branch head unless `-f commit=<sha>` selects an
+earlier commit on the branch. To recover from a failed attempt, merge the fix, wait
+for its merge-to-main build to pass, and dispatch again; the draft is replaced
+until it is published. Publishing that release runs **Release Publish**, which
+stages every tarball with `npm stage publish`. A maintainer approves each version
+on npm with 2FA before it can be installed. The trusted publisher for this
+workflow allows stage publish only. A package that has never been published is
+created with the stage-only `NPM_STAGE_TOKEN`, because a trusted publisher can be
+attached only after the package exists; after the first approval, attach it for
+`release-publish.yml` and the `npm-release` environment. The smoke test installs
+from npm, so after staging it waits up to four hours for the approval, then tests
+the released packages. If the wait runs out, approve the versions and re-run the
+failed job. `npm view` does not list a staged version; a rerun of the whole
+workflow checks `npm stage list`.
 
 ## Things to Avoid
 
@@ -136,15 +219,17 @@ After your environment is set up, you can run these commands:
 - `pnpm build:watch` watches filesystem for changes and incrementally compiles Typescript on change.
 - `pnpm test` runs the test suite. Tests assume you have a [Temporal server running locally](https://docs.temporal.io/cli#start-dev-server).
 - `pnpm test:watch` runs the test suite on each change to Typescript files.
-- `pnpm format` formats code with prettier.
-- `pnpm lint` verifies code style with prettier and ES lint.
+- `pnpm format` formats code with oxfmt.
+- `pnpm lint` verifies code style with oxfmt and oxlint.
+- `pnpm lint:prune` checks unused exports and types with Knip.
 - `pnpm commitlint` validates [commit messages](#style-guide).
 
 To regenerate System Nexus bindings from Core's upstream API WIT files, install the pinned nexgen
-release with its `advanced` feature and ensure `protoc` is on your `PATH`:
+release with its `advanced` feature using an up-to-date stable Rust toolchain (the bridge's Rust 1.92
+toolchain cannot compile it), and ensure `protoc` is on your `PATH`:
 
 ```sh
-cargo install nexgen --version '=0.2.6' --locked --features advanced
+cargo +stable install nexgen --version '=0.2.15' --locked --features advanced
 pnpm --filter @temporalio/workflow run gen:system-nexus
 ```
 
@@ -167,6 +252,11 @@ The `...` suffix includes all dependencies of the specified package.
 
 ### Testing
 
+#### Generating workflow histories
+
+See [Generating workflow histories](docs/workflow-history-generation.md) for the
+ordered generation and replay procedure, version isolation, and fixture naming.
+
 #### Testing local changes to core
 
 Create a `.cargo/config.toml` file and override the path to sdk-core and/or sdk-core-protos as
@@ -179,11 +269,11 @@ In order to run integration tests:
 1. Run the Temporal server, e.g. using the [Temporal CLI's integrated dev server](https://github.com/temporalio/cli#start-the-server)
 1. Export `RUN_INTEGRATION_TESTS=true`
 
-#### test-npm-init
+#### End-to-end tests
 
-To replicate the `test-npm-init` CI test locally, you can start with the below steps:
-
-> If you've run `npx @temporalio/create` before, you may need to delete the version of the package that's stored in `~/.npm/_npx/`.
+The end-to-end tests (`packages/test-e2e`) install the packed `@temporalio/*` packages into fresh
+projects, check how npm resolves their dependencies, and run sample projects against the Temporal
+server already listening on `localhost:7233`. To run them locally:
 
 ```
 pnpm install --frozen-lockfile
@@ -191,21 +281,26 @@ pnpm run rebuild
 
 TMP_DIR=$( mktemp -d )
 
-pnpm tsx scripts/publish-to-verdaccio.ts --registry-dir "$TMP_DIR"
-pnpm tsx scripts/test-protobufjs-install.ts --registry-dir "$TMP_DIR" --target-dir "$TMP_DIR/protobufjs-install"
-pnpm tsx scripts/init-from-verdaccio.ts --registry-dir "$TMP_DIR" --target-dir "./example" --sample hello-world
-pnpm tsx scripts/test-example.ts --work-dir "./example"
+pnpm bridge:collect
+pnpm packages:pack --tarball-dir "$TMP_DIR"
+pnpm --filter @temporalio/test-e2e run test:e2e --tarball-dir "$TMP_DIR"
 
-rm -rf ./example "$TMP_DIR"
+rm -rf "$TMP_DIR"
 ```
 
-The publish and init steps print only a one-line summary; their full output is
-written to `.test-results/` (and the tail is dumped to the console on failure).
+With `--tarball-dir`, the tarballs are published to a local Verdaccio registry for the duration of
+the run. Without it, the packages come from the npm registry, at the version or dist-tag given by
+`--sdk-version`, which confirms that a published (or staged) release works. The `hello-world-mtls`
+sample runs against Temporal Cloud when `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE`,
+`TEMPORAL_CLIENT_CERT` and `TEMPORAL_CLIENT_KEY` are set. See `--help` for all options.
+
+The noisy output of publishing, sample creation and workers is written to `.test-results/` (or
+`$TEST_RESULTS_DIR`), and its tail is printed on failure.
 
 ### Style Guide
 
-- Typescript code is linted with [eslint](https://eslint.org/)
-- Files in this repo are formatted with [prettier](https://prettier.io/)
+- Typescript code is linted with [oxlint](https://oxc.rs/docs/guide/usage/linter.html)
+- Files in this repo are formatted with [oxfmt](https://oxc.rs/docs/guide/usage/formatter)
 - Prefer explicit named re-exports and avoid wildcard re-exports where possible (`export * from ...`) in public entrypoint / barrel files.
 - Use `@experimental` and `@internal` to manage API stability and visibility. Mark new or work-in-progress exported APIs `@experimental` to signal their shape may still change. Mark a symbol `@internal` to keep it out of the generated public docs. The two are independent and may be combined. It is fine to ship something `@internal` now and promote it to public later, by removing `@internal` and adding a named re-export, once it is actually usable. The reverse is a breaking change, so prefer starting narrow.
 - Pull request titles SHOULD adhere to the [Conventional Commits specification](https://conventionalcommits.org/), for example:
