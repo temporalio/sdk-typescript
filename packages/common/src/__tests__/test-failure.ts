@@ -2,6 +2,8 @@ import vm from 'vm';
 import test from 'ava';
 import {
   ApplicationFailure,
+  TimeoutFailure,
+  TimeoutType,
   createPayloadValidationError,
   defaultFailureConverter,
   defaultPayloadConverter,
@@ -79,4 +81,26 @@ test('createPayloadValidationError omits nullish details', (t) => {
     t.true(decoded instanceof ApplicationFailure);
     t.deepEqual((decoded as ApplicationFailure).details, []);
   }
+});
+
+test('defaultFailureConverter preserves falsy TimeoutFailure lastHeartbeatDetails', (t) => {
+  for (const heartbeat of [0, false, '', null]) {
+    const error = new TimeoutFailure('activity timed out', heartbeat, TimeoutType.HEARTBEAT);
+    const failure = defaultFailureConverter.errorToFailure(error, defaultPayloadConverter);
+    t.is(failure.timeoutFailureInfo?.lastHeartbeatDetails?.payloads?.length, 1);
+
+    const decoded = defaultFailureConverter.failureToError(failure, defaultPayloadConverter);
+    t.true(decoded instanceof TimeoutFailure);
+    t.is((decoded as TimeoutFailure).lastHeartbeatDetails, heartbeat);
+  }
+});
+
+test('defaultFailureConverter omits undefined TimeoutFailure lastHeartbeatDetails', (t) => {
+  const error = new TimeoutFailure('activity timed out', undefined, TimeoutType.START_TO_CLOSE);
+  const failure = defaultFailureConverter.errorToFailure(error, defaultPayloadConverter);
+  t.is(failure.timeoutFailureInfo?.lastHeartbeatDetails, undefined);
+
+  const decoded = defaultFailureConverter.failureToError(failure, defaultPayloadConverter);
+  t.true(decoded instanceof TimeoutFailure);
+  t.is((decoded as TimeoutFailure).lastHeartbeatDetails, undefined);
 });

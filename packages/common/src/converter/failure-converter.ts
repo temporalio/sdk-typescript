@@ -373,9 +373,10 @@ export class DefaultFailureConverter implements FailureConverter {
           ...base,
           timeoutFailureInfo: {
             timeoutType: encodeTimeoutType(err.timeoutType),
-            lastHeartbeatDetails: err.lastHeartbeatDetails
-              ? { payloads: toPayloadsWithContext(payloadConverter, context, [err.lastHeartbeatDetails]) }
-              : undefined,
+            lastHeartbeatDetails:
+              err.lastHeartbeatDetails !== undefined
+                ? { payloads: toPayloadsWithContext(payloadConverter, context, [err.lastHeartbeatDetails]) }
+                : undefined,
           },
         };
       }
