@@ -378,6 +378,25 @@ test('Load profiles from non-existent file', (t) => {
   t.deepEqual(conf.profiles, {});
 });
 
+test('Load config file without profiles', (t) => {
+  for (const toml of ['', '# no profiles yet\n', '[other]\nfoo = "bar"\n']) {
+    t.deepEqual(loadClientConfig({ configSource: dataSource(toml) }), { profiles: {} });
+    t.deepEqual(loadClientConfigProfile({ configSource: dataSource(toml), overrideEnvVars: {} }), {});
+  }
+
+  withTempFile('', (filepath) => {
+    const profile = loadClientConfigProfile({
+      overrideEnvVars: { TEMPORAL_CONFIG_FILE: filepath, TEMPORAL_ADDRESS: 'env-address' },
+    });
+    t.deepEqual(profile, { address: 'env-address' });
+
+    const err = t.throws(() =>
+      loadClientConfigProfile({ overrideEnvVars: { TEMPORAL_CONFIG_FILE: filepath, TEMPORAL_PROFILE: 'custom' } })
+    );
+    t.true(String(err?.message).includes("Profile 'custom' not found"));
+  });
+});
+
 test('Load default config with missing user config dir', (t) => {
   const conf = loadClientConfig({ overrideEnvVars: {} });
   t.deepEqual(conf, { profiles: {} });
