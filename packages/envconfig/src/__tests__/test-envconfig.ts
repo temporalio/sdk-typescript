@@ -617,6 +617,28 @@ test('TEMPORAL_TLS uses enabled semantics', (t) => {
   t.is(toClientOptions(disabledProfile).connectionOptions.tls, false);
 });
 
+test('Boolean env vars are case-insensitive and ignore unrecognized values', (t) => {
+  const configSource = dataSource(dedent`
+    [profile.default]
+    address = "my-address"
+    [profile.default.tls]
+    disabled = false
+  `);
+  const tlsDisabled = (value: string) =>
+    loadClientConfigProfile({ configSource, overrideEnvVars: { TEMPORAL_TLS: value } }).tls?.disabled;
+
+  for (const value of ['true', 'TRUE', 'True', '1']) {
+    t.is(tlsDisabled(value), false, `TEMPORAL_TLS=${value}`);
+  }
+  for (const value of ['false', 'FALSE', 'False', '0']) {
+    t.is(tlsDisabled(value), true, `TEMPORAL_TLS=${value}`);
+  }
+  // Not a boolean: the value from the file is kept
+  for (const value of ['yes', 'on', '']) {
+    t.is(tlsDisabled(value), false, `TEMPORAL_TLS=${value}`);
+  }
+});
+
 // =============================================================================
 // 🚫 ERROR HANDLING
 // =============================================================================
