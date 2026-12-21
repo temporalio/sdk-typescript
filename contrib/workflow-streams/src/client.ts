@@ -465,9 +465,8 @@ export class WorkflowStreamClient {
           // become a successful end-of-stream. Only Describe confirms closure.
           let description;
           try {
-            description = await (acceptedRunId
-              ? handle.client.getHandle(this.workflowId, acceptedRunId)
-              : handle
+            description = await (
+              acceptedRunId ? handle.client.getHandle(this.workflowId, acceptedRunId) : handle
             ).describe();
           } catch {
             throw err;
