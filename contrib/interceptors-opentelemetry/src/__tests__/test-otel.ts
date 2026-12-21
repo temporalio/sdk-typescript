@@ -5,8 +5,8 @@ import * as http2 from 'http2';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import * as otelApi from '@opentelemetry/api';
-import { SpanStatusCode, createTraceState } from '@opentelemetry/api';
-import { ExportResultCode } from '@opentelemetry/core';
+import { SpanStatusCode } from '@opentelemetry/api';
+import { ExportResultCode, TraceState } from '@opentelemetry/core';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-grpc';
 import * as opentelemetry from '@opentelemetry/sdk-node';
 import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
@@ -917,7 +917,7 @@ if (RUN_INTEGRATION_TESTS) {
 
         // Get the span context and create a new one with traceState
         const originalSpanContext = parentSpan.spanContext();
-        const traceState = createTraceState('vendor1=value1,vendor2=value2');
+        const traceState = new TraceState('vendor1=value1,vendor2=value2');
         const spanContextWithTraceState = {
           ...originalSpanContext,
           traceState,
