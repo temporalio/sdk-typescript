@@ -1,0 +1,1 @@
+Fixed a bug where `Worker.run()` could stay pending forever after a fatal poll error. The Worker now drains its pollers and shuts down gracefully, honoring `shutdownGraceTime` and `shutdownForceTime`, before `run()` rejects with that error.
