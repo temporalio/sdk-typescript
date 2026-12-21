@@ -1,0 +1,1 @@
+Improve `NativeConnection.connect()` error messages when TLS fails due to missing system CA certificates (`NativeCertsNotFound`) or an untrusted certificate issuer (`UnknownIssuer`), while preserving the original error as `cause`.
