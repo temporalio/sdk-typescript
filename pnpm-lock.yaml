@@ -831,6 +831,18 @@ importers:
         specifier: ^2.0.5
         version: 2.0.5
 
+  packages/test-declarations:
+    devDependencies:
+      '@temporalio/client':
+        specifier: workspace:*
+        version: link:../client
+      '@temporalio/worker':
+        specifier: workspace:*
+        version: link:../worker
+      '@types/node':
+        specifier: ^26.6.11
+        version: 26.6.11
+
   packages/test-e2e:
     dependencies:
       ava:

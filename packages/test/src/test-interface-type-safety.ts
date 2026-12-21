@@ -1,10 +1,20 @@
 /* oxlint-disable typescript/no-unused-vars */
 
+import type { EventEmitter } from 'node:events';
 import test from 'ava';
 import type { ExternalWorkflowHandle, ChildWorkflowHandle, Workflow, ChildWorkflowOptions } from '@temporalio/workflow';
 import { defineSignal, defineQuery, defineUpdate } from '@temporalio/workflow';
-import type { WorkflowHandle } from '@temporalio/client';
+import type {
+  Client,
+  ScheduleHandle,
+  ScheduleOptions,
+  ScheduleOptionsStartWorkflowAction,
+  ScheduleUpdateOptions,
+  WorkflowHandle,
+  WorkflowStartOptions,
+} from '@temporalio/client';
 import { WorkflowUpdateStage } from '@temporalio/client';
+import type { Worker } from '@temporalio/worker';
 
 test('SignalDefinition Name type safety', (t) => {
   // @ts-expect-error Assert expect a type error when generic and concrete names do not match
@@ -169,5 +179,71 @@ test('ChildWorkflowOptions workflowIdConflictPolicy', (t) => {
     // @ts-expect-error: workflowIdConflictPolicy is not a valid option
     workflowIdConflictPolicy: 'USE_EXISTING',
   };
+  t.pass();
+});
+
+// These tests keep the schedule and Worker types as the workspace sees them; they do not reproduce the
+// declaration errors of exactOptionalPropertyTypes and @types/node 25, which packages/test-declarations checks.
+test('Schedule action type safety', (t) => {
+  // Without exactOptionalPropertyTypes, as the workspace compiles, generic code can use the action type of a
+  // generic workflow type like its start options
+  function _generic<W extends Workflow>(
+    client: Client,
+    workflowType: W,
+    action: ScheduleOptionsStartWorkflowAction<W>,
+    args: Parameters<W>,
+    start: Pick<WorkflowStartOptions<W>, 'taskQueue' | 'args'>,
+    more: Pick<WorkflowStartOptions<W>, 'retry' | 'memo'>
+  ) {
+    const _args: ScheduleOptionsStartWorkflowAction<W>['args'] = args;
+    const _withArgs: ScheduleOptionsStartWorkflowAction<W> = { ...action, args };
+    const _fromStart: ScheduleOptionsStartWorkflowAction<W> = { type: 'startWorkflow', workflowType, ...start };
+    const _withMore: ScheduleOptionsStartWorkflowAction<W> = { ...action, ...more };
+    return client.schedule.create<W>({ scheduleId: 'schedule', spec: {}, action });
+  }
+
+  // update infers the type of previous and takes the action of a generic workflow type
+  async function _update<W extends Workflow>(handle: ScheduleHandle, action: ScheduleOptionsStartWorkflowAction<W>) {
+    await handle.update<W>((previous) => ({ ...previous, action }));
+    await handle.update((previous) => ({ ...previous, state: { ...previous.state, paused: true } }));
+    // @ts-expect-error: previous is a ScheduleDescription
+    await handle.update((previous) => ({ ...previous, note: previous.nonexistent }));
+  }
+
+  // create infers the workflow type from the action and checks its arguments
+  async function _infer(client: Client, workflow: (name: string) => Promise<void>) {
+    const action = { type: 'startWorkflow', workflowType: workflow, taskQueue: 'queue' } as const;
+    await client.schedule.create({ scheduleId: 'schedule', spec: {}, action: { ...action, args: ['name'] } });
+    // @ts-expect-error: the workflow takes a string
+    await client.schedule.create({ scheduleId: 'schedule', spec: {}, action: { ...action, args: [1] } });
+    await client.schedule.create({
+      scheduleId: 'schedule',
+      spec: {},
+      action: { ...action, args: ['name'] },
+      // @ts-expect-error: unknown option
+      unknown: 1,
+    });
+  }
+
+  // The options take a startWorkflow action with a task queue
+  type _Valid = ScheduleOptions<{ type: 'startWorkflow'; workflowType: string; taskQueue: string }>;
+  // @ts-expect-error: taskQueue must be a string
+  type _NoTaskQueue = ScheduleOptions<{ type: 'startWorkflow'; workflowType: string; taskQueue: undefined }>;
+  type _ValidUpdate = ScheduleUpdateOptions<{ type: 'startWorkflow'; workflowType: string; taskQueue: string }>;
+  // @ts-expect-error: the action must start a workflow
+  type _OtherUpdate = ScheduleUpdateOptions<{ type: 'other'; workflowType: string; taskQueue: string }>;
+  t.pass();
+});
+
+test('Worker subclasses can use evictionsEmitter as an EventEmitter', (t) => {
+  function _assertion(Base: typeof Worker) {
+    return class extends Base {
+      evictionListeners(): number {
+        const emitter: EventEmitter = this.evictionsEmitter;
+        emitter.on('eviction', () => undefined);
+        return this.evictionsEmitter.listenerCount('eviction');
+      }
+    };
+  }
   t.pass();
 });
