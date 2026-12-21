@@ -386,6 +386,29 @@ test('Default keepalive settings are set while maintaining user provided channel
   t.is(channelArgs['grpc.keepalive_permit_without_calls'], 0);
 });
 
+test('Client Connection: accepts responses larger than the grpc-js default of 4 MB', async (t) => {
+  const server = new grpc.Server();
+  server.addService(workflowServiceProtoDescriptor.temporal.api.workflowservice.v1.WorkflowService.service, {
+    listNamespaces(
+      _call: grpc.ServerUnaryCall<
+        temporal.api.workflowservice.v1.IListNamespacesRequest,
+        temporal.api.workflowservice.v1.IListNamespacesResponse
+      >,
+      callback: grpc.sendUnaryData<temporal.api.workflowservice.v1.IListNamespacesResponse>
+    ) {
+      callback(null, { nextPageToken: Buffer.alloc(5 * 1024 * 1024) });
+    },
+  });
+  const port = await bindLocalhost(server);
+  const connection = Connection.lazy({ address: `127.0.0.1:${port}` });
+
+  const response = await connection.workflowService.listNamespaces({});
+
+  t.is(response.nextPageToken.length, 5 * 1024 * 1024);
+  await connection.close();
+  server.forceShutdown();
+});
+
 test('Can configure TLS + call credentials', async (t) => {
   const meta = Array<string[]>();
 
