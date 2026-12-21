@@ -36,7 +36,17 @@ async function compileProtos(dtsOutputFile: string, ...args: string[]) {
   ];
 
   console.log(`Creating protobuf JS definitions`);
-  await promisify(pbjs.main)([...pbjsArgs, '--target', 'json-module', '--out', jsOutputFile]);
+  const jsModule = await promisify(pbjs.main)([...pbjsArgs, '--target', 'json-module']);
+  // pbjs always pretty-prints the descriptor, which webpack also embeds in the inline workflow source map.
+  const descriptor = jsModule?.match(/\n[ \t]*\.addJSON\((.*?)\);\r?\n/s)?.[1];
+  if (!jsModule || !descriptor) {
+    throw new Error('Expected a JSON descriptor in the pbjs addJSON call');
+  }
+  const compactDescriptor = JSON.stringify(JSON.parse(descriptor));
+  await writeFile(
+    jsOutputFile,
+    jsModule.replace(descriptor, () => compactDescriptor)
+  );
 
   console.log(`Creating protobuf TS definitions`);
   try {
