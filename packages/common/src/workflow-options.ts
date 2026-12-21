@@ -268,7 +268,9 @@ export function extractWorkflowTypeAndConfig<T extends Workflow>(
     return { type: workflowTypeOrFunc, typeInfo: callSiteTypeInfo };
   }
   if (typeof workflowTypeOrFunc === 'function') {
-    if (!workflowTypeOrFunc.name) {
+    // `fn.bind()` renames `fn` to `bound fn`, but the Worker registers it under its export name
+    const type = workflowTypeOrFunc.name.replace(/^(?:bound )+/, '');
+    if (!type) {
       throw new TypeError('Invalid workflow type: the workflow function is anonymous');
     }
     if (callSiteTypeInfo !== undefined) {
@@ -282,7 +284,7 @@ export function extractWorkflowTypeAndConfig<T extends Workflow>(
       ? workflowTypeOrFunc.staticOptions.typeInfo
       : undefined;
     return {
-      type: workflowTypeOrFunc.name,
+      type,
       typeInfo: definitionTypeInfo,
     };
   }
