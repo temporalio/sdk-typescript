@@ -120,7 +120,7 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
   private pristineObj?: object;
 
   constructor(
-    script: vm.Script,
+    protected readonly script: vm.Script,
     protected readonly workflowBundle: WorkflowBundleWithSourceMapAndFilename,
     protected readonly isolateExecutionTimeoutMs: number,
     /** Known activity names registered on the executing worker */
@@ -132,6 +132,11 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
       ReusableVMWorkflowCreator.unhandledRejectionHandlerHasBeenSet = true;
     }
 
+    this.initializeContext();
+  }
+
+  private initializeContext(): void {
+    const { script, isolateExecutionTimeoutMs } = this;
     this._context = vm.createContext({}, { microtaskMode: 'afterEvaluate' }) as vm.Context & typeof globalThis;
     if (isBun) {
       vm.runInContext(generateBunNumericGlobalPropertiesWorkaroundScript(), this._context, {
@@ -228,6 +233,7 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
     const context = this.context;
     const holder: BagHolder = { bag: this.pristineObj! };
     const { isolateExecutionTimeoutMs } = this;
+    const initializeContext = this.initializeContext.bind(this);
 
     const workflowModule: WorkflowModule = new Proxy(
       {},
@@ -242,6 +248,10 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
                 displayErrors: true,
               });
             } catch (err) {
+              if ((err as { code?: unknown } | null)?.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') {
+                // Recreate the context so stale work cannot run under a new activator.
+                initializeContext();
+              }
               throw toDeadlockErrorIfVmTimeout(err, isolateExecutionTimeoutMs);
             }
           };
@@ -307,6 +317,9 @@ type WorkflowModule = typeof internals;
  */
 export class ReusableVMWorkflow extends BaseVMWorkflow {
   public async dispose(): Promise<void> {
+    await new Promise(setImmediate);
+    // Drain pending microtasks before disposing the activator.
+    this.workflowModule.evaluate('');
     this.workflowModule.dispose();
     ReusableVMWorkflowCreator.workflowByRunId.delete(this.runId);
   }

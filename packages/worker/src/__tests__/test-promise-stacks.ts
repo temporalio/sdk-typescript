@@ -238,6 +238,33 @@ testWithPromiseHooks('reusable VM alternates real Activators without mixing Prom
   t.deepEqual([...secondStore.promiseToStack.keys()], [secondPromise]);
 });
 
+testWithPromiseHooks('reusable VM does not run aborted workflow microtasks in another workflow', async (t) => {
+  const first = await createSandbox(t, ReusableVMWorkflowCreator);
+
+  const error = t.throws(() =>
+    first.evaluate(
+      `Promise.resolve().then(() => {
+        __TEMPORAL_ACTIVATOR__.mutateWorkflowInfo((info) => ({
+          ...info,
+          memo: { ...info.memo, progress: { writtenBy: 'aborted' } },
+        }));
+      });
+      while (true) {}`
+    )
+  );
+  t.regex(error!.message, /TMPRL1101/);
+
+  const second = (await first.creator.createWorkflow({
+    info: makeWorkflowInfo('victim'),
+    now: Date.now(),
+    randomnessSeed: [4, 5, 6],
+    showStackTraceSources: true,
+  })) as BaseVMWorkflow;
+  t.teardown(() => second.dispose());
+  const activator = second.workflowModule.evaluate('return __TEMPORAL_ACTIVATOR__') as Activator;
+  t.is(activator.info.memo, undefined);
+});
+
 // -------------------------------------------------------------------------------------------------
 // Test helpers
 // -------------------------------------------------------------------------------------------------
