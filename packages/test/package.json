@@ -64,7 +64,8 @@
   "devDependencies": {
     "@types/async-retry": "^1.4.8",
     "@types/istanbul-lib-coverage": "^2.0.6",
-    "@types/pidusage": "^2.0.5"
+    "@types/pidusage": "^2.0.5",
+    "reflect-metadata": "0.2.2"
   },
   "bugs": {
     "url": "https://github.com/temporalio/sdk-typescript/issues"

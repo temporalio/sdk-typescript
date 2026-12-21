@@ -48,6 +48,12 @@ function generateCallIntoScopeScript(): string {
         globalThis.__TEMPORAL_BAG_HOLDER__ = holder;
       }
 
+      if (fn === 'initRuntime') {
+        // Give polyfills like reflect-metadata a workflow-local object to extend.
+        const reflect = globalThis.Reflect;
+        globalThis.Reflect = Object.create(Object.getPrototypeOf(reflect), Object.getOwnPropertyDescriptors(reflect));
+      }
+
       return __TEMPORAL__.api[fn](...args);
     };
     Object.defineProperty(globalThis, '__TEMPORAL_CALL_INTO_SCOPE', {
