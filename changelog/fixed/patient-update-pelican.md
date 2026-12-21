@@ -1,0 +1,1 @@
+Fixed a Workflow Task failure that left a cancelled Workflow running when an Update handler finished in a later activation, after the Workflow had already completed or been cancelled. Commands produced after a terminal command are now dropped, except Query responses.

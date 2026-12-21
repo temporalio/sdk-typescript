@@ -225,9 +225,12 @@ export function concludeActivation(): coresdk.workflow_completion.IWorkflowActiv
   try {
     activator.rejectBufferedUpdates();
     const intercept = composeInterceptors(activator.interceptors.internals, 'concludeActivation', (input) => input);
+    // Unfinished handlers are only reported once, when the terminal command is concluded, not again by
+    // every later activation of the same Workflow Task.
+    const terminalAlreadyConcluded = activator.terminalCommandConcluded;
     const activationCompletion = activator.concludeActivation();
     const { commands } = intercept({ commands: activationCompletion.commands });
-    if (activator.completed) {
+    if (activator.completed && !terminalAlreadyConcluded) {
       activator.warnIfUnfinishedHandlers();
     }
     return {
