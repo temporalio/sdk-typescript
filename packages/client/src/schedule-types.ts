@@ -149,7 +149,7 @@ export type ScheduleUpdateOptions<A extends ScheduleOptionsAction = ScheduleOpti
   Omit<ScheduleOptions, 'scheduleId' | 'memo'>,
   {
     action: A;
-    state: Omit<ScheduleOptions['state'], 'triggerImmediately' | 'backfill'>;
+    state: Omit<NonNullable<ScheduleOptions['state']>, 'triggerImmediately' | 'backfill'>;
   }
 >;
 
