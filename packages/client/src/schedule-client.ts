@@ -113,7 +113,7 @@ export interface ScheduleHandle {
   /**
    * Unpause the Schedule
    *
-   * @param note A new {@link ScheduleDescription.note}. Defaults to `"Unpaused via TypeScript SDK"
+   * @param note A new {@link ScheduleDescription.note}. Defaults to `"Unpaused via TypeScript SDK"`
    */
   unpause(note?: string): Promise<void>;
 
@@ -561,13 +561,13 @@ export class ScheduleClient extends BaseClient {
 
       async pause(note?: string): Promise<void> {
         await this.client._patchSchedule(this.scheduleId, {
-          pause: note ?? 'Paused via TypeScript SDK"',
+          pause: note ?? 'Paused via TypeScript SDK',
         });
       },
 
       async unpause(note?): Promise<void> {
         await this.client._patchSchedule(this.scheduleId, {
-          unpause: note ?? 'Unpaused via TypeScript SDK"',
+          unpause: note ?? 'Unpaused via TypeScript SDK',
         });
       },
 
