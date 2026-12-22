@@ -38,3 +38,24 @@ for (const [overlap, expected] of policies) {
     });
   });
 }
+
+for (const [method, expected] of [
+  ['pause', 'Paused via TypeScript SDK'],
+  ['unpause', 'Unpaused via TypeScript SDK'],
+] as const) {
+  test(`${method} uses the documented default note`, async (t) => {
+    const connection = Connection.lazy();
+    t.teardown(() => connection.close());
+    t.plan(1);
+    connection.workflowService.patchSchedule = Object.assign(
+      async (request: temporal.api.workflowservice.v1.IPatchScheduleRequest) => {
+        t.is(request.patch?.[method], expected);
+        return temporal.api.workflowservice.v1.PatchScheduleResponse.create();
+      },
+      connection.workflowService.patchSchedule
+    );
+
+    const client = new ScheduleClient({ connection });
+    await client.getHandle('default-note')[method]();
+  });
+}
