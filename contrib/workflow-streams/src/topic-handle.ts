@@ -41,10 +41,10 @@ export class TopicHandle<T = unknown> {
    * Equivalent to the underlying client's publish path; the value flows
    * through the same buffer, batch interval, and dedup sequence.
    *
-   * @param value Value to publish. Goes through the client's payload
-   *   converter at flush time. A pre-built {@link Payload} bypasses
-   *   conversion (zero-copy fast path), regardless of the handle's
-   *   bound type.
+   * @param value Value to publish. Converted via the client's payload
+   *   converter immediately (throwing synchronously if conversion fails).
+   *   A pre-built {@link Payload} bypasses conversion (zero-copy fast
+   *   path), regardless of the handle's bound type.
    * @param options.forceFlush If true, wake the flusher to send
    *   immediately (fire-and-forget — does not block the caller).
    */
