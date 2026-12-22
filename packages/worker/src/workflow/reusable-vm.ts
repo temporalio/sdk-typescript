@@ -1,4 +1,5 @@
 import vm from 'node:vm';
+import type { Activator } from '@temporalio/workflow/internal';
 import type * as internals from '@temporalio/workflow/internal/worker-interface';
 import { IllegalStateError } from '@temporalio/common';
 import { native } from '@temporalio/core-bridge';
@@ -118,6 +119,8 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
    */
   private _context?: vm.Context & typeof globalThis;
   private pristineObj?: object;
+  private readonly retiredContexts = new Set<vm.Context>();
+  private readonly activeWorkflowsByContext = new Map<vm.Context, number>();
 
   constructor(
     protected readonly script: vm.Script,
@@ -149,6 +152,7 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
       displayErrors: true,
     });
 
+    const context = this.context;
     const sharedModules = new Map<string | symbol, any>();
     const __webpack_module_cache__ = new Proxy(
       {},
@@ -159,11 +163,11 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
           if (sharedModule) {
             return sharedModule;
           }
-          const moduleCache = this.context.__TEMPORAL_ACTIVATOR__?.moduleCache;
+          const moduleCache = context.__TEMPORAL_ACTIVATOR__?.moduleCache;
           return moduleCache?.get(p);
         },
         set: (_, p: string, val) => {
-          const moduleCache = this.context.__TEMPORAL_ACTIVATOR__?.moduleCache;
+          const moduleCache = context.__TEMPORAL_ACTIVATOR__?.moduleCache;
           if (moduleCache != null) {
             moduleCache.set(p, val);
           } else {
@@ -234,6 +238,7 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
     const holder: BagHolder = { bag: this.pristineObj! };
     const { isolateExecutionTimeoutMs } = this;
     const initializeContext = this.initializeContext.bind(this);
+    const { retiredContexts, activeWorkflowsByContext } = this;
 
     const workflowModule: WorkflowModule = new Proxy(
       {},
@@ -249,6 +254,7 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
               });
             } catch (err) {
               if ((err as { code?: unknown } | null)?.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') {
+                retiredContexts.add(context);
                 // Recreate the context so stale work cannot run under a new activator.
                 initializeContext();
               }
@@ -268,7 +274,20 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
       patchActivationCallback: this.patchActivationCallback,
     });
     const activator = context.__TEMPORAL_ACTIVATOR__!;
-    const newVM = new ReusableVMWorkflow(options.info.runId, context, activator, workflowModule);
+    const onDisposed = () => {
+      ReusableVMWorkflowCreator.workflowByRunId.delete(options.info.runId);
+      const remaining = (activeWorkflowsByContext.get(context) ?? 1) - 1;
+      if (remaining > 0) {
+        activeWorkflowsByContext.set(context, remaining);
+        return;
+      }
+      activeWorkflowsByContext.delete(context);
+      if (retiredContexts.delete(context)) {
+        vm.runInContext(`__TEMPORAL__.api.destroy()`, context);
+      }
+    };
+    const newVM = new ReusableVMWorkflow(options.info.runId, context, activator, workflowModule, onDisposed);
+    activeWorkflowsByContext.set(context, (activeWorkflowsByContext.get(context) ?? 0) + 1);
     ReusableVMWorkflowCreator.workflowByRunId.set(options.info.runId, newVM);
     return newVM;
   }
@@ -316,12 +335,22 @@ type WorkflowModule = typeof internals;
  * A Workflow implementation using Node.js' built-in `vm` module
  */
 export class ReusableVMWorkflow extends BaseVMWorkflow {
+  constructor(
+    runId: string,
+    context: vm.Context,
+    activator: Activator,
+    workflowModule: WorkflowModule,
+    private readonly onDisposed: () => void
+  ) {
+    super(runId, context, activator, workflowModule);
+  }
+
   public async dispose(): Promise<void> {
     await new Promise(setImmediate);
     // Drain pending microtasks before disposing the activator.
     this.workflowModule.evaluate('');
     this.workflowModule.dispose();
-    ReusableVMWorkflowCreator.workflowByRunId.delete(this.runId);
+    this.onDisposed();
   }
 }
 
