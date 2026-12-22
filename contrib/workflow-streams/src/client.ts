@@ -114,7 +114,7 @@ export class WorkflowStreamClient {
   private readonly maxBatchSize: number | undefined;
   private readonly maxRetryDurationMs: number;
   private readonly payloadConverter: PayloadConverter;
-  private buffer: Array<{ topic: string; value: unknown }> = [];
+  private buffer: PublishEntry[] = [];
   private pending: PublishEntry[] | null = null;
   private pendingSeq = 0;
   private pendingStartedAt: number | null = null;
@@ -288,6 +288,12 @@ export class WorkflowStreamClient {
   }
 
   private publishToTopic(topic: string, value: unknown, forceFlush: boolean): void {
+    // Convert and wire-encode at publish time so unconvertible values throw
+    // synchronously at the call site without dropping other buffered items,
+    // and mutable objects are snapshotted immediately.
+    const payload: Payload = isPayload(value) ? value : this.payloadConverter.toPayload(value);
+    const entry: PublishEntry = { topic, data: encodePayloadWire(payload) };
+
     // Lazy-start the background flusher on first publish. Skipped if dispose
     // already ran, so a publish-after-dispose surfaces as a buffered item that
     // never flushes (which the next dispose would catch) rather than silently
@@ -295,20 +301,10 @@ export class WorkflowStreamClient {
     if (this.flusherTask === undefined && !this.flusherStopped) {
       this.flusherTask = this.runFlusher();
     }
-    this.buffer.push({ topic, value });
+    this.buffer.push(entry);
     if (forceFlush || (this.maxBatchSize !== undefined && this.buffer.length >= this.maxBatchSize)) {
       this.flushEvent.set();
     }
-  }
-
-  private encodeBuffer(entries: Array<{ topic: string; value: unknown }>): PublishEntry[] {
-    const out: PublishEntry[] = new Array(entries.length);
-    for (let i = 0; i < entries.length; i++) {
-      const { topic, value } = entries[i]!;
-      const payload: Payload = isPayload(value) ? value : this.payloadConverter.toPayload(value);
-      out[i] = { topic, data: encodePayloadWire(payload) };
-    }
-    return out;
   }
 
   private async runFlusher(): Promise<void> {
@@ -376,11 +372,8 @@ export class WorkflowStreamClient {
       batch = this.pending;
       seq = this.pendingSeq;
     } else if (this.buffer.length > 0) {
-      // New batch path: encode at flush time so the payload converter is
-      // applied once per item.
-      const raw = this.buffer;
+      batch = this.buffer;
       this.buffer = [];
-      batch = this.encodeBuffer(raw);
       seq = this.sequence + 1;
       this.pending = batch;
       this.pendingSeq = seq;
