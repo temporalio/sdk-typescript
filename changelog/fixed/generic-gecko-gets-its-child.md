@@ -1,0 +1,1 @@
+Generic helpers that pass `WithWorkflowArgs<W, Omit<ChildWorkflowOptions, 'typeInfo'>>` to `startChild()` or `executeChild()` with a Workflow function compile again; passing `typeInfo` together with a Workflow function is still a type error.

@@ -934,7 +934,11 @@ export function getExternalWorkflowHandle(workflowId: string, runId?: string): E
   };
 }
 
-type ChildWorkflowDefinitionOptions = Omit<ChildWorkflowOptions, 'typeInfo'> & { typeInfo?: never };
+// A single mapped type rather than `Omit<...> & { typeInfo?: never }`: the intersection is not assignable from
+// `WithWorkflowArgs<W, Omit<ChildWorkflowOptions, 'typeInfo'>>` when `W` is a type parameter (#2826).
+type ChildWorkflowDefinitionOptions = {
+  [K in keyof ChildWorkflowOptions]: K extends 'typeInfo' ? never : ChildWorkflowOptions[K];
+};
 
 /**
  * Start a child Workflow execution

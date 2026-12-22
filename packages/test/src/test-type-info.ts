@@ -12,7 +12,8 @@ import type {
 } from '@temporalio/client';
 import { Client, WithStartWorkflowOperation, WorkflowFailedError } from '@temporalio/client';
 import { workflowInterceptorModules } from '@temporalio/testing';
-import { executeChild, proxyActivities } from '@temporalio/workflow';
+import type { ChildWorkflowOptions, WithWorkflowArgs, Workflow } from '@temporalio/workflow';
+import { executeChild, proxyActivities, startChild } from '@temporalio/workflow';
 import type { TestWorkflowEnvironment } from './helpers';
 import { configurableHelpers, makeTestFunction } from './helpers-integration';
 import {
@@ -905,6 +906,28 @@ test('Child Workflow definitions reject call-site TypeInfo', (t) => {
   function _assertChildWorkflowTypeInfoTypes() {
     // @ts-expect-error TypeInfo must be defined on a referenced Workflow function.
     void executeChild(workflowWithTypeInfo, { args: [new Order('order-1', 12345n)], typeInfo: workflowTypeInfo });
+  }
+
+  t.pass();
+});
+
+test('Child Workflow definitions accept generic options without TypeInfo', (t) => {
+  type Options = Omit<ChildWorkflowOptions, 'typeInfo'>;
+
+  function _startChildWorkflow<W extends Workflow>(workflow: W, options: WithWorkflowArgs<W, Options>) {
+    return startChild(workflow, options);
+  }
+
+  function _executeChildWorkflow<W extends Workflow>(workflow: W, options: WithWorkflowArgs<W, Options>) {
+    return executeChild(workflow, options);
+  }
+
+  function _assertTypeInfoStillRejected<W extends Workflow>(
+    workflow: W,
+    options: WithWorkflowArgs<W, ChildWorkflowOptions>
+  ) {
+    // @ts-expect-error Options that may carry TypeInfo are still rejected with a Workflow function.
+    void startChild(workflow, options);
   }
 
   t.pass();
