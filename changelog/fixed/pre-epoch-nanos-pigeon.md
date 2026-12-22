@@ -1,0 +1,1 @@
+Fixed a bug where `Date`s and durations before 1970-01-01 were converted to protobuf timestamps with negative `nanos`, which encodes a time up to one second earlier than intended (for example a schedule `startAt` before the epoch).

@@ -56,7 +56,8 @@ export function tsToMs(ts: Timestamp | null | undefined): number {
 
 export function msNumberToTs(millis: number): Timestamp {
   const seconds = Math.floor(millis / 1000);
-  const nanos = (millis % 1000) * 1000000;
+  // `%` keeps the sign of millis, which would give negative nanos before the epoch
+  const nanos = (millis - seconds * 1000) * 1000000;
   if (Number.isNaN(seconds) || Number.isNaN(nanos)) {
     throw new ValueError(`Invalid millis ${millis}`);
   }
