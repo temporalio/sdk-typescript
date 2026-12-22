@@ -1,0 +1,1 @@
+Fix `ScheduleHandle.update()` accepting any value as the returned `state`. Values of the wrong type, and object literals setting the create-only `triggerImmediately` or `backfill` fields, are now type errors.

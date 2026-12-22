@@ -3,7 +3,7 @@
 import test from 'ava';
 import type { ExternalWorkflowHandle, ChildWorkflowHandle, Workflow, ChildWorkflowOptions } from '@temporalio/workflow';
 import { defineSignal, defineQuery, defineUpdate } from '@temporalio/workflow';
-import type { WorkflowHandle } from '@temporalio/client';
+import type { ScheduleHandle, WorkflowHandle } from '@temporalio/client';
 import { WorkflowUpdateStage } from '@temporalio/client';
 
 test('SignalDefinition Name type safety', (t) => {
@@ -169,5 +169,28 @@ test('ChildWorkflowOptions workflowIdConflictPolicy', (t) => {
     // @ts-expect-error: workflowIdConflictPolicy is not a valid option
     workflowIdConflictPolicy: 'USE_EXISTING',
   };
+  t.pass();
+});
+
+test('ScheduleHandle.update type-checks the returned state', (t) => {
+  async function _assertion(handle: ScheduleHandle) {
+    // @ts-expect-error: paused must be a boolean
+    await handle.update((prev) => ({ ...prev, state: { paused: 'false' } }));
+    // @ts-expect-error: remainingActions must be a number
+    await handle.update((prev) => ({ ...prev, state: { remainingActions: 'abc' } }));
+    // @ts-expect-error: triggerImmediately is only valid on create
+    await handle.update((prev) => ({ ...prev, state: { triggerImmediately: true } }));
+    // @ts-expect-error: backfill is only valid on create
+    await handle.update((prev) => ({ ...prev, state: { backfill: [] } }));
+    // @ts-expect-error: state must be an object
+    await handle.update((prev) => ({ ...prev, state: 42 }));
+    // valid
+    await handle.update((prev) => prev);
+    await handle.update((prev) => ({ ...prev }));
+    await handle.update((prev) => ({ ...prev, state: {} }));
+    await handle.update((prev) => ({ ...prev, state: { ...prev.state, paused: false } }));
+    await handle.update((prev) => ({ ...prev, state: { ...prev.state, remainingActions: undefined } }));
+    await handle.update((prev) => ({ ...prev, state: { paused: true, note: 'note', remainingActions: 1 } }));
+  }
   t.pass();
 });
