@@ -1,3 +1,4 @@
+import vm from 'node:vm';
 import type { ExecutionContext } from 'ava';
 import test from 'ava';
 import { TypedSearchAttributes } from '@temporalio/common';
@@ -236,6 +237,173 @@ testWithPromiseHooks('reusable VM alternates real Activators without mixing Prom
 
   t.deepEqual([...first.store.promiseToStack.keys()], [firstPromise]);
   t.deepEqual([...secondStore.promiseToStack.keys()], [secondPromise]);
+});
+
+testWithPromiseHooks('reusable VM does not run aborted workflow microtasks in another workflow', async (t) => {
+  const first = await createSandbox(t, ReusableVMWorkflowCreator);
+
+  const error = t.throws(() =>
+    first.evaluate(
+      `Promise.resolve().then(() => {
+        __TEMPORAL_ACTIVATOR__.mutateWorkflowInfo((info) => ({
+          ...info,
+          memo: { ...info.memo, progress: { writtenBy: 'aborted' } },
+        }));
+      });
+      while (true) {}`
+    )
+  );
+  t.regex(error!.message, /TMPRL1101/);
+
+  const second = (await first.creator.createWorkflow({
+    info: makeWorkflowInfo('victim'),
+    now: Date.now(),
+    randomnessSeed: [4, 5, 6],
+    showStackTraceSources: true,
+  })) as BaseVMWorkflow;
+  t.teardown(() => second.dispose());
+  const activator = second.workflowModule.evaluate('return __TEMPORAL_ACTIVATOR__') as Activator;
+  t.is(activator.info.memo, undefined);
+});
+
+testWithPromiseHooks(
+  'reusable VM drains timed-out microtasks before an already cached workflow activates',
+  async (t) => {
+    const first = await createSandbox(t, ReusableVMWorkflowCreator);
+    const victim = (await first.creator.createWorkflow({
+      info: makeWorkflowInfo('cached-victim'),
+      now: Date.now(),
+      randomnessSeed: [4, 5, 6],
+      showStackTraceSources: true,
+    })) as BaseVMWorkflow;
+    t.teardown(() => victim.dispose());
+
+    const error = t.throws(() =>
+      first.evaluate(
+        `Promise.resolve().then(() => {
+        __TEMPORAL_ACTIVATOR__.mutateWorkflowInfo((info) => ({
+          ...info,
+          memo: { ...info.memo, progress: { writtenBy: 'aborted' } },
+        }));
+      });
+      while (true) {}`
+      )
+    );
+    t.regex(error!.message, /TMPRL1101/);
+
+    victim.workflowModule.evaluate('');
+    const activator = victim.workflowModule.evaluate('return __TEMPORAL_ACTIVATOR__') as Activator;
+    t.is(activator.info.memo, undefined);
+  }
+);
+
+testWithPromiseHooks('reusable VM blocks a retired context when its microtask drain fails', async (t) => {
+  const first = await createSandbox(t, ReusableVMWorkflowCreator);
+  const victim = (await first.creator.createWorkflow({
+    info: makeWorkflowInfo('undrained-victim'),
+    now: Date.now(),
+    randomnessSeed: [4, 5, 6],
+    showStackTraceSources: true,
+  })) as BaseVMWorkflow;
+  t.teardown(() => victim.dispose());
+  const victimActivator = victim.workflowModule.evaluate('return __TEMPORAL_ACTIVATOR__') as Activator;
+
+  const error = t.throws(() =>
+    first.evaluate(
+      `Promise.resolve().then(() => {
+        __TEMPORAL_ACTIVATOR__.mutateWorkflowInfo((info) => ({
+          ...info,
+          memo: { ...info.memo, progress: { writtenBy: 'aborted' } },
+        }));
+        while (true) {}
+      });
+      while (true) {}`
+    )
+  );
+  t.regex(error!.message, /TMPRL1101/);
+
+  const retiredError = t.throws(() => victim.workflowModule.evaluate(''));
+  t.regex(retiredError!.message, /retired V8 context/);
+  t.is(victimActivator.info.memo, undefined);
+});
+
+testWithPromiseHooks('reusable VM keeps module caches bound to their original context after a timeout', async (t) => {
+  const first = await createSandbox(t, ReusableVMWorkflowCreator);
+  const second = (await first.creator.createWorkflow({
+    info: makeWorkflowInfo('cache-second'),
+    now: Date.now(),
+    randomnessSeed: [4, 5, 6],
+    showStackTraceSources: true,
+  })) as BaseVMWorkflow;
+  t.teardown(() => second.dispose());
+  second.workflowModule.evaluate(`__TEMPORAL_ACTIVATOR__.moduleCache.set('owner', 'second')`);
+
+  const error = t.throws(() => first.evaluate('while (true) {}'));
+  t.regex(error!.message, /TMPRL1101/);
+
+  const third = (await first.creator.createWorkflow({
+    info: makeWorkflowInfo('cache-third'),
+    now: Date.now(),
+    randomnessSeed: [4, 5, 6],
+    showStackTraceSources: true,
+  })) as BaseVMWorkflow;
+  t.teardown(() => third.dispose());
+  third.workflowModule.evaluate(`__TEMPORAL_ACTIVATOR__.moduleCache.set('owner', 'third')`);
+
+  t.is(second.workflowModule.evaluate('return __webpack_module_cache__.owner'), 'second');
+  second.workflowModule.evaluate(`__webpack_module_cache__.written = 'second'`);
+  t.is(second.workflowModule.evaluate(`return __TEMPORAL_ACTIVATOR__.moduleCache.get('written')`), 'second');
+  t.is(third.workflowModule.evaluate(`return __TEMPORAL_ACTIVATOR__.moduleCache.get('written')`), undefined);
+});
+
+testWithPromiseHooks('reusable VM destroys retired contexts after their workflows are disposed', async (t) => {
+  const creator = await ReusableVMWorkflowCreator.create(bundle, 1000, new Set());
+  t.teardown(() => creator.destroy());
+  const context = (creator as unknown as { context: vm.Context & typeof globalThis }).context;
+  const initialDestructorCount = context.__temporal_globalSandboxDestructors?.length ?? 0;
+  vm.runInContext('new AsyncLocalStorage()', context);
+  const retiredDestructorCount = initialDestructorCount + 1;
+  t.is(context.__temporal_globalSandboxDestructors!.length, retiredDestructorCount);
+
+  const first = (await creator.createWorkflow({
+    info: makeWorkflowInfo('destructor-first'),
+    now: Date.now(),
+    randomnessSeed: [1, 2, 3],
+    showStackTraceSources: true,
+  })) as BaseVMWorkflow;
+  let firstDisposed = false;
+  t.teardown(async () => {
+    if (!firstDisposed) await first.dispose();
+  });
+  const second = (await creator.createWorkflow({
+    info: makeWorkflowInfo('destructor-second'),
+    now: Date.now(),
+    randomnessSeed: [4, 5, 6],
+    showStackTraceSources: true,
+  })) as BaseVMWorkflow;
+  let secondDisposed = false;
+  t.teardown(async () => {
+    if (!secondDisposed) await second.dispose();
+  });
+
+  const error = t.throws(() => first.workflowModule.evaluate('while (true) {}'));
+  t.regex(error!.message, /TMPRL1101/);
+
+  const replacement = (await creator.createWorkflow({
+    info: makeWorkflowInfo('destructor-replacement'),
+    now: Date.now(),
+    randomnessSeed: [4, 5, 6],
+    showStackTraceSources: true,
+  })) as BaseVMWorkflow;
+  t.teardown(() => replacement.dispose());
+
+  await first.dispose();
+  firstDisposed = true;
+  t.is(context.__temporal_globalSandboxDestructors!.length, retiredDestructorCount);
+
+  await second.dispose();
+  secondDisposed = true;
+  t.is(context.__temporal_globalSandboxDestructors!.length, 0);
 });
 
 // -------------------------------------------------------------------------------------------------
