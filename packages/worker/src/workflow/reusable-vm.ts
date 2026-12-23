@@ -21,6 +21,7 @@ interface BagHolder {
 
 const callIntoVmScript = new vm.Script(`__TEMPORAL_CALL_INTO_SCOPE()`);
 const preloadModulesScript = new vm.Script(`__TEMPORAL__.preloadModules?.()`);
+const failedToDrainErrorMessage = 'Tried to use a retired V8 context after its microtask drain failed';
 
 function generateCallIntoScopeScript(): string {
   return `{
@@ -120,6 +121,7 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
   private _context?: vm.Context & typeof globalThis;
   private pristineObj?: object;
   private readonly retiredContexts = new Set<vm.Context>();
+  private readonly failedToDrainContexts = new Set<vm.Context>();
   private readonly activeWorkflowsByContext = new Map<vm.Context, number>();
 
   constructor(
@@ -238,13 +240,16 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
     const holder: BagHolder = { bag: this.pristineObj! };
     const { isolateExecutionTimeoutMs } = this;
     const initializeContext = this.initializeContext.bind(this);
-    const { retiredContexts, activeWorkflowsByContext } = this;
+    const { retiredContexts, failedToDrainContexts, activeWorkflowsByContext } = this;
 
     const workflowModule: WorkflowModule = new Proxy(
       {},
       {
         get(_: any, fn: string) {
           return (...args: any[]) => {
+            if (failedToDrainContexts.has(context) && fn !== 'dispose') {
+              throw new IllegalStateError(failedToDrainErrorMessage);
+            }
             // By the time we get out of this call, all microtasks will have been executed
             context.__temporal_args = [holder, fn, args];
             try {
@@ -257,6 +262,16 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
                 retiredContexts.add(context);
                 // Recreate the context so stale work cannot run under a new activator.
                 initializeContext();
+                try {
+                  // Drain leftover microtasks under the aborted workflow's own activator.
+                  context.__temporal_args = [holder, 'evaluate', ['']];
+                  callIntoVmScript.runInContext(context, {
+                    timeout: isolateExecutionTimeoutMs,
+                    displayErrors: true,
+                  });
+                } catch {
+                  failedToDrainContexts.add(context);
+                }
               }
               throw toDeadlockErrorIfVmTimeout(err, isolateExecutionTimeoutMs);
             }
@@ -283,6 +298,7 @@ export class ReusableVMWorkflowCreator implements WorkflowCreator {
       }
       activeWorkflowsByContext.delete(context);
       if (retiredContexts.delete(context)) {
+        failedToDrainContexts.delete(context);
         vm.runInContext(`__TEMPORAL__.api.destroy()`, context);
       }
     };
@@ -347,10 +363,18 @@ export class ReusableVMWorkflow extends BaseVMWorkflow {
 
   public async dispose(): Promise<void> {
     await new Promise(setImmediate);
-    // Drain pending microtasks before disposing the activator.
-    this.workflowModule.evaluate('');
-    this.workflowModule.dispose();
-    this.onDisposed();
+    try {
+      // Drain pending microtasks before disposing the activator.
+      this.workflowModule.evaluate('');
+    } catch (err) {
+      if ((err as Error).message !== failedToDrainErrorMessage) throw err;
+    } finally {
+      try {
+        this.workflowModule.dispose();
+      } finally {
+        this.onDisposed();
+      }
+    }
   }
 }
 

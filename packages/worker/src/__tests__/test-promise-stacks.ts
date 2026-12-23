@@ -266,6 +266,67 @@ testWithPromiseHooks('reusable VM does not run aborted workflow microtasks in an
   t.is(activator.info.memo, undefined);
 });
 
+testWithPromiseHooks(
+  'reusable VM drains timed-out microtasks before an already cached workflow activates',
+  async (t) => {
+    const first = await createSandbox(t, ReusableVMWorkflowCreator);
+    const victim = (await first.creator.createWorkflow({
+      info: makeWorkflowInfo('cached-victim'),
+      now: Date.now(),
+      randomnessSeed: [4, 5, 6],
+      showStackTraceSources: true,
+    })) as BaseVMWorkflow;
+    t.teardown(() => victim.dispose());
+
+    const error = t.throws(() =>
+      first.evaluate(
+        `Promise.resolve().then(() => {
+        __TEMPORAL_ACTIVATOR__.mutateWorkflowInfo((info) => ({
+          ...info,
+          memo: { ...info.memo, progress: { writtenBy: 'aborted' } },
+        }));
+      });
+      while (true) {}`
+      )
+    );
+    t.regex(error!.message, /TMPRL1101/);
+
+    victim.workflowModule.evaluate('');
+    const activator = victim.workflowModule.evaluate('return __TEMPORAL_ACTIVATOR__') as Activator;
+    t.is(activator.info.memo, undefined);
+  }
+);
+
+testWithPromiseHooks('reusable VM blocks a retired context when its microtask drain fails', async (t) => {
+  const first = await createSandbox(t, ReusableVMWorkflowCreator);
+  const victim = (await first.creator.createWorkflow({
+    info: makeWorkflowInfo('undrained-victim'),
+    now: Date.now(),
+    randomnessSeed: [4, 5, 6],
+    showStackTraceSources: true,
+  })) as BaseVMWorkflow;
+  t.teardown(() => victim.dispose());
+  const victimActivator = victim.workflowModule.evaluate('return __TEMPORAL_ACTIVATOR__') as Activator;
+
+  const error = t.throws(() =>
+    first.evaluate(
+      `Promise.resolve().then(() => {
+        __TEMPORAL_ACTIVATOR__.mutateWorkflowInfo((info) => ({
+          ...info,
+          memo: { ...info.memo, progress: { writtenBy: 'aborted' } },
+        }));
+        while (true) {}
+      });
+      while (true) {}`
+    )
+  );
+  t.regex(error!.message, /TMPRL1101/);
+
+  const retiredError = t.throws(() => victim.workflowModule.evaluate(''));
+  t.regex(retiredError!.message, /retired V8 context/);
+  t.is(victimActivator.info.memo, undefined);
+});
+
 testWithPromiseHooks('reusable VM keeps module caches bound to their original context after a timeout', async (t) => {
   const first = await createSandbox(t, ReusableVMWorkflowCreator);
   const second = (await first.creator.createWorkflow({
