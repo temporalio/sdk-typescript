@@ -1,4 +1,3 @@
-import type { RawSourceMap } from 'source-map';
 import type {
   RetryPolicy,
   CommonWorkflowOptions,
@@ -757,8 +756,21 @@ export interface WorkflowCreateOptions {
   failureExceptionTypeNames?: string[];
 }
 
+/**
+ * The part of a Workflow bundle's source map that the Workflow runtime reads.
+ *
+ * Declared here instead of importing `RawSourceMap` from `source-map`, which is only a devDependency of this
+ * package, so the published declarations resolve with this package's own dependencies.
+ *
+ * @hidden
+ */
+export interface WorkflowSourceMap {
+  sources: string[];
+  sourcesContent?: string[];
+}
+
 export interface WorkflowCreateOptionsInternal extends WorkflowCreateOptions {
-  sourceMap: RawSourceMap;
+  sourceMap: WorkflowSourceMap;
   registeredActivityNames: Set<string>;
   getTimeOfDay(): bigint;
   stackTracesEnabled: boolean;
