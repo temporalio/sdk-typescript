@@ -1,0 +1,1 @@
+`@temporalio/workflow` type declarations no longer import `source-map`, which is only a devDependency, so they type-check with `skipLibCheck: false` when only the package's own dependencies are installed.
