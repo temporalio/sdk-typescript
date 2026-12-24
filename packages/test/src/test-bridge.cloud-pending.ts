@@ -271,6 +271,7 @@ const GenericConfigs = {
       dnsLoadBalancingConfig: null,
       grpcCompression: { codec: 'gzip' },
       keepAlive: { interval: 30_000, timeout: 15_000 },
+      connectTimeout: null,
       headers: null,
       apiKey: null,
       disableErrorCodeMetricTags: false,

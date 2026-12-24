@@ -149,6 +149,7 @@ export interface ClientOptions {
   dnsLoadBalancingConfig: Option<DnsLoadBalancingConfig>;
   grpcCompression: GrpcCompressionConfig;
   keepAlive: Option<KeepAliveConfig>;
+  connectTimeout: Option<number>;
   headers: Option<Record<string, MetadataValue>>;
   apiKey: Option<string>;
   disableErrorCodeMetricTags: boolean;
