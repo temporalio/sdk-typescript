@@ -1,6 +1,6 @@
 import type { native } from '@temporalio/core-bridge';
 import type { Duration } from '@temporalio/common/lib/time';
-import { msToNumber } from '@temporalio/common/lib/time';
+import { msOptionalToNumber, msToNumber } from '@temporalio/common/lib/time';
 import {
   joinProtoHostPort,
   normalizeGrpcEndpointAddress,
@@ -150,6 +150,18 @@ export interface NativeConnectionOptions {
   keepAlive?: KeepAliveConfig | false;
 
   /**
+   * Maximum time allowed to establish the TCP connection to the server, both when first connecting
+   * and when reconnecting. A TLS handshake that stalls is not covered.
+   *
+   * Value is a number of milliseconds or a {@link https://www.npmjs.com/package/ms | ms-formatted string}.
+   *
+   * By default, no timeout is applied beyond those of the operating system.
+   *
+   * @experimental
+   */
+  connectTimeout?: Duration;
+
+  /**
    * Optional mapping of gRPC metadata (HTTP headers) to send with each request to the server.
    *
    * Set statically at connection time, can be replaced later using {@link NativeConnection.setMetadata}.
@@ -274,6 +286,7 @@ export function toNativeClientOptions(options: NativeConnectionOptions): native.
             interval: msToNumber(options.keepAlive?.interval ?? '30s'),
             timeout: msToNumber(options.keepAlive?.timeout ?? '15s'),
           },
+    connectTimeout: msOptionalToNumber(options.connectTimeout) ?? null,
     headers,
     apiKey: options.apiKey ?? null,
     disableErrorCodeMetricTags: options.disableErrorCodeMetricTags ?? false,

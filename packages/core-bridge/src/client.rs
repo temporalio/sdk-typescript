@@ -658,6 +658,7 @@ mod config {
         dns_load_balancing_config: Option<DnsLoadBalancingConfig>,
         grpc_compression: Option<GrpcCompressionConfig>,
         keep_alive: Option<KeepAliveConfig>,
+        connect_timeout: Option<Duration>,
         headers: Option<HashMap<String, MetadataValue>>,
         api_key: Option<String>,
         disable_error_code_metric_tags: bool,
@@ -739,6 +740,7 @@ mod config {
                 .dns_load_balancing(dns_load_balancing)
                 .grpc_compression(grpc_compression)
                 .keep_alive(self.keep_alive.map(Into::into))
+                .maybe_connect_timeout(self.connect_timeout)
                 .maybe_headers(ascii_headers)
                 .maybe_binary_headers(bin_headers)
                 .maybe_api_key(self.api_key)

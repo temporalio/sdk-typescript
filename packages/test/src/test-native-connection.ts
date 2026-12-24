@@ -588,6 +588,20 @@ test('NativeConnection: keepalive durations are converted to native milliseconds
   });
 });
 
+test('NativeConnection: connectTimeout is unset by default and converted to milliseconds', (t) => {
+  t.is(toNativeClientOptions({}).connectTimeout, null);
+  t.is(toNativeClientOptions({ connectTimeout: '5s' }).connectTimeout, 5000);
+});
+
+test('NativeConnection: connectTimeout bounds a connection attempt that gets no answer', async (t) => {
+  // A non-routable address: without a timeout, the attempt lasts until the OS gives up.
+  const start = Date.now();
+  await t.throwsAsync(NativeConnection.connect({ address: '10.255.255.1:7233', connectTimeout: '1s' }), {
+    instanceOf: TransportError,
+  });
+  t.true(Date.now() - start < 20_000);
+});
+
 test('NativeConnection: gRPC compression can be disabled', (t) => {
   const options = toNativeClientOptions({ grpcCompression: { codec: 'none' } });
   t.deepEqual(options.grpcCompression, { codec: 'none' });
