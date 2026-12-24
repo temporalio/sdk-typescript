@@ -101,6 +101,8 @@ export function loadFromTomlData(tomlData: string, isStrict: boolean): TomlClien
   if (isStrict) {
     strictValidateTomlStructure(parsed);
   }
+  // A file without any profile table (e.g. an empty file) has no profiles.
+  parsed.profile ??= {};
 
   return parsed as unknown as TomlClientConfig;
 }
