@@ -557,7 +557,7 @@ export interface IntoHistoriesOptions {
    *
    * It is recommended to set `bufferLimit` to a rasonnably low number if it is expected that the
    * iterable may be stopped before reaching completion (for example, when implementing a fail fast
-   * bach replay test).
+   * batch replay test). Already-started history downloads may continue after early termination.
    *
    * Ignored unless `concurrency > 1`. No limit applies if set to `undefined`.
    *

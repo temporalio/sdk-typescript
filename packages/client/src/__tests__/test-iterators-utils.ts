@@ -454,3 +454,162 @@ async function multBy10(x: number): Promise<number> {
 async function sleepThatTime(x: number): Promise<number> {
   return new Promise((resolve) => setTimeout(() => resolve(x), x));
 }
+
+function pendingHistoryFixture(concurrency = 2, bufferLimit?: number, cleanup?: () => Promise<void>) {
+  let releaseMapper!: () => void;
+  let rejectMapper!: (error: Error) => void;
+  const blockedMapper = new Promise<void>((resolve, reject) => {
+    releaseMapper = resolve;
+    rejectMapper = reject;
+  });
+  let mapperStarted!: () => void;
+  const startedMapper = new Promise<void>((resolve) => {
+    mapperStarted = resolve;
+  });
+  let releaseSource!: (result: IteratorResult<number>) => void;
+  const blockedSource = new Promise<IteratorResult<number>>((resolve) => {
+    releaseSource = resolve;
+  });
+  let reads = 0;
+  let closes = 0;
+  const mapped: number[] = [];
+  const source: AsyncIterable<number> = {
+    [Symbol.asyncIterator]() {
+      return {
+        async next() {
+          reads++;
+          return reads <= 2 ? { done: false, value: reads } : blockedSource;
+        },
+        async return() {
+          closes++;
+          releaseSource({ done: true, value: undefined });
+          await cleanup?.();
+          return { done: true, value: undefined };
+        },
+      };
+    },
+  };
+  const iterator = mapAsyncIterable(
+    source,
+    async (value) => {
+      mapped.push(value);
+      if (value === 2) {
+        mapperStarted();
+        await blockedMapper;
+      }
+      return value;
+    },
+    { concurrency, bufferLimit }
+  )[Symbol.asyncIterator]();
+  return {
+    iterator,
+    startedMapper,
+    releaseMapper,
+    rejectMapper,
+    mapped,
+    reads: () => reads,
+    closes: () => closes,
+  };
+}
+
+const pendingReturn = Symbol('pending return');
+
+for (const [concurrency, bufferLimit] of [
+  [2, undefined],
+  [2, 0],
+  [2, 1],
+  [5, undefined],
+] as const) {
+  test(`mapAsyncIterable returns without waiting for an unused mapper (concurrency=${concurrency}, buffer=${bufferLimit})`, async (t) => {
+    const fixture = pendingHistoryFixture(concurrency, bufferLimit);
+    t.is((await fixture.iterator.next()).value, 1);
+    await fixture.startedMapper;
+    const result = fixture.iterator.return!();
+    try {
+      t.deepEqual(await Promise.race([result, setImmediate().then(() => pendingReturn)]), {
+        done: true,
+        value: undefined,
+      });
+      t.is(fixture.closes(), 1);
+    } finally {
+      fixture.releaseMapper();
+      await result;
+    }
+  });
+}
+
+test('mapAsyncIterable returns a source cleanup error without waiting for an unused mapper', async (t) => {
+  const cleanupError = new Error('cleanup failed');
+  const fixture = pendingHistoryFixture(2, undefined, async () => {
+    throw cleanupError;
+  });
+  await fixture.iterator.next();
+  await fixture.startedMapper;
+  const result = fixture.iterator.return!().catch((error: unknown) => error);
+  try {
+    t.is(await Promise.race([result, setImmediate().then(() => pendingReturn)]), cleanupError);
+    t.is(fixture.closes(), 1);
+  } finally {
+    fixture.releaseMapper();
+    await result;
+  }
+});
+
+test('mapAsyncIterable awaits source cleanup but not an unused mapper', async (t) => {
+  let releaseCleanup!: () => void;
+  const blockedCleanup = new Promise<void>((resolve) => {
+    releaseCleanup = resolve;
+  });
+  const fixture = pendingHistoryFixture(2, undefined, () => blockedCleanup);
+  await fixture.iterator.next();
+  await fixture.startedMapper;
+  const result = fixture.iterator.return!();
+  try {
+    t.is(await Promise.race([result, setImmediate().then(() => pendingReturn)]), pendingReturn);
+    releaseCleanup();
+    t.deepEqual(await Promise.race([result, setImmediate().then(() => pendingReturn)]), {
+      done: true,
+      value: undefined,
+    });
+  } finally {
+    releaseCleanup();
+    fixture.releaseMapper();
+    await result;
+  }
+});
+
+test('mapAsyncIterable observes an unused mapper rejection after early return', async (t) => {
+  const fixture = pendingHistoryFixture();
+  await fixture.iterator.next();
+  await fixture.startedMapper;
+  const result = fixture.iterator.return!();
+  try {
+    t.deepEqual(await Promise.race([result, setImmediate().then(() => pendingReturn)]), {
+      done: true,
+      value: undefined,
+    });
+    const reads = fixture.reads();
+    fixture.rejectMapper(new Error('late failure'));
+    await setImmediate();
+    t.is(fixture.reads(), reads);
+    t.deepEqual(fixture.mapped, [1, 2]);
+    t.true((await fixture.iterator.next()).done);
+  } finally {
+    fixture.releaseMapper();
+    await result;
+  }
+});
+
+test('mapAsyncIterable repeated return does not close the source twice', async (t) => {
+  const fixture = pendingHistoryFixture();
+  await fixture.iterator.next();
+  await fixture.startedMapper;
+  const result = Promise.all([fixture.iterator.return!(), fixture.iterator.return!()]);
+  try {
+    t.true(Array.isArray(await Promise.race([result, setImmediate().then(() => pendingReturn)])));
+    t.is(fixture.closes(), 1);
+  } finally {
+    fixture.releaseMapper();
+    await result;
+  }
+});

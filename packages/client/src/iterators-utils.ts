@@ -127,8 +127,8 @@ export async function* mapAsyncIterable<A, B>(
         returnError = err;
       }
     }
-    // After a failure, unrelated mappers may remain pending indefinitely.
-    if (!hasPrimaryError) await Promise.allSettled(mappers);
+    // Unrelated mappers may remain pending indefinitely even after early consumer termination.
+    // Their settlements are already observed by Promise.all above.
     if (hasReturnError && !hasPrimaryError) {
       throw returnError;
     }
