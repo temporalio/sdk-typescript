@@ -1,0 +1,1 @@
+`TEMPORAL_TLS` and `TEMPORAL_TLS_DISABLE_HOST_VERIFICATION` now accept `true`/`false`/`1`/`0` in any case and ignore other values. Before, any value other than lowercase `true` or `1` (for example `TEMPORAL_TLS=TRUE`) was read as false and turned TLS off.

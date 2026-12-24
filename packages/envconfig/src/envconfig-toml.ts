@@ -287,10 +287,17 @@ function applyGrpcMetaFromEnvVars(profile: TomlClientConfigProfile, envProvider:
 }
 
 function envVarToBool(envVar?: string): boolean | undefined {
-  if (envVar === undefined) {
-    return undefined;
+  switch (envVar?.toLowerCase()) {
+    case '1':
+    case 'true':
+      return true;
+    case '0':
+    case 'false':
+      return false;
+    default:
+      // Unset, or a value that is not a boolean: leave the setting unchanged.
+      return undefined;
   }
-  return envVar === '1' || envVar === 'true';
 }
 
 const DEFAULT_CONFIG_FILE_PROFILE = 'default';
