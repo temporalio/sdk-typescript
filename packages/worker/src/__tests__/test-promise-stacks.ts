@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import type { ExecutionContext } from 'ava';
 import test from 'ava';
 import { TypedSearchAttributes } from '@temporalio/common';
@@ -236,6 +237,62 @@ testWithPromiseHooks('reusable VM alternates real Activators without mixing Prom
 
   t.deepEqual([...first.store.promiseToStack.keys()], [firstPromise]);
   t.deepEqual([...secondStore.promiseToStack.keys()], [secondPromise]);
+});
+
+testWithPromiseHooks('promise hooks do not accumulate generated scripts under V8 precise coverage', (t) => {
+  const vmSharedPath = require.resolve('../workflow/vm-shared');
+  const probe = `
+    const inspector = require('node:inspector/promises');
+    const vm = require('node:vm');
+    const { globalHandlers } = require(${JSON.stringify(vmSharedPath)});
+
+    (async () => {
+      const session = new inspector.Session();
+      session.connect();
+      await session.post('Profiler.enable');
+      await session.post('Profiler.startPreciseCoverage', { callCount: true, detailed: true });
+
+      globalHandlers.install();
+      const ctx = vm.createContext({
+        __TEMPORAL_ACTIVATOR__: {
+          info: { runId: 'coverage-test-run' },
+          promiseStackStore: { promiseToStack: new Map(), childToParent: new Map() },
+        },
+      });
+      await session.post('Profiler.takePreciseCoverage');
+
+      for (let i = 0; i < 100; i++) {
+        await Promise.resolve(i);
+      }
+      const hostAnon = (await session.post('Profiler.takePreciseCoverage')).result.filter((s) => s.url === '').length;
+
+      vm.runInContext(
+        'for (let i = 0; i < 100; i++) { new Promise((r) => r(i)); }',
+        ctx,
+        { filename: 'workflow-coverage-probe.js' }
+      );
+      await new Promise((r) => setImmediate(r));
+      const vmAnon = (await session.post('Profiler.takePreciseCoverage')).result.filter((s) => s.url === '').length;
+
+      globalHandlers.uninstall();
+      await session.post('Profiler.stopPreciseCoverage');
+      await session.post('Profiler.disable');
+      session.disconnect();
+
+      process.stdout.write(JSON.stringify({ hostAnon, vmAnon }));
+    })().catch((err) => {
+      console.error(err);
+      process.exit(1);
+    });
+  `;
+
+  const stdout = execFileSync(process.execPath, ['--no-compilation-cache', '-e', probe], {
+    encoding: 'utf8',
+  });
+  const { hostAnon, vmAnon } = JSON.parse(stdout) as { hostAnon: number; vmAnon: number };
+
+  t.true(hostAnon <= 2, `Expected at most 2 anonymous scripts for 100 host promises, got ${hostAnon}`);
+  t.true(vmAnon <= 2, `Expected at most 2 anonymous scripts for 100 VM promises, got ${vmAnon}`);
 });
 
 // -------------------------------------------------------------------------------------------------
