@@ -1,0 +1,1 @@
+Fixed `WithWorkflowArgs`, `WorkflowSignalWithStartOptions`, and `ScheduleOptionsStartWorkflowAction` so generic `Parameters<W>` and `SignalArgs` values are accepted without spurious conditional narrowing errors.

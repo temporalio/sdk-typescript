@@ -210,19 +210,21 @@ export interface BaseWorkflowOptions {
   priority?: Priority;
 }
 
+type WorkflowArgs<W extends Workflow> = Parameters<W> | Readonly<Parameters<W>>;
+
 export type WithWorkflowArgs<W extends Workflow, T> = T &
   (Parameters<W> extends [any, ...any[]]
     ? {
         /**
          * Arguments to pass to the Workflow
          */
-        args: Parameters<W> | Readonly<Parameters<W>>;
+        args: WorkflowArgs<W>;
       }
     : {
         /**
          * Arguments to pass to the Workflow
          */
-        args?: Parameters<W> | Readonly<Parameters<W>>;
+        args?: WorkflowArgs<W>;
       });
 
 export interface WorkflowDurationOptions {

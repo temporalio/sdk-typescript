@@ -114,7 +114,7 @@ export interface WorkflowUpdateOptions {
   typeInfo?: PayloadTypeInfo;
 }
 
-type WorkflowSignalWithStartOptionsBase<SignalArgs extends any[]> = SignalArgs extends [any, ...any[]]
+type WorkflowSignalWithStartOptionsBase<SignalArgs extends any[]> = [SignalArgs] extends [[any, ...any[]]]
   ? WorkflowSignalWithStartOptionsWithArgs<SignalArgs>
   : WorkflowSignalWithStartOptionsWithoutArgs<SignalArgs>;
 

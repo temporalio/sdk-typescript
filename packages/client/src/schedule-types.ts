@@ -5,9 +5,10 @@ import type {
   Workflow,
   TypedSearchAttributes,
   SearchAttributePair,
+  WithWorkflowArgs,
 } from '@temporalio/common';
 import type { temporal } from '@temporalio/proto';
-import type { WorkflowStartOptions } from './workflow-options';
+import type { WorkflowOptions, WorkflowStartOptions } from './workflow-options';
 
 /**
  * The specification of a Schedule to be created, as expected by {@link ScheduleClient.create}.
@@ -773,31 +774,33 @@ export type DayOfWeek = (typeof DAYS_OF_WEEK)[number];
 
 export type ScheduleOptionsAction = ScheduleOptionsStartWorkflowAction<Workflow>;
 
-export type ScheduleOptionsStartWorkflowAction<W extends Workflow> = {
-  type: 'startWorkflow';
-  workflowType: string | W;
-} & Pick<
-  WorkflowStartOptions<W>,
-  | 'taskQueue'
-  | 'args'
-  | 'memo'
-  | 'searchAttributes'
-  | 'typedSearchAttributes'
-  | 'retry'
-  | 'workflowExecutionTimeout'
-  | 'workflowRunTimeout'
-  | 'workflowTaskTimeout'
-  | 'staticDetails'
-  | 'staticSummary'
-> & {
-    /**
-     * Workflow id to use when starting. Assign a meaningful business id.
-     * This ID can be used to ensure starting Workflows is idempotent.
-     *
-     * @default `${scheduleId}-workflow`
-     */
-    workflowId?: string;
-  };
+export type ScheduleOptionsStartWorkflowAction<W extends Workflow> = WithWorkflowArgs<
+  W,
+  {
+    type: 'startWorkflow';
+    workflowType: string | W;
+  } & Pick<
+    WorkflowOptions,
+    | 'taskQueue'
+    | 'memo'
+    | 'searchAttributes'
+    | 'typedSearchAttributes'
+    | 'retry'
+    | 'workflowExecutionTimeout'
+    | 'workflowRunTimeout'
+    | 'workflowTaskTimeout'
+    | 'staticDetails'
+    | 'staticSummary'
+  > & {
+      /**
+       * Workflow id to use when starting. Assign a meaningful business id.
+       * This ID can be used to ensure starting Workflows is idempotent.
+       *
+       * @default `${scheduleId}-workflow`
+       */
+      workflowId?: string;
+    }
+>;
 
 export type ScheduleSummaryAction = ScheduleSummaryStartWorkflowAction;
 
