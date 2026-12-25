@@ -29,17 +29,7 @@ const OriginalMathRandom = globalThis.Math.random;
  * Sets required internal state and instantiates the workflow and interceptors.
  */
 export function initRuntime(options: WorkflowCreateOptionsInternal): void {
-  const activator = new Activator({
-    ...options,
-    info: fixPrototypes({
-      ...options.info,
-      unsafe: {
-        ...options.info.unsafe,
-        now: OriginalDate.now,
-        random: createUnsafeRandomSource(OriginalMathRandom),
-      },
-    }),
-  });
+  const activator = createActivator(options);
   // There's one activator per workflow instance, set it globally on the context.
   // We do this before importing any user code so user code can statically reference @temporalio/workflow functions
   // as well as Date and Math.random.
@@ -67,49 +57,7 @@ export function initRuntime(options: WorkflowCreateOptionsInternal): void {
       throw new IllegalStateError('Workflow bundle did not register import hooks');
     }
 
-    const interceptors = importInterceptors();
-    for (const mod of interceptors) {
-      const factory: WorkflowInterceptorsFactory = mod.interceptors;
-      if (factory !== undefined) {
-        if (typeof factory !== 'function') {
-          throw new TypeError(
-            `Failed to initialize workflows interceptors: expected a function, but got: '${factory}'`
-          );
-        }
-        const interceptors = factory();
-        activator.interceptors.inbound.push(...(interceptors.inbound ?? []));
-        activator.interceptors.outbound.push(...(interceptors.outbound ?? []));
-        activator.interceptors.internals.push(...(interceptors.internals ?? []));
-      }
-    }
-
-    const mod = importWorkflows();
-    const workflowFn = mod[activator.info.workflowType];
-    const defaultWorkflowFn = mod['default'];
-
-    if (typeof workflowFn === 'function') {
-      activator.workflow = workflowFn;
-    } else if (typeof defaultWorkflowFn === 'function') {
-      activator.workflow = defaultWorkflowFn;
-    } else {
-      const details =
-        workflowFn === undefined
-          ? 'no such function is exported by the workflow bundle'
-          : `expected a function, but got: '${typeof workflowFn}'`;
-      throw new TypeError(`Failed to initialize workflow of type '${activator.info.workflowType}': ${details}`);
-    }
-    if (isWorkflowFunctionWithOptions(activator.workflow)) {
-      if (typeof activator.workflow.workflowDefinitionOptions === 'object') {
-        activator.versioningBehavior = activator.workflow.workflowDefinitionOptions.versioningBehavior;
-        activator.workflowDefinitionFailureExceptionTypes =
-          activator.workflow.workflowDefinitionOptions.failureExceptionTypes;
-      } else {
-        activator.workflowDefinitionOptionsGetter = activator.workflow.workflowDefinitionOptions;
-      }
-    }
-    if (isWorkflowFunctionWithStaticOptions(activator.workflow)) {
-      activator.typeInfo = activator.workflow.staticOptions.typeInfo;
-    }
+    registerWorkflows(activator, importWorkflows, importInterceptors());
   } catch (e) {
     try {
       // Core won't send an eviction job after an early error, so we are responsible for triggering
@@ -325,7 +273,7 @@ export function dispose(): void {
     activator.rethrowSynchronously = false;
 
     // The activator is no longer valid past this point.
-    setActivator(undefined);
+    if (globalThis.__TEMPORAL_ACTIVATOR__ === activator) setActivator(undefined);
   }
 }
 
@@ -343,5 +291,66 @@ export function destroy(): void {
         error = e;
       }
     }
+  }
+}
+
+export function createActivator(options: WorkflowCreateOptionsInternal): Activator {
+  return new Activator({
+    ...options,
+    info: fixPrototypes({
+      ...options.info,
+      unsafe: {
+        ...options.info.unsafe,
+        now: OriginalDate.now,
+        random: createUnsafeRandomSource(OriginalMathRandom),
+      },
+    }),
+  });
+}
+
+export function registerWorkflows(
+  activator: Activator,
+  importWorkflows: typeof globalThis.__TEMPORAL__.importWorkflows,
+  interceptors: { interceptors: WorkflowInterceptorsFactory }[]
+): void {
+  for (const mod of interceptors) {
+    const factory: WorkflowInterceptorsFactory = mod.interceptors;
+    if (factory !== undefined) {
+      if (typeof factory !== 'function') {
+        throw new TypeError(`Failed to initialize workflows interceptors: expected a function, but got: '${factory}'`);
+      }
+      const interceptors = factory();
+      activator.interceptors.inbound.push(...(interceptors.inbound ?? []));
+      activator.interceptors.outbound.push(...(interceptors.outbound ?? []));
+      activator.interceptors.internals.push(...(interceptors.internals ?? []));
+    }
+  }
+
+  const mod = importWorkflows();
+  const workflowFn = mod[activator.info.workflowType];
+  const defaultWorkflowFn = mod['default'];
+
+  if (typeof workflowFn === 'function') {
+    activator.workflow = workflowFn;
+  } else if (typeof defaultWorkflowFn === 'function') {
+    activator.workflow = defaultWorkflowFn;
+  } else {
+    const details =
+      workflowFn === undefined
+        ? 'no such function is exported by the workflow bundle'
+        : `expected a function, but got: '${typeof workflowFn}'`;
+    throw new TypeError(`Failed to initialize workflow of type '${activator.info.workflowType}': ${details}`);
+  }
+  if (isWorkflowFunctionWithOptions(activator.workflow)) {
+    if (typeof activator.workflow.workflowDefinitionOptions === 'object') {
+      activator.versioningBehavior = activator.workflow.workflowDefinitionOptions.versioningBehavior;
+      activator.workflowDefinitionFailureExceptionTypes =
+        activator.workflow.workflowDefinitionOptions.failureExceptionTypes;
+    } else {
+      activator.workflowDefinitionOptionsGetter = activator.workflow.workflowDefinitionOptions;
+    }
+  }
+  if (isWorkflowFunctionWithStaticOptions(activator.workflow)) {
+    activator.typeInfo = activator.workflow.staticOptions.typeInfo;
   }
 }
