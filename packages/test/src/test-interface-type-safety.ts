@@ -1,9 +1,15 @@
 /* oxlint-disable typescript/no-unused-vars */
 
 import test from 'ava';
-import type { ExternalWorkflowHandle, ChildWorkflowHandle, Workflow, ChildWorkflowOptions } from '@temporalio/workflow';
-import { defineSignal, defineQuery, defineUpdate } from '@temporalio/workflow';
-import type { WorkflowHandle } from '@temporalio/client';
+import type {
+  ExternalWorkflowHandle,
+  ChildWorkflowHandle,
+  Workflow,
+  ChildWorkflowOptions,
+  SignalDefinition,
+} from '@temporalio/workflow';
+import { defineSignal, defineQuery, defineUpdate, startChild, executeChild } from '@temporalio/workflow';
+import type { Client, ScheduleHandle, WorkflowHandle } from '@temporalio/client';
 import { WorkflowUpdateStage } from '@temporalio/client';
 
 test('SignalDefinition Name type safety', (t) => {
@@ -169,5 +175,103 @@ test('ChildWorkflowOptions workflowIdConflictPolicy', (t) => {
     // @ts-expect-error: workflowIdConflictPolicy is not a valid option
     workflowIdConflictPolicy: 'USE_EXISTING',
   };
+  t.pass();
+});
+
+test('Generic workflow and signal arguments type safety', (t) => {
+  function _genericHelpers<W extends Workflow, S extends any[]>(
+    client: Client,
+    scheduleHandle: ScheduleHandle,
+    workflow: W,
+    args: Parameters<W>,
+    readonlyArgs: Readonly<Parameters<W>>,
+    signal: SignalDefinition<S>,
+    signalArgs: S
+  ) {
+    void client.workflow.start(workflow, { taskQueue: 'q', workflowId: 'id', args });
+    void client.workflow.start(workflow, { taskQueue: 'q', workflowId: 'id', args: readonlyArgs });
+    void client.workflow.execute(workflow, { taskQueue: 'q', workflowId: 'id', args });
+    void client.workflow.signalWithStart(workflow, {
+      taskQueue: 'q',
+      workflowId: 'id',
+      args,
+      signal,
+      signalArgs,
+    });
+    void startChild(workflow, { args });
+    void executeChild(workflow, { args });
+    void client.schedule.create({
+      scheduleId: 's',
+      spec: {},
+      action: { type: 'startWorkflow', workflowType: workflow, taskQueue: 'q', args },
+    });
+    void scheduleHandle.update((prev) => ({
+      ...prev,
+      action: { type: 'startWorkflow', workflowType: workflow, taskQueue: 'q', args },
+    }));
+
+    // @ts-expect-error: args required for generic workflow
+    void client.workflow.start(workflow, { taskQueue: 'q', workflowId: 'id' });
+    // @ts-expect-error: wrong args type for generic workflow
+    void client.workflow.start(workflow, { taskQueue: 'q', workflowId: 'id', args: [123] });
+    // @ts-expect-error: args required for generic child workflow
+    void startChild(workflow, {});
+    // @ts-expect-error: signalArgs required for generic signal
+    void client.workflow.signalWithStart(workflow, { taskQueue: 'q', workflowId: 'id', args, signal });
+    void client.schedule.create({
+      scheduleId: 's',
+      spec: {},
+      // @ts-expect-error: args required for generic scheduled workflow
+      action: { type: 'startWorkflow', workflowType: workflow, taskQueue: 'q' },
+    });
+    void scheduleHandle.update((prev) => ({
+      ...prev,
+      // @ts-expect-error: args required for generic scheduled workflow update
+      action: { type: 'startWorkflow', workflowType: workflow, taskQueue: 'q' },
+    }));
+  }
+
+  function _concreteChecks(
+    client: Client,
+    wfNoArgs: () => Promise<void>,
+    wfWithArgs: (a: string, b: number) => Promise<void>,
+    sigNoArgs: SignalDefinition<[]>,
+    sigWithArgs: SignalDefinition<[string]>
+  ) {
+    void client.workflow.start(wfNoArgs, { taskQueue: 'q', workflowId: 'id' });
+    void client.workflow.start(wfWithArgs, { taskQueue: 'q', workflowId: 'id', args: ['a', 1] });
+    // @ts-expect-error: missing required args
+    void client.workflow.start(wfWithArgs, { taskQueue: 'q', workflowId: 'id' });
+    // @ts-expect-error: wrong arg types
+    void client.workflow.start(wfWithArgs, { taskQueue: 'q', workflowId: 'id', args: [1, 'a'] });
+    void client.workflow.signalWithStart(wfNoArgs, { taskQueue: 'q', workflowId: 'id', signal: sigNoArgs });
+    void client.workflow.signalWithStart(wfNoArgs, {
+      taskQueue: 'q',
+      workflowId: 'id',
+      signal: sigWithArgs,
+      signalArgs: ['ok'],
+    });
+    // @ts-expect-error: missing required signalArgs
+    void client.workflow.signalWithStart(wfNoArgs, { taskQueue: 'q', workflowId: 'id', signal: sigWithArgs });
+    void client.workflow.signalWithStart(wfNoArgs, {
+      taskQueue: 'q',
+      workflowId: 'id',
+      signal: sigWithArgs,
+      // @ts-expect-error: wrong signalArgs type
+      signalArgs: [123],
+    });
+    void client.schedule.create({
+      scheduleId: 's',
+      spec: {},
+      action: { type: 'startWorkflow', workflowType: wfNoArgs, taskQueue: 'q' },
+    });
+    void client.schedule.create({
+      scheduleId: 's',
+      spec: {},
+      // @ts-expect-error: missing required args on concrete scheduled workflow
+      action: { type: 'startWorkflow', workflowType: wfWithArgs, taskQueue: 'q' },
+    });
+  }
+
   t.pass();
 });
