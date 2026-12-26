@@ -7,17 +7,37 @@ export interface ReplayFactoryReference {
   export: string;
 }
 
+export interface ReplayFactoryProfiles {
+  profiles: Record<string, ReplayFactoryReference>;
+}
+export type ReplayFactorySelection = ReplayFactoryReference | ReplayFactoryProfiles;
+
 export const defaultHistoryReplay: ReplayFactoryReference = {
   module: 'packages/test/src/history-corpus/factories.ts',
   export: 'makeDefaultReplay',
 };
 
 type RegisterHistory<C> = <Args extends unknown[]>(
-  factory: ReplayFactoryReference,
+  factory: ReplayFactorySelection,
   title: string,
   implementation: Implementation<Args, C>,
   ...args: Args
 ) => void;
+
+export function withHistoryWorkerProfile<W>(
+  profile: string,
+  overrides: object | undefined,
+  create: () => Promise<W>
+): Promise<W> {
+  if (inWorkflowContext() || !process.env.TEMPORAL_HISTORY_STAGE) return create();
+  // oxlint-disable-next-line typescript/no-require-imports
+  const observer = require('./history-corpus/observer') as typeof import('./history-corpus/observer');
+  observer.assertProfileOverrides(overrides);
+  return create().then((worker) => {
+    observer.bindWorkerProfile(worker as any, profile);
+    return worker;
+  });
+}
 
 export type HistoryTestFn<C> = TestFn<C> & {
   history: RegisterHistory<C>;

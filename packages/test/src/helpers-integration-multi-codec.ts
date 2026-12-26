@@ -1,4 +1,4 @@
-import type { ExecutionContext, TestFn } from 'ava';
+import type { ExecutionContext } from 'ava';
 import type { LoadedDataConverter } from '@temporalio/common';
 import { defaultFailureConverter, defaultPayloadConverter } from '@temporalio/common';
 import type { WorkerOptions, WorkflowBundle } from '@temporalio/worker';
@@ -11,6 +11,8 @@ import {
 } from './helpers-integration';
 import type { Worker } from './helpers';
 import { ByteSkewerPayloadCodec } from './helpers';
+import type { HistoryTestFn } from './helpers-history-corpus';
+import { withHistoryCapture, withHistoryWorkerProfile } from './helpers-history-corpus';
 
 // Note: re-export shared workflows (or long workflows)
 export * from './workflows';
@@ -25,48 +27,58 @@ interface TestContext {
   configs: TestConfig[];
 }
 
-const codecs = [undefined, new ByteSkewerPayloadCodec()];
+const codecs = [
+  { profile: 'plain', codec: undefined },
+  { profile: 'byteSkewer', codec: new ByteSkewerPayloadCodec() },
+];
 
-export function makeTestFn(makeBundle: () => Promise<WorkflowBundle>): TestFn<TestContext> {
-  return makeConfigurableEnvironmentTestFn<TestContext>({
-    createTestContext: async (_t: ExecutionContext) => {
-      const configs: TestConfig[] = [];
-      await Promise.all(
-        codecs.map(async (codec) => {
-          const dataConverter = { payloadCodecs: codec ? [codec] : [] };
-          const loadedDataConverter = {
-            payloadConverter: defaultPayloadConverter,
-            payloadCodecs: codec ? [codec] : [],
-            failureConverter: defaultFailureConverter,
-          };
+export function makeTestFn(makeBundle: () => Promise<WorkflowBundle>): HistoryTestFn<TestContext> {
+  return withHistoryCapture(
+    makeConfigurableEnvironmentTestFn<TestContext>({
+      createTestContext: async (_t: ExecutionContext) => {
+        const configs: TestConfig[] = [];
+        await Promise.all(
+          codecs.map(async ({ profile, codec }) => {
+            const dataConverter = { payloadCodecs: codec ? [codec] : [] };
+            const loadedDataConverter = {
+              payloadConverter: defaultPayloadConverter,
+              payloadCodecs: codec ? [codec] : [],
+              failureConverter: defaultFailureConverter,
+            };
 
-          const env = await createTestWorkflowEnvironment({
-            client: { dataConverter },
-          });
+            const env = await createTestWorkflowEnvironment({
+              client: { dataConverter },
+            });
 
-          configs.push({
-            loadedDataConverter,
-            env,
-            createWorkerWithDefaults(t: ExecutionContext<TestContext>, opts?: Partial<WorkerOptions>): Promise<Worker> {
-              return configurableHelpers(t, t.context.workflowBundle, env).createWorker({
-                dataConverter,
-                ...opts,
-              });
-            },
-          });
-        })
-      );
-      return {
-        workflowBundle: await makeBundle(),
-        configs,
-      };
-    },
-    teardown: async (testContext: TestContext) => {
-      for (const config of testContext.configs) {
-        await config.env.teardown();
-      }
-    },
-  });
+            configs.push({
+              loadedDataConverter,
+              env,
+              createWorkerWithDefaults(
+                t: ExecutionContext<TestContext>,
+                opts?: Partial<WorkerOptions>
+              ): Promise<Worker> {
+                return withHistoryWorkerProfile(profile, opts, () =>
+                  configurableHelpers(t, t.context.workflowBundle, env).createWorker({
+                    dataConverter,
+                    ...opts,
+                  })
+                );
+              },
+            });
+          })
+        );
+        return {
+          workflowBundle: await makeBundle(),
+          configs,
+        };
+      },
+      teardown: async (testContext: TestContext) => {
+        for (const config of testContext.configs) {
+          await config.env.teardown();
+        }
+      },
+    })
+  );
 }
 
 export const configMacro = async (

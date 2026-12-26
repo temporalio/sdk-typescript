@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import test from 'ava';
 import { Worker } from '@temporalio/worker';
 import type { ReplayWorkerOptions } from '@temporalio/worker';
+import path from 'node:path';
+import { restoreStorage, type InMemoryStorageIndex } from './storage';
 
 interface ReplayCase {
   case: string;
@@ -9,6 +11,7 @@ interface ReplayCase {
   factory: string;
   export: string;
   source_revision: string;
+  in_memory_storage?: InMemoryStorageIndex;
 }
 const cases: ReplayCase[] = JSON.parse(readFileSync(process.env.TEMPORAL_HISTORY_REPLAY_PLAN!, 'utf8'));
 const factories = new Map<string, Promise<ReplayWorkerOptions>>();
@@ -27,7 +30,9 @@ for (const item of cases) {
       });
       factories.set(key, factory);
     }
-    await Worker.runReplayHistory(await factory, JSON.parse(readFileSync(item.history, 'utf8')));
+    const options = await factory;
+    await restoreStorage(item.in_memory_storage, path.dirname(item.history), options);
+    await Worker.runReplayHistory(options, JSON.parse(readFileSync(item.history, 'utf8')));
     t.pass();
   });
 }

@@ -4,7 +4,7 @@ import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { files, sha256 } from './protocol.mjs';
+import { files, sha256, verifiedStorageFiles } from './protocol.mjs';
 
 const evidenceKey = (item) => JSON.stringify([item.manifest_sha256, item.history_sha256]);
 const knownManifestFields = new Set([
@@ -24,6 +24,8 @@ const knownManifestFields = new Set([
   'closed',
   'history_sha256',
   'replay_factory',
+  'worker_profile',
+  'capture_origin',
 ]);
 
 export async function publicationPlan({ corpus, executable, evidence }) {
@@ -41,6 +43,7 @@ export async function publicationPlan({ corpus, executable, evidence }) {
     const history = path.resolve(path.dirname(file), 'history.json');
     assert.equal(sha256(await readFile(history)), manifest.history_sha256, `History checksum mismatch: ${file}`);
     assert.match(manifest.source_revision, /^[a-f0-9]{40}$/);
+    await verifiedStorageFiles(path.dirname(file), manifest.in_memory_storage);
     cases.push({
       case: path.relative(corpus, path.dirname(file)),
       history,
@@ -65,6 +68,7 @@ export async function publicationPlan({ corpus, executable, evidence }) {
     }
   }
   for (const item of cases) {
+    await verifiedStorageFiles(path.dirname(item.history), item.manifest.in_memory_storage);
     item.evidence = receipts.get(evidenceKey(item)) ?? [];
     assert(
       item.evidence.some((r) => r.role === 'producing' && r.runtime_version === item.manifest.producing_sdk_version),
@@ -130,6 +134,7 @@ export async function publicationPlan({ corpus, executable, evidence }) {
   }
   assert.equal(sha256(await readFile(executable)), executableSha256, 'Comparator changed during comparison');
   for (const item of cases) {
+    await verifiedStorageFiles(path.dirname(item.history), item.manifest.in_memory_storage);
     assert.equal(
       sha256(await readFile(item.history)),
       item.history_sha256,
@@ -155,6 +160,7 @@ export async function publicationPlan({ corpus, executable, evidence }) {
       manifest.workflow_environment,
       manifest.namespace,
       manifest.workflow_type,
+      manifest.worker_profile,
     ]);
     exactGroups.add(JSON.stringify([sourceConfig, item.history_sha256]));
     const fingerprint = fingerprints.get(item.case);

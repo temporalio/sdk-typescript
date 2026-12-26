@@ -10,6 +10,10 @@ import * as wf from '@temporalio/workflow';
 import type { Next, UpdateInput, WorkflowInboundCallsInterceptor, WorkflowInterceptors } from '@temporalio/workflow';
 import { helpers, makeTestFunction } from './helpers-integration';
 
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe8',
+};
 const test = makeTestFunction({
   workflowsPath: __filename,
   workflowInterceptorModules: [__filename],
@@ -80,7 +84,7 @@ export const interceptors = (): WorkflowInterceptors => ({
   inbound: [new MyWorkflowInboundCallsInterceptor()],
 });
 
-test('Update client and workflow interceptors work for executeUpdate', async (t) => {
+test.history(maximalHistoryRecipe, 'Update client and workflow interceptors work for executeUpdate', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -91,7 +95,7 @@ test('Update client and workflow interceptors work for executeUpdate', async (t)
   });
 });
 
-test('Update client and workflow interceptors work for startUpdate', async (t) => {
+test.history(maximalHistoryRecipe, 'Update client and workflow interceptors work for startUpdate', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -106,28 +110,32 @@ test('Update client and workflow interceptors work for startUpdate', async (t) =
   });
 });
 
-test('UpdateWithStart client and workflow interceptors work for executeUpdateWithStart', async (t) => {
-  const { createWorker, taskQueue } = helpers(t);
-  const worker = await createWorker();
-  await worker.runUntil(async () => {
-    const startWorkflowOperation = new WithStartWorkflowOperation(workflowWithUpdate, {
-      workflowId: randomUUID(),
-      taskQueue,
-      workflowIdConflictPolicy: 'FAIL',
-      args: ['wfArg'],
+test.history(
+  maximalHistoryRecipe,
+  'UpdateWithStart client and workflow interceptors work for executeUpdateWithStart',
+  async (t) => {
+    const { createWorker, taskQueue } = helpers(t);
+    const worker = await createWorker();
+    await worker.runUntil(async () => {
+      const startWorkflowOperation = new WithStartWorkflowOperation(workflowWithUpdate, {
+        workflowId: randomUUID(),
+        taskQueue,
+        workflowIdConflictPolicy: 'FAIL',
+        args: ['wfArg'],
+      });
+      const updateResult = await t.context.env.client.workflow.executeUpdateWithStart(update, {
+        args: ['updArg'],
+        startWorkflowOperation,
+      });
+      t.deepEqual(updateResult, 'updArg-clientIntercepted-workflowIntercepted');
+      const wfHandle = await startWorkflowOperation.workflowHandle();
+      const wfResult = await wfHandle.result();
+      t.deepEqual(wfResult, 'wfArg-clientIntercepted');
     });
-    const updateResult = await t.context.env.client.workflow.executeUpdateWithStart(update, {
-      args: ['updArg'],
-      startWorkflowOperation,
-    });
-    t.deepEqual(updateResult, 'updArg-clientIntercepted-workflowIntercepted');
-    const wfHandle = await startWorkflowOperation.workflowHandle();
-    const wfResult = await wfHandle.result();
-    t.deepEqual(wfResult, 'wfArg-clientIntercepted');
-  });
-});
+  }
+);
 
-test('Update validation interceptor works', async (t) => {
+test.history(maximalHistoryRecipe, 'Update validation interceptor works', async (t) => {
   const { createWorker, startWorkflow, assertWorkflowUpdateFailed } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -147,7 +155,7 @@ export async function workflowWithUpdateWithoutValidator(): Promise<void> {
   await wf.condition(() => false); // Ensure the update is handled if it is dispatched in a second WFT.
 }
 
-test('Update validation interceptors are not run when no validator', async (t) => {
+test.history(maximalHistoryRecipe, 'Update validation interceptors are not run when no validator', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {

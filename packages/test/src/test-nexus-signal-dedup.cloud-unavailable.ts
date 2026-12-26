@@ -9,6 +9,10 @@ import * as temporalnexus from '@temporalio/nexus';
 import * as workflow from '@temporalio/workflow';
 import { helpers, makeTestFunction } from './helpers-integration';
 
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe13',
+};
 const test = makeTestFunction({
   workflowsPath: __filename,
   workflowEnvironmentOpts: {
@@ -74,7 +78,7 @@ function doubleSignalServiceHandler(taskQueue: string) {
   return nexus.serviceHandler(doubleSignalService, handlers);
 }
 
-test('a second signal in one Nexus operation invocation is rejected', async (t) => {
+test.history(maximalHistoryRecipe, 'a second signal in one Nexus operation invocation is rejected', async (t) => {
   const { createWorker, startWorkflow, registerNexusEndpoint, taskQueue } = helpers(t);
   const { client } = t.context.env;
   const { endpointName } = await registerNexusEndpoint();
@@ -148,7 +152,7 @@ function retrySignalServiceHandler(taskQueue: string, requestIds: (string | unde
   return nexus.serviceHandler(retrySignalService, handlers);
 }
 
-test('a signal from a Nexus operation is deduped across handler retries', async (t) => {
+test.history(maximalHistoryRecipe, 'a signal from a Nexus operation is deduped across handler retries', async (t) => {
   const { createWorker, startWorkflow, registerNexusEndpoint, taskQueue } = helpers(t);
   const { client } = t.context.env;
   const { endpointName } = await registerNexusEndpoint();

@@ -114,7 +114,7 @@ test('failed replay evidence and unknown storage/configuration metadata cannot a
   await assert.rejects(readFile(input.invoked), { code: 'ENOENT' });
 
   const manifestFile = path.join(input.corpus, 'b/manifest.json');
-  const manifest = { ...JSON.parse(await readFile(manifestFile)), in_memory_storage: { unreviewed: true } };
+  const manifest = { ...JSON.parse(await readFile(manifestFile)), unrecognized_configuration: { unreviewed: true } };
   const bytes = JSON.stringify(manifest);
   await writeFile(manifestFile, bytes);
   for (const filename of input.evidence) {

@@ -64,7 +64,23 @@ async function harness(histories) {
     createTimeSkipping: async () => 'ordinary-time-skipping-environment',
     createFromExistingServer: async () => 'ordinary-external-environment',
   };
+  environment.nativeConnection = {};
+  class Worker {
+    constructor(options) {
+      this.options = { ...options, identity: options.identity ?? 'owner' };
+      this.connection = options.connection;
+    }
+    static async create(options) {
+      return new Worker(options);
+    }
+  }
   const service = new Proxy({}, { get: () => ({ decode: (bytes) => JSON.parse(bytes) }) });
+  const native = {
+    clientSendWorkflowServiceRequest: async (_client, call) => {
+      const request = JSON.parse(call.req);
+      return Buffer.from(JSON.stringify({ runId: request.workflowId }));
+    },
+  };
   const dependencies = {
     'node:assert/strict': assert,
     'node:async_hooks': { AsyncLocalStorage },
@@ -75,7 +91,11 @@ async function harness(histories) {
     '@temporalio/proto': { temporal: { api: { workflowservice: { v1: service } } } },
     '@temporalio/testing': { TestWorkflowEnvironment: Environment },
     '@temporalio/worker/package.json': { version: '1.0.0' },
+    '@temporalio/worker': { Worker },
+    '@temporalio/worker/lib/connection': { extractNativeClient: (connection) => connection },
+    '@temporalio/core-bridge': { native },
     '@temporalio/common/lib/proto-utils': { historyToJSON: (history) => JSON.stringify(history) },
+    './storage': { snapshotStorage: async () => undefined },
   };
   const source = await fs.readFile('packages/test/src/history-corpus/observer.ts', 'utf8');
   const ts = require('typescript-compat');
@@ -117,7 +137,7 @@ async function harness(histories) {
     });
   const start = (workflowId, fail = false, operation = 'StartWorkflowExecution') =>
     raw({ namespace: 'default', workflowId, fail }, operation);
-  return { observer, stage, start, raw, environment, Environment };
+  return { observer, stage, start, raw, environment, Environment, Worker, native };
 }
 
 const completed = (name, extra = []) => ({
@@ -229,4 +249,76 @@ test('multi-operation starts and reset responses retain concrete execution ident
     ['reset', 'reset'],
   ]);
   assert(manifests.every((item) => item.test === 'parameterized [42]' && item.registration_title === 'parameterized'));
+});
+
+const profiledHistory = (name, queue, extra = []) => ({
+  events: [
+    { workflowExecutionStartedEventAttributes: { workflowType: { name }, taskQueue: { name: queue } } },
+    { workflowTaskStartedEventAttributes: { identity: 'owner' } },
+    { workflowTaskCompletedEventAttributes: { identity: 'owner' } },
+    ...extra,
+  ],
+});
+const profileFactories = {
+  profiles: {
+    plain: { ...factory, export: 'makePlain' },
+    byteSkewer: { ...factory, export: 'makeByteSkewer' },
+  },
+};
+
+test('explicit profiles assign each root, child and successor independently without defaulting', async () => {
+  const { observer, stage, start, environment, Worker } = await harness({
+    root: profiledHistory('parent', 'parents', [
+      { childWorkflowExecutionStartedEventAttributes: { workflowExecution: { workflowId: 'child', runId: 'child' } } },
+      { workflowExecutionContinuedAsNewEventAttributes: { newExecutionRunId: 'successor' } },
+    ]),
+    child: profiledHistory('child', 'children'),
+    successor: profiledHistory('parent', 'successors'),
+  });
+  const context = {};
+  observer.beginScope(context);
+  await observer.observeTest(context, profileFactories, 'profiles', async () => {
+    for (const [taskQueue, profile] of [
+      ['parents', 'plain'],
+      ['children', 'byteSkewer'],
+      ['successors', 'byteSkewer'],
+    ]) {
+      const worker = await Worker.create({ connection: environment.nativeConnection, taskQueue });
+      observer.bindWorkerProfile(worker, profile);
+    }
+    await start('root');
+  });
+  const manifests = await Promise.all(
+    (await files(stage, '.manifest.json')).map(async (file) => JSON.parse(await fs.readFile(file)))
+  );
+  assert.deepEqual(Object.fromEntries(manifests.map((item) => [item.run_id, item.replay_factory.export])), {
+    root: 'makePlain',
+    child: 'makeByteSkewer',
+    successor: 'makeByteSkewer',
+  });
+});
+
+test('profiles reject zero, conflicting, changed and unknown bindings and replay-affecting overrides', async () => {
+  for (const mode of ['zero', 'conflict', 'changed', 'unknown', 'unknown-profile', 'override']) {
+    const { observer, start, environment, Worker } = await harness({ root: profiledHistory('parent', 'shared') });
+    const context = {};
+    observer.beginScope(context);
+    await assert.rejects(
+      observer.observeTest(context, profileFactories, `profile-${mode}`, async () => {
+        if (mode === 'override') observer.assertProfileOverrides({ dataConverter: {} });
+        if (mode !== 'zero') {
+          const worker = await Worker.create({ connection: environment.nativeConnection, taskQueue: 'shared' });
+          if (mode !== 'unknown')
+            observer.bindWorkerProfile(worker, mode === 'unknown-profile' ? 'not-declared' : 'plain');
+          if (mode === 'changed') worker.connection = {};
+          if (mode === 'conflict') {
+            const other = await Worker.create({ connection: environment.nativeConnection, taskQueue: 'shared' });
+            observer.bindWorkerProfile(other, 'byteSkewer');
+          }
+        }
+        await start('root');
+      }),
+      /binding|factories|overrides|No explicit replay factory/i
+    );
+  }
 });

@@ -1,6 +1,10 @@
 import type { ReplayWorkerOptions } from '@temporalio/worker';
+import { bundleWorkflowCode } from '@temporalio/worker';
 import { createTestWorkflowBundle } from '../helpers-integration';
 import { prepareTestProtos } from './prepare-protos';
+import { ByteSkewerPayloadCodec } from '../helpers';
+import { ExternalStorage } from '@temporalio/common';
+import { makeFakeDriver } from '../extstore-fake-driver';
 
 export async function makeDefaultReplay(): Promise<ReplayWorkerOptions> {
   return { workflowBundle: await createTestWorkflowBundle({ workflowsPath: require.resolve('../workflows') }) };
@@ -105,5 +109,73 @@ export async function makeNexusTemporalReplay(): Promise<ReplayWorkerOptions> {
     workflowBundle: await createTestWorkflowBundle({
       workflowsPath: require.resolve('../test-nexus-temporal-operation.cloud-unavailable'),
     }),
+  };
+}
+
+async function multiCodecReplay(workflowsPath: string, byteSkewer: boolean): Promise<ReplayWorkerOptions> {
+  return {
+    workflowBundle: await createTestWorkflowBundle({ workflowsPath }),
+    dataConverter: { payloadCodecs: byteSkewer ? [new ByteSkewerPayloadCodec()] : [] },
+  };
+}
+
+export const makeSplitOnePlainReplay = () =>
+  multiCodecReplay(require.resolve('../test-integration-split-one.cloud-pending'), false);
+export const makeSplitOneByteSkewerReplay = () =>
+  multiCodecReplay(require.resolve('../test-integration-split-one.cloud-pending'), true);
+export const makeSplitTwoPlainReplay = () =>
+  multiCodecReplay(require.resolve('../test-integration-split-two.cloud-pending'), false);
+export const makeSplitTwoByteSkewerReplay = () =>
+  multiCodecReplay(require.resolve('../test-integration-split-two.cloud-pending'), true);
+export const makeSplitThreePlainReplay = async (): Promise<ReplayWorkerOptions> => ({
+  workflowBundle: await bundleWorkflowCode({ workflowsPath: require.resolve('../workflows') }),
+  dataConverter: { payloadCodecs: [] },
+});
+export const makeSplitThreeByteSkewerReplay = async (): Promise<ReplayWorkerOptions> => ({
+  workflowBundle: await bundleWorkflowCode({ workflowsPath: require.resolve('../workflows') }),
+  dataConverter: { payloadCodecs: [new ByteSkewerPayloadCodec()] },
+});
+
+export async function makeDefaultMemoryStorageReplay(): Promise<ReplayWorkerOptions> {
+  return {
+    workflowBundle: await createTestWorkflowBundle({ workflowsPath: require.resolve('../workflows') }),
+    payloadCache: false,
+    dataConverter: {
+      externalStorage: new ExternalStorage({ drivers: [makeFakeDriver()], payloadSizeThreshold: 1024 }),
+    },
+  };
+}
+export async function makeInlineMemoryStorageReplay(): Promise<ReplayWorkerOptions> {
+  return {
+    workflowBundle: await createTestWorkflowBundle({ workflowsPath: require.resolve('../workflows') }),
+    payloadCache: false,
+    dataConverter: {
+      externalStorage: new ExternalStorage({ drivers: [makeFakeDriver()], payloadSizeThreshold: 4096 }),
+    },
+  };
+}
+export async function makeEventGroupsReplay(): Promise<ReplayWorkerOptions> {
+  return {
+    workflowBundle: await createTestWorkflowBundle({
+      workflowsPath: require.resolve('../test-event-groups.cloud-pending'),
+    }),
+  };
+}
+export async function makeEventGroupsManglingReplay(): Promise<ReplayWorkerOptions> {
+  const payloadConverterPath = require.resolve('../payload-converters/string-mangling-payload-converter');
+  return {
+    workflowBundle: await createTestWorkflowBundle({
+      workflowsPath: require.resolve('../test-event-groups.cloud-pending'),
+      payloadConverterPath,
+    }),
+    dataConverter: { payloadConverterPath },
+  };
+}
+export async function makeEventGroupsByteSkewerReplay(): Promise<ReplayWorkerOptions> {
+  return {
+    workflowBundle: await createTestWorkflowBundle({
+      workflowsPath: require.resolve('../test-event-groups.cloud-pending'),
+    }),
+    dataConverter: { payloadCodecs: [new ByteSkewerPayloadCodec()] },
   };
 }

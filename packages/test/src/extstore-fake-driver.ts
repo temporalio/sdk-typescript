@@ -38,6 +38,23 @@ export interface FakeDriverOptions {
   failFirstRetrieve?: boolean;
 }
 
+interface HistoryDriverState {
+  unsupported: string[];
+  read: (claim: Record<string, string>) => Payload | undefined;
+  restore: (entries: { claim: Record<string, string>; payload: Payload }[]) => void;
+}
+const historyDriverKey = Symbol.for('temporal.test.default-memory-history-drivers');
+function historyDriverRegistry(create = false): WeakMap<StorageDriver, HistoryDriverState> | undefined {
+  const host = globalThis as typeof globalThis & { [historyDriverKey]?: WeakMap<StorageDriver, HistoryDriverState> };
+  if (!host[historyDriverKey] && create) host[historyDriverKey] = new WeakMap();
+  return host[historyDriverKey];
+}
+
+/** Only the original test-owned default memory backend is eligible for archiving. */
+export function historyDriverState(driver: StorageDriver): HistoryDriverState | undefined {
+  return historyDriverRegistry()?.get(driver);
+}
+
 export function makeFakeDriver(opts: FakeDriverOptions = {}): FakeDriver {
   const name = opts.name ?? 'mem';
   const memory = new Map<string, Payload>();
@@ -64,6 +81,36 @@ export function makeFakeDriver(opts: FakeDriverOptions = {}): FakeDriver {
       return claims.map((c) => memory.get(c.claimData.id!)!);
     },
   };
+  if (process.env.TEMPORAL_HISTORY_STAGE || process.env.TEMPORAL_HISTORY_REPLAY_PLAN) {
+    historyDriverRegistry(true)!.set(driver, {
+      unsupported: [
+        ...(opts.onStore ? ['onStore'] : []),
+        ...(opts.onRetrieve ? ['onRetrieve'] : []),
+        ...(opts.failFirstStore ? ['failFirstStore'] : []),
+        ...(opts.failFirstRetrieve ? ['failFirstRetrieve'] : []),
+      ],
+      read(claim) {
+        if (Object.keys(claim).length !== 1 || typeof claim.id !== 'string') return undefined;
+        return memory.get(claim.id);
+      },
+      restore(entries) {
+        memory.clear();
+        nextId = 0;
+        driver.storeCalls.length = 0;
+        driver.retrieveCalls.length = 0;
+        for (const { claim, payload } of entries) {
+          if (Object.keys(claim).length !== 1 || typeof claim.id !== 'string' || !claim.id.startsWith(`${name}-`)) {
+            throw new Error(`Invalid archived claim for test driver ${name}`);
+          }
+          const suffix = Number(claim.id.slice(name.length + 1));
+          if (!Number.isSafeInteger(suffix) || suffix < 0 || memory.has(claim.id))
+            throw new Error(`Conflicting archived claim ${claim.id}`);
+          memory.set(claim.id, payload);
+          nextId = Math.max(nextId, suffix + 1);
+        }
+      },
+    });
+  }
   return driver;
 }
 

@@ -145,6 +145,31 @@ Only an entirely successful replay emits validated-case receipts. A protobuf
 factory can prepare its test-schema assets using the committed snapshot's original
 `build:protos` command; no current schema or workflow implementation is substituted.
 
+## Worker profiles and memory-backed payloads
+
+A test with multiple replay configurations can register
+`{ profiles: { plain: plainFactory, byteSkewer: codecFactory } }` instead of a
+single factory reference. The multi-codec fixture binds each original worker to
+its literal profile without changing connections, queues or options. Capture
+checks every observed worker on the original queue and all workflow-task
+identities. Unknown workers, conflicting recipes, changed connections and
+replay-affecting overrides fail capture. Children and successors resolve their
+own bindings; capture never silently selects a default profile.
+
+The default `makeFakeDriver` memory backend archives only payloads referenced by
+that exact run. Sidecars retain original claim keys and protobuf Payload bytes,
+with hashes checked during finalization, replay and publication planning.
+Factories instantiate the same named original driver/configuration; its memory
+is cleared before every replay case. Custom callbacks, failure injection, missing
+claims and ambiguous drivers fail closed. External providers are not fetched or
+approximated.
+
+`node scripts/history-corpus/inventory.mjs` writes the repo-wide source-site
+inventory under `build/history-corpus`. Static IDs, unresolved dynamic variants
+and actual replay receipts are distinct. Discovery-only registration probes
+belong in ignored experiment artifacts with an audited file allowlist; they are
+not part of the supported AVA capture path.
+
 ## Historical releases
 
 The audited preparation script creates local durable backport commits and plain

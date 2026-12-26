@@ -26,16 +26,29 @@ import {
   helpers,
   makeConfigurableEnvironmentTestFn,
 } from './helpers-integration';
+import { withHistoryCapture, type ReplayFactoryReference } from './helpers-history-corpus';
 
 // IMPORTANT: Tests in this file require a dev server with Event Groups support.
 // Run with e.g. `TESTS_CLI_VERSION=v1.7.4-standalone-nexus-operations`.
-const test = makeSharedWorkerForEventGroupsTest();
+const eventHistory: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeEventGroupsReplay',
+};
+const eventManglingHistory: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeEventGroupsManglingReplay',
+};
+const eventByteSkewerHistory: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeEventGroupsByteSkewerReplay',
+};
+const test = withHistoryCapture(makeSharedWorkerForEventGroupsTest());
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // 1. Explicit Event Groups Marker Label IDs (`EG-LABEL-ID`)
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Event Group IDs are used verbatim', async (t) => {
+test.history(eventHistory, 'Event Group IDs are used verbatim', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(userProvidedLocalIdsWorkflow);
@@ -82,53 +95,57 @@ export async function userProvidedLocalIdsWorkflow(): Promise<void> {
 // 2. Explicit Event Groups Marker Label Payload (`EG-LABEL-PAYLOAD`)
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Event Group Labels convert to Payloads as JSON strings using Default Payload Converter', async (t) => {
-  const { createWorker, startWorkflow } = helpers(t);
+test.history(
+  eventManglingHistory,
+  'Event Group Labels convert to Payloads as JSON strings using Default Payload Converter',
+  async (t) => {
+    const { createWorker, startWorkflow } = helpers(t);
 
-  // Setup a Worker with a custom Payload Converter
-  const payloadConverterPath = require.resolve('./payload-converters/string-mangling-payload-converter');
-  const worker = await createWorker({
-    workflowBundle: await createTestWorkflowBundle({ workflowsPath: __filename, payloadConverterPath }),
-    activities: testActivities(),
-    dataConverter: { payloadConverterPath },
-  });
+    // Setup a Worker with a custom Payload Converter
+    const payloadConverterPath = require.resolve('./payload-converters/string-mangling-payload-converter');
+    const worker = await createWorker({
+      workflowBundle: await createTestWorkflowBundle({ workflowsPath: __filename, payloadConverterPath }),
+      activities: testActivities(),
+      dataConverter: { payloadConverterPath },
+    });
 
-  // Start workflow and wait for it to complete
-  const handle = await worker.runUntil(async () => {
-    const handle = await startWorkflow(labelPayloadWorkflow);
-    await handle.result();
-    return handle;
-  });
-  const history = await handle.fetchHistory();
+    // Start workflow and wait for it to complete
+    const handle = await worker.runUntil(async () => {
+      const handle = await startWorkflow(labelPayloadWorkflow);
+      await handle.result();
+      return handle;
+    });
+    const history = await handle.fetchHistory();
 
-  const activityA = singleEvent(history, 'scheduleActivity', 'activityA');
-  const activityB = singleEvent(history, 'scheduleActivity', 'activityB');
+    const activityA = singleEvent(history, 'scheduleActivity', 'activityA');
+    const activityB = singleEvent(history, 'scheduleActivity', 'activityB');
 
-  t.deepEqual(markerIdsOf(activityA), set(labelMarkerId('aaa')));
-  t.deepEqual(markerIdsOf(activityB), set(labelMarkerId('bbb')));
+    t.deepEqual(markerIdsOf(activityA), set(labelMarkerId('aaa')));
+    t.deepEqual(markerIdsOf(activityB), set(labelMarkerId('bbb')));
 
-  // EG-LABEL-PAYLOAD-00: Label Payload converts to a json/plain JSON string
-  t.is(labelPayloadOf(activityB, 'bbb').encoding, 'json/plain');
-  t.is(labelPayloadOf(activityB, 'bbb').data, '"Label B"');
+    // EG-LABEL-PAYLOAD-00: Label Payload converts to a json/plain JSON string
+    t.is(labelPayloadOf(activityB, 'bbb').encoding, 'json/plain');
+    t.is(labelPayloadOf(activityB, 'bbb').data, '"Label B"');
 
-  // EG-LABEL-PAYLOAD-01: Label Payload goes through the SDK's Default Payload Converter
-  //
-  // We already confirmed above that the label was converted to a JSON string Payload,
-  // which corresponds to the behavior of the Default Payload Converter, but we also need to
-  // confirm that we specifically used that converter instead of the custom converter
-  // (i.e. who knows, maybe the custom converter is misconfigured so this is a false positive?).
-  //
-  // For that reason, we use the activity's input argument as a control value and confirm
-  // that it effectively gets converted by our custom Payload Converter.
-  const control = readPayload(activityA.historyEvent.activityTaskScheduledEventAttributes!.input!.payloads![0]!);
-  t.is(control.encoding, MANGLING_ENCODING);
-  t.is(control.data, `${MANGLING_PREFIX}control`);
+    // EG-LABEL-PAYLOAD-01: Label Payload goes through the SDK's Default Payload Converter
+    //
+    // We already confirmed above that the label was converted to a JSON string Payload,
+    // which corresponds to the behavior of the Default Payload Converter, but we also need to
+    // confirm that we specifically used that converter instead of the custom converter
+    // (i.e. who knows, maybe the custom converter is misconfigured so this is a false positive?).
+    //
+    // For that reason, we use the activity's input argument as a control value and confirm
+    // that it effectively gets converted by our custom Payload Converter.
+    const control = readPayload(activityA.historyEvent.activityTaskScheduledEventAttributes!.input!.payloads![0]!);
+    t.is(control.encoding, MANGLING_ENCODING);
+    t.is(control.data, `${MANGLING_PREFIX}control`);
 
-  // EG-LABEL-PAYLOAD-02: An omitted label produces no payload
-  t.is(activityA.markers[0]?.labelPayload, undefined);
-});
+    // EG-LABEL-PAYLOAD-02: An omitted label produces no payload
+    t.is(activityA.markers[0]?.labelPayload, undefined);
+  }
+);
 
-test('Event Group Label Payloads are codec-encoded, but IDs are not', async (t) => {
+test.history(eventByteSkewerHistory, 'Event Group Label Payloads are codec-encoded, but IDs are not', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
 
   // Setup a Worker with a custom Payload Codec
@@ -175,7 +192,7 @@ export async function labelPayloadWorkflow(): Promise<void> {
 // 3. Explicit Event Group Scopes (`EG-SCOPE`)
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Commands in an Event Group scope carry its marker', async (t) => {
+test.history(eventHistory, 'Commands in an Event Group scope carry its marker', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(scopeBaselineWorkflow);
@@ -204,7 +221,7 @@ export async function scopeBaselineWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Nesting Event Group scopes composes correctly', async (t) => {
+test.history(eventHistory, 'Nesting Event Group scopes composes correctly', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(nestedScopesWorkflow);
@@ -241,7 +258,7 @@ export async function nestedScopesWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Re-entering an Event Group instance nests correctly', async (t) => {
+test.history(eventHistory, 'Re-entering an Event Group instance nests correctly', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(reenteredScopeWorkflow);
@@ -276,7 +293,7 @@ export async function reenteredScopeWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('An Event Group instance can be scoped concurrently from two branches', async (t) => {
+test.history(eventHistory, 'An Event Group instance can be scoped concurrently from two branches', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(concurrentScopesWorkflow);
@@ -336,7 +353,7 @@ export async function concurrentScopesWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('A task started inside a scope keeps it after the scope exits', async (t) => {
+test.history(eventHistory, 'A task started inside a scope keeps it after the scope exits', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(detachedTaskScopeWorkflow);
@@ -373,7 +390,7 @@ export async function detachedTaskScopeWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('A task created outside a scope does not inherit it when resumed inside', async (t) => {
+test.history(eventHistory, 'A task created outside a scope does not inherit it when resumed inside', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(outsiderTaskScopeWorkflow);
@@ -411,7 +428,7 @@ export async function outsiderTaskScopeWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('An Event Group scope unwinds cleanly when its body throws', async (t) => {
+test.history(eventHistory, 'An Event Group scope unwinds cleanly when its body throws', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(throwingScopeWorkflow);
@@ -451,31 +468,35 @@ export async function throwingScopeWorkflow(): Promise<void> {
 // TypeScript has no statically declared handlers, so EG-IMPLICIT-00, 01, 50, and 51 do not apply.
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Implicit scope on runtime-registered signal handler exists and composes appropriately', async (t) => {
-  const { startWorkflow } = sharedWorkerHelpers(t);
+test.history(
+  eventHistory,
+  'Implicit scope on runtime-registered signal handler exists and composes appropriately',
+  async (t) => {
+    const { startWorkflow } = sharedWorkerHelpers(t);
 
-  const handle = await startWorkflow(runtimeRegisteredSignalWorkflow);
-  await handle.signal(fireSignal);
-  await handle.result();
-  const history = await handle.fetchHistory();
+    const handle = await startWorkflow(runtimeRegisteredSignalWorkflow);
+    await handle.signal(fireSignal);
+    await handle.result();
+    const history = await handle.fetchHistory();
 
-  const outside = labelMarkerId('outside');
-  const inside = labelMarkerId('inside');
-  const signal = eventMarker(singleSignaledEventId(history));
+    const outside = labelMarkerId('outside');
+    const inside = labelMarkerId('inside');
+    const signal = eventMarker(singleSignaledEventId(history));
 
-  t.is(eventsOfKind(history, 'scheduleActivity').length, 5);
+    t.is(eventsOfKind(history, 'scheduleActivity').length, 5);
 
-  // EG-IMPLICIT-10: A runtime-registered signal handler does not inherit its registration scope
-  t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromSignal')), set(signal));
-  t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'inOutside')), set(outside)); // Control
+    // EG-IMPLICIT-10: A runtime-registered signal handler does not inherit its registration scope
+    t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromSignal')), set(signal));
+    t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'inOutside')), set(outside)); // Control
 
-  // EG-IMPLICIT-11: An explicit scope composes with a runtime-registered signal handler's implicit scope
-  t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromSignalScoped')), set(signal, inside));
+    // EG-IMPLICIT-11: An explicit scope composes with a runtime-registered signal handler's implicit scope
+    t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromSignalScoped')), set(signal, inside));
 
-  // EG-IMPLICIT-30: Signal implicit scope does not leak to commands in the Workflow main function
-  t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromMainBefore')), []);
-  t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromMainAfter')), []);
-});
+    // EG-IMPLICIT-30: Signal implicit scope does not leak to commands in the Workflow main function
+    t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromMainBefore')), []);
+    t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromMainAfter')), []);
+  }
+);
 
 export async function runtimeRegisteredSignalWorkflow(): Promise<void> {
   const outside = createEventGroup('outside');
@@ -503,28 +524,32 @@ export async function runtimeRegisteredSignalWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('A signal buffered before runtime registration keeps its original implicit marker', async (t) => {
-  const { startWorkflow } = sharedWorkerHelpers(t);
+test.history(
+  eventHistory,
+  'A signal buffered before runtime registration keeps its original implicit marker',
+  async (t) => {
+    const { startWorkflow } = sharedWorkerHelpers(t);
 
-  const handle = await startWorkflow(bufferedSignalWorkflow);
+    const handle = await startWorkflow(bufferedSignalWorkflow);
 
-  // `fire` is sent while only `unblock` has a handler, so it is buffered.
-  // `unblock` then lets the registration proceed and dispatch the buffered signal.
-  await handle.signal(fireSignal);
-  await handle.signal(unblockSignal);
-  await handle.result();
-  const history = await handle.fetchHistory();
+    // `fire` is sent while only `unblock` has a handler, so it is buffered.
+    // `unblock` then lets the registration proceed and dispatch the buffered signal.
+    await handle.signal(fireSignal);
+    await handle.signal(unblockSignal);
+    await handle.result();
+    const history = await handle.fetchHistory();
 
-  // `fire` is sent first, so it is the first signaled event; `unblock` is the second.
-  const signalEventIds = signaledEventIds(history);
-  t.is(signalEventIds.length, 2);
-  const signal = eventMarker(signalEventIds[0]!);
+    // `fire` is sent first, so it is the first signaled event; `unblock` is the second.
+    const signalEventIds = signaledEventIds(history);
+    t.is(signalEventIds.length, 2);
+    const signal = eventMarker(signalEventIds[0]!);
 
-  t.is(eventsOfKind(history, 'scheduleActivity').length, 1);
+    t.is(eventsOfKind(history, 'scheduleActivity').length, 1);
 
-  // EG-IMPLICIT-12: A signal buffered before runtime registration keeps its original implicit marker
-  t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromSignal')), set(signal));
-});
+    // EG-IMPLICIT-12: A signal buffered before runtime registration keeps its original implicit marker
+    t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromSignal')), set(signal));
+  }
+);
 
 export async function bufferedSignalWorkflow(): Promise<void> {
   let unblocked = false;
@@ -543,32 +568,36 @@ export async function bufferedSignalWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Implicit scope on runtime-registered update handler exists and composes appropriately', async (t) => {
-  const { startWorkflow } = sharedWorkerHelpers(t);
+test.history(
+  eventHistory,
+  'Implicit scope on runtime-registered update handler exists and composes appropriately',
+  async (t) => {
+    const { startWorkflow } = sharedWorkerHelpers(t);
 
-  const givenUpdateId = 'fire-update-1';
-  const handle = await startWorkflow(runtimeRegisteredUpdateWorkflow);
-  await handle.executeUpdate(fireUpdate, { updateId: givenUpdateId });
-  await handle.result();
-  const history = await handle.fetchHistory();
+    const givenUpdateId = 'fire-update-1';
+    const handle = await startWorkflow(runtimeRegisteredUpdateWorkflow);
+    await handle.executeUpdate(fireUpdate, { updateId: givenUpdateId });
+    await handle.result();
+    const history = await handle.fetchHistory();
 
-  const outside = labelMarkerId('outside');
-  const inside = labelMarkerId('inside');
-  const update = updateMarker(givenUpdateId);
+    const outside = labelMarkerId('outside');
+    const inside = labelMarkerId('inside');
+    const update = updateMarker(givenUpdateId);
 
-  t.is(eventsOfKind(history, 'scheduleActivity').length, 5);
+    t.is(eventsOfKind(history, 'scheduleActivity').length, 5);
 
-  // EG-IMPLICIT-60: A runtime-registered update handler does not inherit its registration scope
-  t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromUpdate')), set(update));
-  t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'inOutside')), set(outside)); // Control
+    // EG-IMPLICIT-60: A runtime-registered update handler does not inherit its registration scope
+    t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromUpdate')), set(update));
+    t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'inOutside')), set(outside)); // Control
 
-  // EG-IMPLICIT-61: An explicit scope composes with a runtime-registered update handler's implicit scope
-  t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromUpdateScoped')), set(update, inside));
+    // EG-IMPLICIT-61: An explicit scope composes with a runtime-registered update handler's implicit scope
+    t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromUpdateScoped')), set(update, inside));
 
-  // EG-IMPLICIT-80: Update implicit scope does not leak to commands in the Workflow main function
-  t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromMainBefore')), []);
-  t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromMainAfter')), []);
-});
+    // EG-IMPLICIT-80: Update implicit scope does not leak to commands in the Workflow main function
+    t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromMainBefore')), []);
+    t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromMainAfter')), []);
+  }
+);
 
 export async function runtimeRegisteredUpdateWorkflow(): Promise<void> {
   const outside = createEventGroup('outside');
@@ -598,28 +627,32 @@ export async function runtimeRegisteredUpdateWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Default signal/update handlers receive the same implicit Event Group as regular handlers', async (t) => {
-  const { startWorkflow } = sharedWorkerHelpers(t);
+test.history(
+  eventHistory,
+  'Default signal/update handlers receive the same implicit Event Group as regular handlers',
+  async (t) => {
+    const { startWorkflow } = sharedWorkerHelpers(t);
 
-  const handle = await startWorkflow(defaultHandlersWorkflow);
-  const updateId = 'default-update-1';
+    const handle = await startWorkflow(defaultHandlersWorkflow);
+    const updateId = 'default-update-1';
 
-  // Names for which no handler is registered, so that the default handlers are what run.
-  await handle.signal('some-unregistered-signal');
-  await handle.executeUpdate('some-unregistered-update', { updateId, args: [] });
+    // Names for which no handler is registered, so that the default handlers are what run.
+    await handle.signal('some-unregistered-signal');
+    await handle.executeUpdate('some-unregistered-update', { updateId, args: [] });
 
-  await handle.result();
-  const history = await handle.fetchHistory();
+    await handle.result();
+    const history = await handle.fetchHistory();
 
-  t.is(eventsOfKind(history, 'scheduleActivity').length, 2);
+    t.is(eventsOfKind(history, 'scheduleActivity').length, 2);
 
-  // EG-IMPLICIT-20: A catch-all signal handler carries the signaled event's marker
-  const signal = eventMarker(singleSignaledEventId(history));
-  t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromSignal')), set(signal));
+    // EG-IMPLICIT-20: A catch-all signal handler carries the signaled event's marker
+    const signal = eventMarker(singleSignaledEventId(history));
+    t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromSignal')), set(signal));
 
-  // EG-IMPLICIT-70: A catch-all update handler carries the update ID
-  t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromUpdate')), set(updateMarker(updateId)));
-});
+    // EG-IMPLICIT-70: A catch-all update handler carries the update ID
+    t.deepEqual(markerIdsOf(singleEvent(history, 'scheduleActivity', 'fromUpdate')), set(updateMarker(updateId)));
+  }
+);
 
 export async function defaultHandlersWorkflow(): Promise<void> {
   let signalDone = false;
@@ -642,7 +675,7 @@ export async function defaultHandlersWorkflow(): Promise<void> {
 // 5. Event Group Marker Aggregation (`EG-AGGREGATION`)
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Markers dedupe by ID, whether scoped or directly attached', async (t) => {
+test.history(eventHistory, 'Markers dedupe by ID, whether scoped or directly attached', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(markerAggregationWorkflow);
@@ -721,7 +754,7 @@ export async function markerAggregationWorkflow(): Promise<void> {
 // - EG-COMMANDS-23 and EG-COMMANDS-24 do not apply: TS has no `version` or `sideEffect` APIs.
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Timer commands carry markers', async (t) => {
+test.history(eventHistory, 'Timer commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(timerCommandsWorkflow);
@@ -746,7 +779,7 @@ export async function timerCommandsWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test("Timer Cancellation commands carry Timer's markers", async (t) => {
+test.history(eventHistory, "Timer Cancellation commands carry Timer's markers", async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(timerCancellationWorkflow);
@@ -784,7 +817,7 @@ export async function timerCancellationWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('JS setTimeout/clearTimeout carry ambient markers', async (t) => {
+test.history(eventHistory, 'JS setTimeout/clearTimeout carry ambient markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(jsTimeoutCancellationWorkflow);
@@ -818,7 +851,7 @@ export async function jsTimeoutCancellationWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Wait conditions with timeouts carry markers to their timers', async (t) => {
+test.history(eventHistory, 'Wait conditions with timeouts carry markers to their timers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(waitConditionTimerWorkflow);
@@ -843,7 +876,7 @@ export async function waitConditionTimerWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Activity commands carry markers', async (t) => {
+test.history(eventHistory, 'Activity commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(activityCommandsWorkflow);
@@ -870,7 +903,7 @@ export async function activityCommandsWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test("Activity Cancellation commands carry Activity's markers", async (t) => {
+test.history(eventHistory, "Activity Cancellation commands carry Activity's markers", async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(activityCancellationWorkflow);
@@ -903,7 +936,7 @@ export async function activityCancellationWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Local activity commands carry markers', async (t) => {
+test.history(eventHistory, 'Local activity commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(localActivityCommandsWorkflow);
@@ -929,7 +962,7 @@ export async function localActivityCommandsWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test("Local activity cancellation commands carry the LA's markers", async (t) => {
+test.history(eventHistory, "Local activity cancellation commands carry the LA's markers", async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(localActivityCancellationWorkflow);
@@ -978,7 +1011,7 @@ export async function localActivityCancellationWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test("Local activity retry backoff timer carries the LA's markers", async (t) => {
+test.history(eventHistory, "Local activity retry backoff timer carries the LA's markers", async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(localActivityBackoffWorkflow);
@@ -1017,7 +1050,7 @@ export async function localActivityBackoffWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Child workflow commands carry markers', async (t) => {
+test.history(eventHistory, 'Child workflow commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(childWorkflowCommandsWorkflow);
@@ -1042,7 +1075,7 @@ export async function childWorkflowCommandsWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test("Child workflow cancellation commands carry the child workflow's markers", async (t) => {
+test.history(eventHistory, "Child workflow cancellation commands carry the child workflow's markers", async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(childWorkflowCancellationWorkflow);
@@ -1076,7 +1109,7 @@ export async function childWorkflowCancellationWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Nexus operation commands carry markers', async (t) => {
+test.history(eventHistory, 'Nexus operation commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(nexusOperationCommandsWorkflow, { args: [t.context.nexusEndpointName] });
@@ -1102,7 +1135,7 @@ export async function nexusOperationCommandsWorkflow(nexusEndpoint: string): Pro
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test("Nexus operation cancellation commands carry the Nexus operation's markers", async (t) => {
+test.history(eventHistory, "Nexus operation cancellation commands carry the Nexus operation's markers", async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(nexusOperationCancellationWorkflow, { args: [t.context.nexusEndpointName] });
@@ -1136,7 +1169,7 @@ export async function nexusOperationCancellationWorkflow(nexusEndpoint: string):
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Signal external workflow commands carry markers', async (t) => {
+test.history(eventHistory, 'Signal external workflow commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(signalExternalWorkflowCommandsWorkflow);
@@ -1170,7 +1203,7 @@ export async function signalExternalWorkflowCommandsWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Child workflow signal commands carry markers', async (t) => {
+test.history(eventHistory, 'Child workflow signal commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(childWorkflowSignalCommandsWorkflow);
@@ -1202,7 +1235,7 @@ export async function childWorkflowSignalCommandsWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Cancel external workflow commands carry markers', async (t) => {
+test.history(eventHistory, 'Cancel external workflow commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(cancelExternalWorkflowCommandsWorkflow);
@@ -1231,7 +1264,7 @@ export async function cancelExternalWorkflowCommandsWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Modify Workflow Properties commands carry markers', async (t) => {
+test.history(eventHistory, 'Modify Workflow Properties commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(modifyWorkflowPropertiesWorkflow);
@@ -1256,7 +1289,7 @@ export async function modifyWorkflowPropertiesWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Upsert search attribute commands carry markers', async (t) => {
+test.history(eventHistory, 'Upsert search attribute commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(upsertSearchAttributesWorkflow);
@@ -1285,7 +1318,7 @@ export async function upsertSearchAttributesWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Patch commands carry markers', async (t) => {
+test.history(eventHistory, 'Patch commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(patchCommandsWorkflow);
@@ -1319,7 +1352,7 @@ export async function patchCommandsWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('continueAsNew carries both directly attached and ambient markers', async (t) => {
+test.history(eventHistory, 'continueAsNew carries both directly attached and ambient markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
   const { client } = t.context.env;
 
@@ -1350,7 +1383,7 @@ export async function continueAsNewMarkersWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('short-form continueAsNew carries ambient markers only', async (t) => {
+test.history(eventHistory, 'short-form continueAsNew carries ambient markers only', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
   const { client } = t.context.env;
 

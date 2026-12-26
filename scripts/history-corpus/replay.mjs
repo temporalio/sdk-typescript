@@ -5,7 +5,7 @@ import { copyFile, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { files, sha256 } from './protocol.mjs';
+import { files, sha256, verifiedStorageFiles } from './protocol.mjs';
 
 const toolRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const [corpusArgument = 'build/history-corpus/cases', ...options] = process.argv.slice(2);
@@ -108,6 +108,7 @@ for (const file of manifests) {
     assert.equal(manifest.workflow_environment, 'local');
     const history = path.join(path.dirname(file), 'history.json');
     assert.equal(sha256(await readFile(history)), manifest.history_sha256, 'History checksum mismatch');
+    await verifiedStorageFiles(path.dirname(file), manifest.in_memory_storage);
     const reference = manifest.replay_factory;
     assert(!path.isAbsolute(reference.module) && !reference.module.split('/').includes('..'));
     assert.match(reference.module, /^packages\/test\/src\/.+\.ts$/);
@@ -120,6 +121,7 @@ for (const file of manifests) {
       source_revision: manifest.source_revision,
       manifest_sha256: sha256(manifestBytes),
       history_sha256: manifest.history_sha256,
+      in_memory_storage: manifest.in_memory_storage,
     });
   } catch (error) {
     errors.push({ case: caseId, phase: 'load', error: String(error) });

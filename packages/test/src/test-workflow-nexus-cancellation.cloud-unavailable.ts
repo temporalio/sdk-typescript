@@ -13,6 +13,10 @@ import { helpers, makeTestFunction } from './helpers-integration';
 import { innermostHandlerError } from './helpers-nexus';
 import { waitUntil } from './helpers';
 
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe18',
+};
 const test = makeTestFunction({ workflowsPath: __filename });
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -148,84 +152,104 @@ async function testWorkflowNexusCancellation(
   return { targetHandle, callerHistory };
 }
 
-test('Workflow calling Nexus operation with cancellation type WAIT_CANCELLATION_COMPLETED properly cancels', async (t) => {
-  const { targetHandle, callerHistory } = await testWorkflowNexusCancellation(t, {
-    cancellationType: 'WAIT_CANCELLATION_COMPLETED',
-    operationName: 'startWorkflow',
-    targetCancellationBehavior: 'delay',
-  });
+test.history(
+  maximalHistoryRecipe,
+  'Workflow calling Nexus operation with cancellation type WAIT_CANCELLATION_COMPLETED properly cancels',
+  async (t) => {
+    const { targetHandle, callerHistory } = await testWorkflowNexusCancellation(t, {
+      cancellationType: 'WAIT_CANCELLATION_COMPLETED',
+      operationName: 'startWorkflow',
+      targetCancellationBehavior: 'delay',
+    });
 
-  // Check caller workflow got Nexus cancel request and cancel completed
-  t.is(callerHistory.events?.filter((e) => e.nexusOperationCancelRequestedEventAttributes).length, 1);
-  t.is(callerHistory.events?.filter((e) => e.nexusOperationCancelRequestCompletedEventAttributes).length, 1);
+    // Check caller workflow got Nexus cancel request and cancel completed
+    t.is(callerHistory.events?.filter((e) => e.nexusOperationCancelRequestedEventAttributes).length, 1);
+    t.is(callerHistory.events?.filter((e) => e.nexusOperationCancelRequestCompletedEventAttributes).length, 1);
 
-  // Confirm target got cancel requested, completed a timer, and is canceled
-  t.is((await targetHandle.describe()).status.name, 'CANCELLED');
-  t.is((await targetHandle.fetchHistory()).events?.filter((e) => e.timerFiredEventAttributes).length, 1);
-});
+    // Confirm target got cancel requested, completed a timer, and is canceled
+    t.is((await targetHandle.describe()).status.name, 'CANCELLED');
+    t.is((await targetHandle.fetchHistory()).events?.filter((e) => e.timerFiredEventAttributes).length, 1);
+  }
+);
 
-test("Workflow calling Nexus operation with cancellation type WAIT_CANCELLATION_REQUESTED doesn't wait for completion", async (t) => {
-  const { targetHandle, callerHistory } = await testWorkflowNexusCancellation(t, {
-    cancellationType: 'WAIT_CANCELLATION_REQUESTED',
-    operationName: 'startWorkflow',
-    targetCancellationBehavior: 'hang',
-  });
-
-  // Check caller workflow got Nexus cancel request and cancel completed
-  t.is(callerHistory.events?.filter((e) => e.nexusOperationCancelRequestedEventAttributes).length, 1);
-  t.is(callerHistory.events?.filter((e) => e.nexusOperationCancelRequestCompletedEventAttributes).length, 1);
-
-  // Confirm target got cancellation request, but is still running
-  const targetDesc = await targetHandle.describe();
-  t.is(targetDesc.status.name, 'RUNNING');
-  t.true(targetDesc.raw.workflowExtendedInfo?.cancelRequested);
-});
-
-test('Workflow calling Nexus operation with cancellation type WAIT_CANCELLATION_REQUESTED properly fails', async (t) => {
-  const err = await t.throwsAsync(() =>
-    testWorkflowNexusCancellation(t, {
+test.history(
+  maximalHistoryRecipe,
+  "Workflow calling Nexus operation with cancellation type WAIT_CANCELLATION_REQUESTED doesn't wait for completion",
+  async (t) => {
+    const { targetHandle, callerHistory } = await testWorkflowNexusCancellation(t, {
       cancellationType: 'WAIT_CANCELLATION_REQUESTED',
+      operationName: 'startWorkflow',
+      targetCancellationBehavior: 'hang',
+    });
+
+    // Check caller workflow got Nexus cancel request and cancel completed
+    t.is(callerHistory.events?.filter((e) => e.nexusOperationCancelRequestedEventAttributes).length, 1);
+    t.is(callerHistory.events?.filter((e) => e.nexusOperationCancelRequestCompletedEventAttributes).length, 1);
+
+    // Confirm target got cancellation request, but is still running
+    const targetDesc = await targetHandle.describe();
+    t.is(targetDesc.status.name, 'RUNNING');
+    t.true(targetDesc.raw.workflowExtendedInfo?.cancelRequested);
+  }
+);
+
+test.history(
+  maximalHistoryRecipe,
+  'Workflow calling Nexus operation with cancellation type WAIT_CANCELLATION_REQUESTED properly fails',
+  async (t) => {
+    const err = await t.throwsAsync(() =>
+      testWorkflowNexusCancellation(t, {
+        cancellationType: 'WAIT_CANCELLATION_REQUESTED',
+        operationName: 'startWorkflowFailCancel',
+        targetCancellationBehavior: 'rethrow', // Won't even get there
+      })
+    );
+
+    assert(err instanceof WorkflowFailedError);
+    assert(err.cause instanceof NexusOperationFailure);
+    assert(err.cause.cause instanceof nexus.HandlerError);
+    const innerHandler = innermostHandlerError(err.cause.cause);
+    t.is(innerHandler.type, 'NOT_IMPLEMENTED');
+    t.regex(innerHandler.message, /Intentional failure/);
+  }
+);
+
+test.history(
+  maximalHistoryRecipe,
+  'Workflow calling Nexus operation with cancellation type TRY_CANCEL properly cancels',
+  async (t) => {
+    const { targetHandle, callerHistory } = await testWorkflowNexusCancellation(t, {
+      cancellationType: 'TRY_CANCEL',
       operationName: 'startWorkflowFailCancel',
-      targetCancellationBehavior: 'rethrow', // Won't even get there
-    })
-  );
+      targetCancellationBehavior: 'rethrow', // Shouldn't even get there
+    });
 
-  assert(err instanceof WorkflowFailedError);
-  assert(err.cause instanceof NexusOperationFailure);
-  assert(err.cause.cause instanceof nexus.HandlerError);
-  const innerHandler = innermostHandlerError(err.cause.cause);
-  t.is(innerHandler.type, 'NOT_IMPLEMENTED');
-  t.regex(innerHandler.message, /Intentional failure/);
-});
+    // Check caller workflow made a Nexus cancel request, but didn't receive a cancel completed
+    t.is(callerHistory.events?.filter((e) => e.nexusOperationCancelRequestedEventAttributes).length, 1);
+    t.is(callerHistory.events?.filter((e) => e.nexusOperationCancelRequestCompletedEventAttributes).length, 0);
 
-test('Workflow calling Nexus operation with cancellation type TRY_CANCEL properly cancels', async (t) => {
-  const { targetHandle, callerHistory } = await testWorkflowNexusCancellation(t, {
-    cancellationType: 'TRY_CANCEL',
-    operationName: 'startWorkflowFailCancel',
-    targetCancellationBehavior: 'rethrow', // Shouldn't even get there
-  });
+    // Confirm target never got cancel requested and is still running
+    t.is((await targetHandle.describe()).status.name, 'RUNNING');
+    t.false((await targetHandle.describe()).raw.workflowExtendedInfo?.cancelRequested);
+  }
+);
 
-  // Check caller workflow made a Nexus cancel request, but didn't receive a cancel completed
-  t.is(callerHistory.events?.filter((e) => e.nexusOperationCancelRequestedEventAttributes).length, 1);
-  t.is(callerHistory.events?.filter((e) => e.nexusOperationCancelRequestCompletedEventAttributes).length, 0);
+test.history(
+  maximalHistoryRecipe,
+  'Workflow calling Nexus operation with cancellation type ABANDON properly cancels',
+  async (t) => {
+    const { targetHandle, callerHistory } = await testWorkflowNexusCancellation(t, {
+      cancellationType: 'ABANDON',
+      operationName: 'startWorkflow', // Shouldn't reach this point
+      targetCancellationBehavior: 'rethrow',
+    });
 
-  // Confirm target never got cancel requested and is still running
-  t.is((await targetHandle.describe()).status.name, 'RUNNING');
-  t.false((await targetHandle.describe()).raw.workflowExtendedInfo?.cancelRequested);
-});
+    // Check caller workflow got cancel request but sent no Nexus cancel request
+    t.is(callerHistory.events?.filter((e) => e.workflowExecutionCancelRequestedEventAttributes).length, 1);
+    t.is(callerHistory.events?.filter((e) => e.nexusOperationCancelRequestedEventAttributes).length, 0);
 
-test('Workflow calling Nexus operation with cancellation type ABANDON properly cancels', async (t) => {
-  const { targetHandle, callerHistory } = await testWorkflowNexusCancellation(t, {
-    cancellationType: 'ABANDON',
-    operationName: 'startWorkflow', // Shouldn't reach this point
-    targetCancellationBehavior: 'rethrow',
-  });
-
-  // Check caller workflow got cancel request but sent no Nexus cancel request
-  t.is(callerHistory.events?.filter((e) => e.workflowExecutionCancelRequestedEventAttributes).length, 1);
-  t.is(callerHistory.events?.filter((e) => e.nexusOperationCancelRequestedEventAttributes).length, 0);
-
-  // Confirm target never got cancel requested and is still running
-  t.is((await targetHandle.describe()).status.name, 'RUNNING');
-  t.false((await targetHandle.describe()).raw.workflowExtendedInfo?.cancelRequested);
-});
+    // Confirm target never got cancel requested and is still running
+    t.is((await targetHandle.describe()).status.name, 'RUNNING');
+    t.false((await targetHandle.describe()).raw.workflowExtendedInfo?.cancelRequested);
+  }
+);

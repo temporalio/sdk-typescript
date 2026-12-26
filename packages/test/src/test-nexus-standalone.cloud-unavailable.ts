@@ -56,6 +56,10 @@ import {
 
 const { EventType } = temporal.api.enums.v1;
 
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe16',
+};
 const test = makeTestFunction({
   workflowsPath: __filename,
   workflowEnvironmentOpts: {
@@ -181,7 +185,7 @@ function assertOperationLinksToWorkflowStarted(
   t.is(workflowLink?.eventRef?.eventType, EventType.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED);
 }
 
-test('start sync operation and get result', async (t) => {
+test.history(maximalHistoryRecipe, 'start sync operation and get result', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const { handler } = makeTestHandler();
@@ -343,7 +347,7 @@ test('standalone Nexus worker retrieves External Storage references nested in a 
   t.true(driver.retrieveCalls.length > 0);
 });
 
-test('TypeInfo hydrates standalone start input and retained handle result', async (t) => {
+test.history(maximalHistoryRecipe, 'TypeInfo hydrates standalone start input and retained handle result', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const worker = await createWorker({ nexusServices: [makeStandaloneTypeInfoHandler()] });
@@ -367,55 +371,63 @@ test('TypeInfo hydrates standalone start input and retained handle result', asyn
   });
 });
 
-test('Detached standalone Nexus handles hydrate results using explicit and definition TypeInfo', async (t) => {
-  const { createWorker, registerNexusEndpoint } = helpers(t);
-  const { endpointName } = await registerNexusEndpoint();
-  const worker = await createWorker({ nexusServices: [makeStandaloneTypeInfoHandler()] });
+test.history(
+  maximalHistoryRecipe,
+  'Detached standalone Nexus handles hydrate results using explicit and definition TypeInfo',
+  async (t) => {
+    const { createWorker, registerNexusEndpoint } = helpers(t);
+    const { endpointName } = await registerNexusEndpoint();
+    const worker = await createWorker({ nexusServices: [makeStandaloneTypeInfoHandler()] });
 
-  await worker.runUntil(async () => {
-    const client = t.context.env.client;
-    const service = client.nexus.createServiceClient({ endpoint: endpointName, service: standaloneTypeInfoService });
-    const id = `type-info-detached-${randomUUID()}`;
-    const handle = await service.startOperation(
-      standaloneTypeInfoService.operations.convert,
-      new Order('order-1', 41n),
-      { id, scheduleToCloseTimeout: '10s' }
-    );
+    await worker.runUntil(async () => {
+      const client = t.context.env.client;
+      const service = client.nexus.createServiceClient({ endpoint: endpointName, service: standaloneTypeInfoService });
+      const id = `type-info-detached-${randomUUID()}`;
+      const handle = await service.startOperation(
+        standaloneTypeInfoService.operations.convert,
+        new Order('order-1', 41n),
+        { id, scheduleToCloseTimeout: '10s' }
+      );
 
-    const explicitHandle = client.nexus.getHandle<Receipt>(id, {
-      runId: handle.runId,
-      typeInfo: { outputType: receiptTypeInfo },
+      const explicitHandle = client.nexus.getHandle<Receipt>(id, {
+        runId: handle.runId,
+        typeInfo: { outputType: receiptTypeInfo },
+      });
+      assertReceipt(await explicitHandle.result());
+
+      const definitionHandle = client.nexus.getHandle(id, {
+        operation: standaloneTypeInfoService.operations.convert,
+        runId: handle.runId,
+      });
+      const definitionResult = await definitionHandle.result();
+      assertReceipt(definitionResult);
+      t.is(definitionResult.summary(), 'order-1:42');
     });
-    assertReceipt(await explicitHandle.result());
+  }
+);
 
-    const definitionHandle = client.nexus.getHandle(id, {
-      operation: standaloneTypeInfoService.operations.convert,
-      runId: handle.runId,
-    });
-    const definitionResult = await definitionHandle.result();
-    assertReceipt(definitionResult);
-    t.is(definitionResult.summary(), 'order-1:42');
-  });
-});
+test.history(
+  maximalHistoryRecipe,
+  'String standalone Nexus execute hydrates input and result using service TypeInfo',
+  async (t) => {
+    const { createWorker, registerNexusEndpoint } = helpers(t);
+    const { endpointName } = await registerNexusEndpoint();
+    const worker = await createWorker({ nexusServices: [makeStandaloneTypeInfoHandler()] });
 
-test('String standalone Nexus execute hydrates input and result using service TypeInfo', async (t) => {
-  const { createWorker, registerNexusEndpoint } = helpers(t);
-  const { endpointName } = await registerNexusEndpoint();
-  const worker = await createWorker({ nexusServices: [makeStandaloneTypeInfoHandler()] });
-
-  await worker.runUntil(async () => {
-    const service = t.context.env.client.nexus.createServiceClient({
-      endpoint: endpointName,
-      service: standaloneTypeInfoService,
+    await worker.runUntil(async () => {
+      const service = t.context.env.client.nexus.createServiceClient({
+        endpoint: endpointName,
+        service: standaloneTypeInfoService,
+      });
+      const result = await service.executeOperation('convert', new Order('order-1', 7n), {
+        id: `type-info-execute-${randomUUID()}`,
+        scheduleToCloseTimeout: '10s',
+      });
+      assertReceipt(result);
+      t.is(result.summary(), 'order-1:8');
     });
-    const result = await service.executeOperation('convert', new Order('order-1', 7n), {
-      id: `type-info-execute-${randomUUID()}`,
-      scheduleToCloseTimeout: '10s',
-    });
-    assertReceipt(result);
-    t.is(result.summary(), 'order-1:8');
-  });
-});
+  }
+);
 
 test('Standalone Nexus interceptors can supply operation TypeInfo', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
@@ -456,7 +468,7 @@ test('Standalone Nexus interceptors can supply operation TypeInfo', async (t) =>
   });
 });
 
-test('start async operation and poll result', async (t) => {
+test.history(maximalHistoryRecipe, 'start async operation and poll result', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const { handler, workflowStarted } = makeTestHandler();
@@ -502,7 +514,7 @@ test('start async operation and poll result', async (t) => {
   });
 });
 
-test('execute operation', async (t) => {
+test.history(maximalHistoryRecipe, 'execute operation', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const { handler } = makeTestHandler();
@@ -518,7 +530,7 @@ test('execute operation', async (t) => {
   });
 });
 
-test('describe operation', async (t) => {
+test.history(maximalHistoryRecipe, 'describe operation', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const { handler } = makeTestHandler();
@@ -541,7 +553,7 @@ test('describe operation', async (t) => {
   });
 });
 
-test('cancel operation', async (t) => {
+test.history(maximalHistoryRecipe, 'cancel operation', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const { handler } = makeTestHandler();
@@ -563,7 +575,7 @@ test('cancel operation', async (t) => {
   });
 });
 
-test('terminate operation', async (t) => {
+test.history(maximalHistoryRecipe, 'terminate operation', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const { handler } = makeTestHandler();
@@ -585,7 +597,7 @@ test('terminate operation', async (t) => {
   });
 });
 
-test('count and list operations', async (t) => {
+test.history(maximalHistoryRecipe, 'count and list operations', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const { handler } = makeTestHandler();
@@ -639,7 +651,7 @@ test('count and list operations', async (t) => {
   });
 });
 
-test('get handle by ID', async (t) => {
+test.history(maximalHistoryRecipe, 'get handle by ID', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const { handler } = makeTestHandler();
@@ -663,7 +675,7 @@ test('get handle by ID', async (t) => {
   });
 });
 
-test('ID conflict policy USE_EXISTING returns existing run', async (t) => {
+test.history(maximalHistoryRecipe, 'ID conflict policy USE_EXISTING returns existing run', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const { handler, workflowStarted } = makeTestHandler();
@@ -709,32 +721,36 @@ test('ID conflict policy USE_EXISTING returns existing run', async (t) => {
   });
 });
 
-test('ID reuse policy REJECT_DUPLICATE after close throws AlreadyStartedError', async (t) => {
-  const { createWorker, registerNexusEndpoint } = helpers(t);
-  const { endpointName } = await registerNexusEndpoint();
-  const { handler } = makeTestHandler();
-  const worker = await createWorker({ nexusServices: [handler] });
+test.history(
+  maximalHistoryRecipe,
+  'ID reuse policy REJECT_DUPLICATE after close throws AlreadyStartedError',
+  async (t) => {
+    const { createWorker, registerNexusEndpoint } = helpers(t);
+    const { endpointName } = await registerNexusEndpoint();
+    const { handler } = makeTestHandler();
+    const worker = await createWorker({ nexusServices: [handler] });
 
-  await worker.runUntil(async () => {
-    const svc = t.context.env.client.nexus.createServiceClient({ endpoint: endpointName, service: testService });
-    const id = 'reuse-op-' + randomUUID();
-    const h1 = await svc.startOperation(testService.operations.echo, 'first', {
-      id,
-      scheduleToCloseTimeout: '10s',
-    });
-    await h1.result();
-    await t.throwsAsync(
-      svc.startOperation(testService.operations.echo, 'second', {
+    await worker.runUntil(async () => {
+      const svc = t.context.env.client.nexus.createServiceClient({ endpoint: endpointName, service: testService });
+      const id = 'reuse-op-' + randomUUID();
+      const h1 = await svc.startOperation(testService.operations.echo, 'first', {
         id,
         scheduleToCloseTimeout: '10s',
-        idReusePolicy: NexusOperationIdReusePolicy.REJECT_DUPLICATE,
-      }),
-      { instanceOf: NexusOperationAlreadyStartedError }
-    );
-  });
-});
+      });
+      await h1.result();
+      await t.throwsAsync(
+        svc.startOperation(testService.operations.echo, 'second', {
+          id,
+          scheduleToCloseTimeout: '10s',
+          idReusePolicy: NexusOperationIdReusePolicy.REJECT_DUPLICATE,
+        }),
+        { instanceOf: NexusOperationAlreadyStartedError }
+      );
+    });
+  }
+);
 
-test('failure propagation', async (t) => {
+test.history(maximalHistoryRecipe, 'failure propagation', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const { handler } = makeTestHandler();
@@ -852,7 +868,7 @@ test('interceptor integration', async (t) => {
   });
 });
 
-test('WorkflowRunOperation workflow run has Nexus-Operation-Token Header', async (t) => {
+test.history(maximalHistoryRecipe, 'WorkflowRunOperation workflow run has Nexus-Operation-Token Header', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const { handler, workflowStarted } = makeTestHandler();
