@@ -145,6 +145,20 @@ Only an entirely successful replay emits validated-case receipts. A protobuf
 factory can prepare its test-schema assets using the committed snapshot's original
 `build:protos` command; no current schema or workflow implementation is substituted.
 
+The launcher groups cases by producing `source_revision` and runs each group in
+a separate ordinary AVA process. This keeps historical factories' process-global
+state, including `protobufjs.roots`, isolated without changing their schemas or
+module caches. Every loadable case runs exactly once; a failed source group does
+not skip later groups. Any group failure or case-load error fails the command and
+withholds aggregate validation receipts.
+
+`plan.json` lists the complete invocation. For a mixed-source corpus, each
+`groups/<source_revision>/` directory contains its exact plan and AVA log;
+`ava.log` combines group diagnostics and `report.json` records group outcomes and
+the original per-case checksums. Single-source corpora retain one AVA process and
+the existing top-level plan/log paths. Runtime selection and replay role apply
+unchanged to every group.
+
 ## Worker profiles and memory-backed payloads
 
 A test with multiple replay configurations can register

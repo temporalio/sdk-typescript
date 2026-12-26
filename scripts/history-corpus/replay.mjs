@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { copyFile, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { files, sha256, verifiedStorageFiles } from './protocol.mjs';
+import { replayGroups } from './replay-groups.mjs';
 
 const toolRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const [corpusArgument = 'build/history-corpus/cases', ...options] = process.argv.slice(2);
@@ -127,20 +128,8 @@ for (const file of manifests) {
     errors.push({ case: caseId, phase: 'load', error: String(error) });
   }
 }
-const planPath = path.join(run, 'plan.json');
-await writeFile(planPath, JSON.stringify(plan, null, 2));
-let result = { status: 1, stdout: '', stderr: '' };
-if (plan.length) {
-  result = spawnSync('pnpm', ['ava', 'lib/history-corpus/replay.js', '--tap', '--timeout=2m'], {
-    cwd: root,
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-    env: { ...process.env, TEMPORAL_HISTORY_REPLAY_PLAN: planPath },
-  });
-  process.stdout.write(result.stdout ?? '');
-  process.stderr.write(result.stderr ?? '');
-}
-await writeFile(path.join(run, 'ava.log'), `${result.stdout ?? ''}\n${result.stderr ?? ''}`);
+assert.equal(plan.length + errors.length, manifests.length, 'Every input case must be planned or report a load error');
+const result = await replayGroups(plan, { root, run });
 const report = {
   runtime_version: JSON.parse(await readFile(path.join(root, 'packages/worker/package.json'), 'utf8')).version,
   node: process.version,
@@ -149,10 +138,11 @@ const report = {
   attempted: plan.length,
   load_errors: errors,
   ava_exit_code: result.status,
-  spawn_error: result.error ? String(result.error) : undefined,
+  spawn_error: result.spawn_error,
+  groups: result.groups,
   validation_role: validationRole,
   validated_cases:
-    result.status === 0 && !result.error && !errors.length
+    result.status === 0 && !result.spawn_error && !errors.length
       ? plan.map(({ case: caseId, manifest_sha256, history_sha256, source_revision }) => ({
           case: caseId,
           manifest_sha256,
@@ -163,4 +153,4 @@ const report = {
 };
 await writeFile(path.join(run, 'report.json'), JSON.stringify(report, null, 2));
 console.log(JSON.stringify({ artifacts: run, ...report }, null, 2));
-process.exitCode = errors.length || result.error || result.status !== 0 ? 1 : 0;
+process.exitCode = errors.length || result.spawn_error || result.status !== 0 ? 1 : 0;
