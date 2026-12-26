@@ -108,6 +108,7 @@ import type {
   WorkerPlugin,
   WorkflowBundle,
 } from './worker-options';
+import { InProcessWorkflowCreator } from './workflow/in-process';
 import { compileWorkerOptions, isCodeBundleOption, isPathBundleOption, toNativeWorkerOptions } from './worker-options';
 import { WorkflowCodecRunner } from './workflow-codec-runner';
 import { isSystemNexusEnvelope, transformEncodedSystemNexusEnvelope, visitNexusTask } from './system-nexus-operations';
@@ -593,10 +594,7 @@ export class Worker {
     try {
       [nativeWorker, prepared] = await nativeWorkerCtor.create(runtime, async () => {
         const bundle = await this.getOrCreateBundle(compiledOptions, logger);
-        let workflowCreator: WorkflowCreator | undefined = undefined;
-        if (bundle) {
-          workflowCreator = await this.createWorkflowCreator(bundle, compiledOptions, logger);
-        }
+        const workflowCreator = await this.prepareWorkflowCreator(bundle, compiledOptions, logger);
         // Create a new connection if one is not provided with no CREATOR reference
         // so it can be automatically closed when this Worker shuts down.
         connection = options.connection ?? (await InternalNativeConnection.connect());
@@ -624,6 +622,17 @@ export class Worker {
       options.plugins ?? [],
       prepared.connection
     );
+  }
+
+  private static async prepareWorkflowCreator(
+    bundle: WorkflowBundleWithSourceMapAndFilename | undefined,
+    options: CompiledWorkerOptions,
+    logger: Logger
+  ): Promise<WorkflowCreator | undefined> {
+    if (options.inProcessWorkflows) {
+      return new InProcessWorkflowCreator(options.inProcessWorkflows, options);
+    }
+    return bundle && this.createWorkflowCreator(bundle, options, logger);
   }
 
   protected static async createWorkflowCreator(
@@ -802,12 +811,12 @@ export class Worker {
     const compiledOptions = compileWorkerOptions(fixedUpOptions, logger, metricMeter);
     const [replayHandle, prepared] = await nativeWorkerCtor.createReplay(runtime, async () => {
       const bundle = await this.getOrCreateBundle(compiledOptions, logger);
-      if (!bundle) {
-        throw new TypeError('ReplayWorkerOptions must contain workflowsPath or workflowBundle');
+      const workflowCreator = await this.prepareWorkflowCreator(bundle, compiledOptions, logger);
+      if (!workflowCreator) {
+        throw new TypeError('ReplayWorkerOptions must contain workflowsPath, workflowBundle or inProcessWorkflows');
       }
-      const workflowCreator = await this.createWorkflowCreator(bundle, compiledOptions, logger);
       return {
-        options: addBuildIdIfMissing(compiledOptions, bundle.code),
+        options: addBuildIdIfMissing(compiledOptions, bundle?.code),
         workflowCreator,
       };
     });

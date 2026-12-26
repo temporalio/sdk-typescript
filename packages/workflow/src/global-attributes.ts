@@ -32,8 +32,14 @@ export function setActivator(activator: Activator | undefined): void {
   globalThis.__TEMPORAL_ACTIVATOR__ = activator;
 }
 
+let currentInProcessActivator: (() => Activator | undefined) | undefined;
+
+export function registerInProcessContext(current: () => Activator | undefined): void {
+  currentInProcessActivator = current;
+}
+
 export function maybeGetActivator(): Activator | undefined {
-  return globalThis.__TEMPORAL_ACTIVATOR__;
+  return currentInProcessActivator?.() ?? globalThis.__TEMPORAL_ACTIVATOR__;
 }
 
 export function assertInWorkflowContext(uninitializedErrorMessage: string): Activator {

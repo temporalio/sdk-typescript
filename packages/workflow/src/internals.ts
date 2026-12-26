@@ -53,9 +53,9 @@ import type { coresdk, temporal } from '@temporalio/proto';
 import type { RNG } from './alea';
 import { alea } from './alea';
 import type { CancellationScope } from './cancellation-scope';
-import { RootCancellationScope } from './cancellation-scope';
+import { AsyncLocalStorage, RootCancellationScope } from './cancellation-scope';
 import { composeInterceptors } from './interceptor-composition';
-import { AsyncLocalStorage, UpdateScope } from './update-scope';
+import { UpdateScope } from './update-scope';
 import { deriveAleaSeed } from './random-stream-seed';
 import { DeterminismViolationError, LocalActivityDoBackoff, isCancellation } from './errors';
 import type {
@@ -660,12 +660,17 @@ export class Activator implements ActivationHandler {
     return sinkCalls;
   }
 
+  acceptingCommands = true;
+
   /**
    * Buffer a Workflow command to be collected at the end of the current activation.
    *
    * Prevents commands from being added after Workflow completion.
    */
   pushCommand(cmd: coresdk.workflow_commands.IWorkflowCommand, complete = false): void {
+    if (!this.acceptingCommands) {
+      throw new DeterminismViolationError('Workflow emitted a command outside an activation');
+    }
     this.commands.push(cmd);
     if (complete) {
       this.completed = true;

@@ -2034,3 +2034,8 @@ export function setCurrentDetails(details: string): void {
   const activator = assertInWorkflowContext('getCurrentDetails() may only be used from a Workflow Execution.');
   activator.currentDetails = details;
 }
+
+/** Workflow time in epoch milliseconds. Use this instead of Date.now() outside a VM. */
+export function workflowNow(): number {
+  return getActivator().now;
+}

@@ -168,6 +168,17 @@ export interface WorkerOptions {
   workflowBundle?: WorkflowBundleOption;
 
   /**
+   * Run trusted workflows directly on the worker event loop. No VM, bundler, deadlock
+   * timeout or global overrides. Modules are shared between executions. Use workflowNow(),
+   * workflowRandom, sleep and explicit workflow APIs instead of Date, Math.random,
+   * timers or I/O. A blocking workflow can stall the entire worker.
+   */
+  inProcessWorkflows?: {
+    workflows: Record<string, import('@temporalio/common').Workflow>;
+    interceptors?: import('@temporalio/workflow').WorkflowInterceptorsFactory[];
+  };
+
+  /**
    * Time to wait for pending tasks to drain after shutdown was requested.
    *
    * In-flight activities will be cancelled after this period and their current attempt will be resolved as failed if
@@ -1152,6 +1163,15 @@ export function compileWorkerOptions(
     }
   }
 
+  if (
+    rawOpts.inProcessWorkflows &&
+    (rawOpts.workflowsPath !== undefined ||
+      rawOpts.workflowBundle !== undefined ||
+      rawOpts.bundlerOptions !== undefined ||
+      rawOpts.interceptors?.workflowModules?.length)
+  ) {
+    throw new TypeError('inProcessWorkflows cannot be combined with workflow bundling options');
+  }
   const opts = addDefaultWorkerOptions(rawOpts, logger, metricMeter);
   if (
     opts.maxEagerActivityReservationsPerWorkflowTask !== undefined &&
@@ -1227,7 +1247,8 @@ function nexusServiceHandlersFromOptions(opts: WorkerOptions): Map<string, nexus
 }
 
 export function toNativeWorkerOptions(opts: CompiledWorkerOptionsWithBuildId): native.WorkerOptions {
-  const enableWorkflows = opts.workflowBundle !== undefined || opts.workflowsPath !== undefined;
+  const enableWorkflows =
+    opts.inProcessWorkflows !== undefined || opts.workflowBundle !== undefined || opts.workflowsPath !== undefined;
   const enableLocalActivities = enableWorkflows && opts.activities.size > 0;
 
   const workflowFailureErrors: native.WorkflowErrorType[] = [];

@@ -6,9 +6,12 @@ import { untrackPromise } from './stack-helpers';
 import { getActivator } from './global-attributes';
 import { SdkFlags } from './flags';
 
-// AsyncLocalStorage is injected via vm module into global scope.
-// In case Workflow code is imported in Node.js context, replace with an empty class.
-export const AsyncLocalStorage: new <T>() => ALS<T> = (globalThis as any).AsyncLocalStorage ?? class {};
+// VMs inject the constructor. Direct execution uses Node's implementation without
+// importing a Node builtin into workflow bundles.
+export const AsyncLocalStorage: new <T>() => ALS<T> =
+  (globalThis as any).AsyncLocalStorage ??
+  globalThis.process?.getBuiltinModule?.('node:async_hooks').AsyncLocalStorage ??
+  class {};
 
 /** Magic symbol used to create the root scope - intentionally not exported */
 const NO_PARENT = Symbol('NO_PARENT');
@@ -227,8 +230,7 @@ export class CancellationScope {
    * Get the current "active" scope
    */
   static current(): CancellationScope {
-    // Using globals directly instead of a helper function to avoid circular import
-    return storage.getStore() ?? (globalThis as any).__TEMPORAL_ACTIVATOR__.rootScope;
+    return storage.getStore() ?? getActivator().rootScope;
   }
 
   /** Alias to `new CancellationScope({ cancellable: true }).run(fn)` */

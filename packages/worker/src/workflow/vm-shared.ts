@@ -399,14 +399,14 @@ export const globalHandlers = new GlobalHandlers();
 export type WorkflowModule = typeof internals;
 
 /**
- * A Workflow implementation using Node.js' built-in `vm` module.
+ * Shared activation ordering for VM and in-process workflows.
  */
-export abstract class BaseVMWorkflow implements Workflow {
+export abstract class BaseWorkflow implements Workflow {
+  protected abstract get disposed(): boolean;
   unhandledRejection: unknown;
 
   constructor(
     readonly runId: string,
-    protected context: vm.Context | undefined,
     protected activator: Activator,
     readonly workflowModule: WorkflowModule
   ) {}
@@ -425,7 +425,7 @@ export abstract class BaseVMWorkflow implements Workflow {
     activation: coresdk.workflow_activation.IWorkflowActivation
   ): Promise<coresdk.workflow_completion.IWorkflowActivationCompletion> {
     try {
-      if (this.context === undefined) throw new IllegalStateError('Workflow isolate context uninitialized');
+      if (this.disposed) throw new IllegalStateError('Workflow isolate context uninitialized');
       if (!activation.jobs) throw new TypeError('Expected workflow activation jobs to be defined');
 
       // Queries are particular in many ways, and Core guarantees that a single activation will not
@@ -489,7 +489,8 @@ export abstract class BaseVMWorkflow implements Workflow {
         this.workflowModule.activate(
           coresdk.workflow_activation.WorkflowActivation.fromObject({ ...activation, jobs: rest })
         );
-        this.tryUnblockConditionsAndMicrotasks();
+        const pending = this.tryUnblockConditionsAndMicrotasks();
+        if (pending) await pending;
       } else {
         const [signals, nonSignals] = partition(
           nonPatches,
@@ -505,7 +506,8 @@ export abstract class BaseVMWorkflow implements Workflow {
             coresdk.workflow_activation.WorkflowActivation.fromObject({ ...activation, jobs }),
             batchIndex++
           );
-          this.tryUnblockConditionsAndMicrotasks();
+          const pending = this.tryUnblockConditionsAndMicrotasks();
+          if (pending) await pending;
         }
       }
 
@@ -528,6 +530,8 @@ export abstract class BaseVMWorkflow implements Workflow {
     }
   }
 
+  protected drainQueryMicrotasks(): void | Promise<void> {}
+
   private async activateQueries(
     activation: coresdk.workflow_activation.IWorkflowActivation
   ): Promise<coresdk.workflow_completion.IWorkflowActivationCompletion> {
@@ -541,6 +545,8 @@ export abstract class BaseVMWorkflow implements Workflow {
       },
     }));
     this.workflowModule.activate(activation);
+    const pending = this.drainQueryMicrotasks();
+    if (pending) await pending;
     const completion = this.workflowModule.concludeActivation();
     return completion;
   }
@@ -566,7 +572,7 @@ export abstract class BaseVMWorkflow implements Workflow {
    * This is performed in a loop, going in and out of the VM, allowing microtasks to be processed
    * between each iteration of the outer loop, until there are no more conditions to unblock.
    */
-  protected tryUnblockConditionsAndMicrotasks(): void {
+  protected tryUnblockConditionsAndMicrotasks(): void | Promise<void> {
     for (;;) {
       const numUnblocked = this.workflowModule.tryUnblockConditions();
       if (numUnblocked === 0) break;
@@ -584,4 +590,19 @@ function partition<T>(arr: T[], predicate: (x: T) => boolean): [T[], T[]] {
   const falsy = Array<T>();
   arr.forEach((v) => (predicate(v) ? truthy : falsy).push(v));
   return [truthy, falsy];
+}
+
+export abstract class BaseVMWorkflow extends BaseWorkflow {
+  constructor(
+    runId: string,
+    protected context: vm.Context | undefined,
+    activator: Activator,
+    workflowModule: WorkflowModule
+  ) {
+    super(runId, activator, workflowModule);
+  }
+
+  protected get disposed(): boolean {
+    return this.context === undefined;
+  }
 }
