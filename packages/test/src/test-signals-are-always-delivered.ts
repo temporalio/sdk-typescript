@@ -10,9 +10,10 @@ import type { InjectedSinks } from '@temporalio/worker';
 import { helpers, makeTestFunction } from './helpers-integration';
 import * as workflows from './workflows';
 
+const additionalHistory = { module: 'packages/test/src/history-corpus/factories.ts', export: 'makeDefaultReplay' };
 const test = makeTestFunction({ workflowsPath: require.resolve('./workflows') });
 
-test('Signals are always delivered', async (t) => {
+test.history(additionalHistory, 'Signals are always delivered', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const wf = await startWorkflow(workflows.signalsAreAlwaysProcessed);
 

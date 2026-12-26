@@ -90,11 +90,11 @@ for (const [index, plan] of plans.entries()) {
     });
   }
   assert(selected.length, `No matching original tests: ${filename}`);
-  if (version === '1.16.3' && plan.file === 'test-local-activities.ts') {
+  if (plan.file === 'test-local-activities.ts' && /const test = anyTest as TestFn<[^;]+>;/.test(source)) {
     source = "import { withHistoryCapture } from './helpers-history-corpus';\n" + source;
     source = source.replace(
-      'const test = anyTest as TestFn<Context>;',
-      'const test = withHistoryCapture(anyTest as TestFn<Context>);'
+      /const test = anyTest as (TestFn<[^;]+>);/,
+      'const test = withHistoryCapture(anyTest as $1);'
     );
     source = source.replace(
       '...bundlerOptions,',

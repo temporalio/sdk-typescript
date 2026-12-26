@@ -4,6 +4,10 @@ import { TestWorkflowEnvironment } from '@temporalio/testing';
 import { makeTestFunction, helpers } from './helpers-integration';
 import { waitUntil } from './helpers';
 
+const additionalHistory = {
+  module: 'packages/test/src/history-corpus/factories-more.ts',
+  export: 'makeConnectionReplacementReplay',
+};
 const test = makeTestFunction({
   workflowsPath: __filename,
 });
@@ -17,7 +21,7 @@ export async function tickingWorkflow(): Promise<void> {
   }
 }
 
-test('Worker can replace connection to switch servers', async (t) => {
+test.history(additionalHistory, 'Worker can replace connection to switch servers', async (t) => {
   // This test validates that a worker can dynamically switch from one connection
   // to another by replacing its connection, without restarting the worker.
 
