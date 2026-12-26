@@ -130,6 +130,21 @@ Replay attempts every loadable case as a separate AVA test and reports load erro
 with immutable case IDs. No failures are automatically whitelisted. A producing-SDK
 replay and a current-SDK replay are both required before central integration.
 
+Use `--role producing` or `--role current` to emit publication evidence bound to
+each exact manifest/history checksum. `--runtime-root PATH` explicitly selects an
+already-built SDK workspace/archive without rebuilding or changing dependencies.
+For example, run the current launcher with an old runtime:
+
+```sh
+pnpm history:replay build/history-corpus/releases/1.24.0/build/history-corpus/cases \
+  --runtime-root build/history-corpus/releases/1.24.0 --role producing
+pnpm history:replay build/history-corpus/validated-cases --role current
+```
+
+Only an entirely successful replay emits validated-case receipts. A protobuf
+factory can prepare its test-schema assets using the committed snapshot's original
+`build:protos` command; no current schema or workflow implementation is substituted.
+
 ## Historical releases
 
 The audited preparation script creates local durable backport commits and plain
@@ -168,12 +183,35 @@ Fresh cases survive capture and replay unchanged. Publication comparison is a
 separate, non-mutating operation:
 
 ```sh
-pnpm history:dedup build/history-corpus/cases build/history-corpus/deduplication.json
+pnpm history:dedup build/history-corpus/validated-cases build/history-corpus/deduplication.json \
+  --core-history /absolute/path/to/prebuilt/core-history \
+  --evidence /path/to/producing-report.json --evidence /path/to/current-report.json
 ```
 
-The current planner recognizes exact source/factory/history repeats only.
-Structural source/configuration equivalence remains unresolved and is reported
-with a conservative `keep` decision. It does not discard payload encodings,
-storage representations, SDK flags, marker control data, or any other history
-attributes. The plan never deletes cases and is not itself replay validation.
-Central integration/publication remains a separate reviewed operation.
+The planner requires matching producing/current replay receipts for every case's
+unchanged bytes **before** executing the explicitly supplied prebuilt Core CLI.
+It calls `core-history fingerprint HISTORY.json ...` and consumes JSONL results.
+There is no automatic build, download, SDK-pin change, or alternate comparator.
+Comparator errors retain the affected cases and report why.
+
+Shared history fingerprints only form candidate groups. Eligible aliases additionally
+require identical committed source revision, named replay factory, and workflow
+environment. Different revisions/factories remain unproven and are retained; no
+TypeScript semantic interpreter or cross-source equivalence is implied. Reports
+separate history-only grouping counts from authorized source/configuration aliases,
+and record the comparator binary checksum and replay evidence.
+
+The plan never rewrites or deletes histories, manifests, or payloads. Central
+integration/publication remains a separate reviewed operation.
+
+## Breadth audit
+
+`node scripts/history-corpus/breadth.mjs` writes a syntactic inventory of test files,
+registration sites and opt-ins under `build/history-corpus/`. It does not infer
+semantic eligibility or runtime loop/macro expansion. The current opt-ins cover
+local activity markers/timeouts/retries, update-with-start and validators,
+memo/query/RawValue/retry successors, parametrized workflow cancellation, SDK flags,
+protobuf conversion, and a local Nexus operation scenario in addition to the initial
+activity/cancellation/child/continue-as-new cases. Historical expansion uses
+`node scripts/history-corpus/expand-release.mjs VERSION` for the audited compatible
+archives, preserving original bodies and reporting absent scenarios/topology exclusions.

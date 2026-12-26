@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { access, readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import path from 'node:path';
+import { files, sha256 } from './protocol.mjs';
+
+const evidenceKey = (item) => JSON.stringify([item.manifest_sha256, item.history_sha256]);
+
+export async function publicationPlan({ corpus, executable, evidence }) {
+  assert(path.isAbsolute(executable), 'Supply an absolute prebuilt --core-history executable; no build is performed');
+  const cases = [];
+  for (const file of (await files(corpus, 'manifest.json')).sort()) {
+    const bytes = await readFile(file);
+    const manifest = JSON.parse(bytes);
+    const history = path.resolve(path.dirname(file), 'history.json');
+    assert.equal(sha256(await readFile(history)), manifest.history_sha256, `History checksum mismatch: ${file}`);
+    assert.match(manifest.source_revision, /^[a-f0-9]{40}$/);
+    cases.push({
+      case: path.relative(corpus, path.dirname(file)),
+      history,
+      manifest,
+      manifest_sha256: sha256(bytes),
+      history_sha256: manifest.history_sha256,
+    });
+  }
+  assert(cases.length, 'No cases to compare');
+  const receipts = new Map();
+  for (const file of evidence) {
+    const report = JSON.parse(await readFile(file, 'utf8'));
+    assert(['producing', 'current'].includes(report.validation_role), `Missing explicit replay role: ${file}`);
+    assert.equal(report.ava_exit_code, 0, `Replay failed: ${file}`);
+    assert(!report.spawn_error && report.load_errors?.length === 0, `Replay did not load every case: ${file}`);
+    assert.equal(report.attempted, report.validated_cases?.length, `Incomplete replay evidence: ${file}`);
+    for (const item of report.validated_cases) {
+      const key = evidenceKey(item);
+      const entries = receipts.get(key) ?? [];
+      entries.push({ file: path.resolve(file), role: report.validation_role, runtime_version: report.runtime_version });
+      receipts.set(key, entries);
+    }
+  }
+  for (const item of cases) {
+    item.evidence = receipts.get(evidenceKey(item)) ?? [];
+    assert(
+      item.evidence.some((r) => r.role === 'producing' && r.runtime_version === item.manifest.producing_sdk_version),
+      `Missing matching producing-SDK replay evidence: ${item.case}`
+    );
+    assert(
+      item.evidence.some((r) => r.role === 'current'),
+      `Missing current-SDK replay evidence: ${item.case}`
+    );
+  }
+
+  // Nothing executes until exact case bytes have both replay receipts.
+  await access(executable, constants.X_OK);
+  const executableSha256 = sha256(await readFile(executable));
+  const fingerprints = new Map();
+  const comparisonErrors = [];
+  for (let offset = 0; offset < cases.length; offset += 128) {
+    const batch = cases.slice(offset, offset + 128);
+    const result = spawnSync(executable, ['fingerprint', ...batch.map((item) => item.history)], {
+      encoding: 'utf8',
+      maxBuffer: 32 * 1024 * 1024,
+    });
+    const rows = new Map();
+    let batchError;
+    try {
+      if (result.error) throw result.error;
+      assert.equal(result.status, 0, `core-history exit ${result.status}: ${result.stderr}`);
+      for (const line of result.stdout.split('\n').filter((line) => line.trim())) {
+        const row = JSON.parse(line);
+        assert(typeof row.path === 'string', 'Missing comparator path');
+        const filename = path.resolve(row.path);
+        assert(
+          batch.some((item) => item.history === filename),
+          `Unexpected comparator path: ${row.path}`
+        );
+        assert(!rows.has(filename), `Duplicate comparator row: ${row.path}`);
+        rows.set(filename, row);
+      }
+    } catch (error) {
+      batchError = String(error);
+    }
+    for (const item of batch) {
+      const row = rows.get(item.history);
+      if (batchError || row?.error || !/^core-v\d+:[a-f0-9]{64}$/.test(row?.fingerprint ?? '')) {
+        comparisonErrors.push({
+          case: item.case,
+          reason: batchError ?? String(row?.error ?? 'Missing or invalid shared fingerprint'),
+        });
+      } else fingerprints.set(item.case, row.fingerprint);
+    }
+  }
+  assert.equal(sha256(await readFile(executable)), executableSha256, 'Comparator changed during comparison');
+
+  const historyGroups = new Map();
+  const eligibleGroups = new Map();
+  const exactGroups = new Set();
+  const decisions = [];
+  for (const item of cases) {
+    const manifest = item.manifest;
+    const sourceConfig = JSON.stringify([
+      manifest.source_revision,
+      manifest.replay_factory,
+      manifest.workflow_environment,
+    ]);
+    exactGroups.add(JSON.stringify([sourceConfig, item.history_sha256]));
+    const fingerprint = fingerprints.get(item.case);
+    if (fingerprint) {
+      const members = historyGroups.get(fingerprint) ?? [];
+      members.push(item.case);
+      historyGroups.set(fingerprint, members);
+    }
+    // Same committed factory/source is the only proof implemented here. Similar
+    // histories alone never establish workflow or converter equivalence.
+    const eligibility = fingerprint ? JSON.stringify([sourceConfig, fingerprint]) : undefined;
+    const representative = eligibility ? eligibleGroups.get(eligibility) : undefined;
+    if (eligibility && !representative) eligibleGroups.set(eligibility, item.case);
+    decisions.push({
+      case: item.case,
+      decision: representative ? 'alias' : 'keep',
+      representative,
+      fingerprint,
+      source_config_proof: representative
+        ? 'Identical source revision, replay factory and workflow environment'
+        : undefined,
+      reason: representative
+        ? 'Shared history fingerprint and proven source/configuration identity'
+        : fingerprint
+          ? 'No proven equivalent source/configuration representative; retain'
+          : 'Shared comparison unresolved; retain',
+      manifest_sha256: item.manifest_sha256,
+      history_sha256: item.history_sha256,
+      evidence: item.evidence,
+    });
+  }
+  const groups = [...historyGroups].map(([fingerprint, members]) => ({ fingerprint, cases: members }));
+  return {
+    schema_version: 2,
+    comparator: { executable, sha256: executableSha256, command: 'fingerprint' },
+    summary: {
+      cases_before: cases.length,
+      exact_source_config_history_groups_before: exactGroups.size,
+      shared_history_groups: groups.length,
+      fingerprinted_cases: fingerprints.size,
+      eligible_aliases: decisions.filter((item) => item.decision === 'alias').length,
+      retained_representatives: decisions.filter((item) => item.decision === 'keep').length,
+      unresolved_comparisons: comparisonErrors.length,
+      history_only_aliases_not_authorized:
+        fingerprints.size - groups.length - decisions.filter((item) => item.decision === 'alias').length,
+    },
+    history_groups: groups,
+    analysis: {
+      unresolved: comparisonErrors,
+      source_config_rule: 'Different source revisions or factories remain unproven and are retained',
+    },
+    decisions,
+  };
+}

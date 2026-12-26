@@ -19,6 +19,7 @@ import { helpers, makeTestFunction } from './helpers-integration';
 import { signalUpdateOrderingWorkflow } from './workflows/signal-update-ordering';
 import { signalsActivitiesTimersPromiseOrdering } from './workflows/signals-timers-activities-order';
 import { loadHistory, waitUntil } from './helpers';
+import type { ReplayFactoryReference } from './helpers-history-corpus';
 
 // Use a reduced server long-poll expiration timeout, in order to confirm that client
 // polling/retry strategies result in the expected behavior
@@ -42,6 +43,10 @@ const test = makeTestFunction({
   },
   recordedLogs,
 });
+const replay: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeUpdatesReplay',
+};
 
 export const update = wf.defineUpdate<string[], [string]>('update');
 export const doneUpdate = wf.defineUpdate<void, []>('done-update');
@@ -66,7 +71,7 @@ export async function workflowWithUpdates(): Promise<string[]> {
   return state;
 }
 
-test('updateWithStart happy path', async (t) => {
+test.history(replay, 'updateWithStart happy path', async (t) => {
   const { createWorker, taskQueue } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -110,7 +115,7 @@ export async function workflowWithArgAndUpdateArg(wfArg: string): Promise<void> 
   await wf.condition(() => false);
 }
 
-test('updateWithStart can send workflow arg and update arg', async (t) => {
+test.history(replay, 'updateWithStart can send workflow arg and update arg', async (t) => {
   const { createWorker, taskQueue } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -305,7 +310,7 @@ test('updateWithStart failure: update fails early due to limit on number of upda
   });
 });
 
-test('Update can be executed via executeUpdate()', async (t) => {
+test.history(replay, 'Update can be executed via executeUpdate()', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -403,7 +408,7 @@ export async function workflowWithMultiTaskUpdate(): Promise<void> {
   await wf.condition(() => false);
 }
 
-test('Update handler can execute activity', async (t) => {
+test.history(replay, 'Update handler can execute activity', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker({ activities });
   await worker.runUntil(async () => {
@@ -428,7 +433,7 @@ export async function workflowWithUpdateValidator(): Promise<void> {
   await wf.condition(() => false);
 }
 
-test('Update validator can reject when using executeUpdate()', async (t) => {
+test.history(replay, 'Update validator can reject when using executeUpdate()', async (t) => {
   const { createWorker, startWorkflow, assertWorkflowUpdateFailed } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -524,7 +529,7 @@ export async function handlerRaisesException(): Promise<void> {
   await wf.condition(() => false);
 }
 
-test('Update: ApplicationFailure in handler rejects the update', async (t) => {
+test.history(replay, 'Update: ApplicationFailure in handler rejects the update', async (t) => {
   const { createWorker, startWorkflow, assertWorkflowUpdateFailed } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {

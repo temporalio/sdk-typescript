@@ -7,17 +7,30 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { files, sha256 } from './protocol.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const toolRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const [corpusArgument = 'build/history-corpus/cases', ...options] = process.argv.slice(2);
+let root = toolRoot;
+let validationRole;
+for (let index = 0; index < options.length; index += 2) {
+  assert(options[index + 1], `Missing value: ${options[index]}`);
+  if (options[index] === '--runtime-root') root = path.resolve(options[index + 1]);
+  else if (options[index] === '--role') validationRole = options[index + 1];
+  else throw new Error(`Unknown option: ${options[index]}`);
+}
+assert(
+  validationRole === undefined || ['producing', 'current'].includes(validationRole),
+  'Invalid replay evidence role'
+);
 const require = createRequire(path.join(root, 'package.json'));
 const runtimeManifest = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
 const ts = require(runtimeManifest.devDependencies?.['typescript-compat'] ? 'typescript-compat' : 'typescript');
 const repository =
   process.env.TEMPORAL_HISTORY_REPOSITORY ??
   execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' }).trim();
-const corpus = path.resolve(process.argv[2] ?? 'build/history-corpus/cases');
+const corpus = path.resolve(corpusArgument);
 const manifests = await files(corpus, 'manifest.json');
 assert(manifests.length, 'Corpus contains no manifests');
-const run = path.join(root, 'build/history-corpus/replay', `${Date.now()}`);
+const run = path.join(root, 'build/history-corpus/replay', `${Date.now()}-${process.pid}`);
 await mkdir(run, { recursive: true });
 const snapshots = new Map();
 const plan = [];
@@ -89,7 +102,8 @@ async function snapshot(revision) {
 for (const file of manifests) {
   const caseId = path.relative(corpus, path.dirname(file));
   try {
-    const manifest = JSON.parse(await readFile(file, 'utf8'));
+    const manifestBytes = await readFile(file);
+    const manifest = JSON.parse(manifestBytes);
     assert.equal(manifest.schema_version, 1);
     assert.equal(manifest.workflow_environment, 'local');
     const history = path.join(path.dirname(file), 'history.json');
@@ -104,6 +118,8 @@ for (const file of manifests) {
       factory: path.join(directory, reference.module.replace('/src/', '/lib/').replace(/\.ts$/, '.js')),
       export: reference.export,
       source_revision: manifest.source_revision,
+      manifest_sha256: sha256(manifestBytes),
+      history_sha256: manifest.history_sha256,
     });
   } catch (error) {
     errors.push({ case: caseId, phase: 'load', error: String(error) });
@@ -132,6 +148,16 @@ const report = {
   load_errors: errors,
   ava_exit_code: result.status,
   spawn_error: result.error ? String(result.error) : undefined,
+  validation_role: validationRole,
+  validated_cases:
+    result.status === 0 && !result.error && !errors.length
+      ? plan.map(({ case: caseId, manifest_sha256, history_sha256, source_revision }) => ({
+          case: caseId,
+          manifest_sha256,
+          history_sha256,
+          source_revision,
+        }))
+      : [],
 };
 await writeFile(path.join(run, 'report.json'), JSON.stringify(report, null, 2));
 console.log(JSON.stringify({ artifacts: run, ...report }, null, 2));

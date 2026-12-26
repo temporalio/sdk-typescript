@@ -21,6 +21,7 @@ import {
 } from './integration-workflows-common';
 import { createLocalTestEnvironment, helpers, makeTestFunction } from './helpers-integration';
 import { waitUntil } from './helpers';
+import type { ReplayFactoryReference } from './helpers-history-corpus';
 
 export * from './integration-workflows-common';
 
@@ -28,6 +29,10 @@ const test = makeTestFunction({
   workflowsPath: __filename,
   workflowInterceptorModules: [__filename],
 });
+const replay: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeWorkflowInfoReplay',
+};
 
 test('HistorySize grows with new WFT', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
@@ -53,7 +58,7 @@ test('ContinueAsNew is suggested', async (t) => {
   t.true(flaggedCAN);
 });
 
-test('Query workflow metadata returns handler descriptions', async (t) => {
+test.history(replay, 'Query workflow metadata returns handler descriptions', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
 
   const worker = await createWorker();
@@ -102,7 +107,7 @@ test('Build Id appropriately set in workflow info', async (t) => {
   });
 });
 
-test('Workflow can upsert memo', async (t) => {
+test.history(replay, 'Workflow can upsert memo', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -139,7 +144,7 @@ test('Workflow can upsert memo', async (t) => {
   });
 });
 
-test("WorkflowInfo().lastFailure contains last run's failure on Workflow Failure", async (t) => {
+test.history(replay, "WorkflowInfo().lastFailure contains last run's failure on Workflow Failure", async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
   const handle = await startWorkflow(WorkflowWillFail, { retry: { maximumAttempts: 2 } });
@@ -175,7 +180,7 @@ test.serial('can register search attributes to dev server', async (t) => {
   await env.teardown();
 });
 
-test('workflow and activity preserve RawValue payloads', async (t) => {
+test.history(replay, 'workflow and activity preserve RawValue payloads', async (t) => {
   const { executeWorkflow, createWorker } = helpers(t);
   async function rawValueActivity(value: RawValue): Promise<RawValue> {
     if (!(value instanceof RawValue)) {

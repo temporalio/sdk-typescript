@@ -12,6 +12,7 @@ import { messageInstance, payloadConverter } from './payload-converters/proto-pa
 import { createTestWorkflowBundle, helpers, makeTestFunction } from './helpers-integration';
 import * as workflows from './workflows';
 import { protobufWorkflow } from './workflows/protobufs';
+import { defaultHistoryReplay, type ReplayFactoryReference } from './helpers-history-corpus';
 
 function compareCompletion(
   t: ExecutionContext,
@@ -29,8 +30,12 @@ function compareCompletion(
 }
 
 const integrationTest = makeTestFunction({ workflowsPath: require.resolve('./workflows') });
+const protobufReplay: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeProtobufReplay',
+};
 
-integrationTest('Client and Worker work with provided dataConverter', async (t) => {
+integrationTest.history(protobufReplay, 'Client and Worker work with provided dataConverter', async (t) => {
   const { createWorker, taskQueue } = helpers(t);
   const dataConverter = { payloadConverterPath: require.resolve('./payload-converters/proto-payload-converter') };
   const workflowBundle = await createTestWorkflowBundle({
@@ -54,30 +59,34 @@ integrationTest('Client and Worker work with provided dataConverter', async (t) 
   });
 });
 
-integrationTest('fromPayload throws on Client when receiving result from client.execute()', async (t) => {
-  const { createWorker, taskQueue } = helpers(t);
-  const worker = await createWorker();
+integrationTest.history(
+  defaultHistoryReplay,
+  'fromPayload throws on Client when receiving result from client.execute()',
+  async (t) => {
+    const { createWorker, taskQueue } = helpers(t);
+    const worker = await createWorker();
 
-  const client = new WorkflowClient({
-    connection: t.context.env.client.connection,
-    namespace: t.context.env.client.options.namespace,
-    dataConverter: {
-      payloadConverterPath: require.resolve('./payload-converters/payload-converter-throws-from-payload'),
-    },
-  });
-  await worker.runUntil(
-    t.throwsAsync(
-      client.execute(workflows.successString, {
-        taskQueue,
-        workflowId: randomUUID(),
-      }),
-      {
-        instanceOf: Error,
-        message: 'test fromPayload',
-      }
-    )
-  );
-});
+    const client = new WorkflowClient({
+      connection: t.context.env.client.connection,
+      namespace: t.context.env.client.options.namespace,
+      dataConverter: {
+        payloadConverterPath: require.resolve('./payload-converters/payload-converter-throws-from-payload'),
+      },
+    });
+    await worker.runUntil(
+      t.throwsAsync(
+        client.execute(workflows.successString, {
+          taskQueue,
+          workflowId: randomUUID(),
+        }),
+        {
+          instanceOf: Error,
+          message: 'test fromPayload',
+        }
+      )
+    );
+  }
+);
 
 test('Worker throws on invalid payloadConverterPath', async (t) => {
   t.throws(

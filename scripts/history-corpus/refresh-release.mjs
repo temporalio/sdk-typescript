@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const [version] = process.argv.slice(2);
@@ -23,10 +24,21 @@ for (const filename of [
   'scripts/history-corpus/capture.mjs',
   'scripts/history-corpus/replay.mjs',
   'scripts/history-corpus/dedup.mjs',
+  'scripts/history-corpus/publication.mjs',
 ]) {
   const contents = execFileSync('git', ['show', `${plumbing}:${filename}`], { cwd: root });
-  const original = execFileSync('git', ['show', `${previous}:${filename}`], { cwd: root });
-  assert.deepEqual(await readFile(path.join(directory, filename)), original, `Archive was modified: ${filename}`);
+  let original;
+  try {
+    original = execFileSync('git', ['show', `${previous}:${filename}`], {
+      cwd: root,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+  } catch (error) {
+    if (filename !== 'scripts/history-corpus/publication.mjs') throw error;
+    assert(!existsSync(path.join(directory, filename)), `New plumbing path already exists: ${filename}`);
+  }
+  if (original)
+    assert.deepEqual(await readFile(path.join(directory, filename)), original, `Archive was modified: ${filename}`);
   await writeFile(path.join(directory, filename), contents);
   const blob = indexGit(['hash-object', '-w', '--stdin'], contents);
   indexGit(['update-index', '--add', '--cacheinfo', `100644,${blob},${filename}`]);

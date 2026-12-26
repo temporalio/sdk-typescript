@@ -25,8 +25,13 @@ import { type Context as IntegrationContext, helpers, makeTestFunction } from '.
 import { innermostHandlerError } from './helpers-nexus';
 import { waitUntil } from './helpers';
 import { echo, throwAnError } from './activities';
+import type { ReplayFactoryReference } from './helpers-history-corpus';
 
 const { EventType } = temporal.api.enums.v1;
+const replay: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeNexusTemporalReplay',
+};
 
 const test = makeTestFunction({
   workflowsPath: __filename,
@@ -262,7 +267,7 @@ test('TemporalOperationHandler cancel delegates to provided cancelWorkflowRun ha
   });
 });
 
-test('TemporalOperationHandler async and sync happy paths - caller workflow', async (t) => {
+test.history(replay, 'TemporalOperationHandler async and sync happy paths - caller workflow', async (t) => {
   const { createWorker, executeWorkflow, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const requestIds = new Set<string | undefined>();

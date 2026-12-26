@@ -31,6 +31,7 @@ const plumbingFiles = [
   'scripts/history-corpus/capture.mjs',
   'scripts/history-corpus/replay.mjs',
   'scripts/history-corpus/dedup.mjs',
+  'scripts/history-corpus/publication.mjs',
 ];
 for (const filename of plumbingFiles) await change(filename, current(filename));
 

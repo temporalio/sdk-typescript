@@ -7,6 +7,7 @@ import * as workflow from '@temporalio/workflow';
 import type { LocalActivityOptions } from '@temporalio/workflow';
 import { Worker } from '@temporalio/test-helpers';
 import { helpers, makeTestFunction } from './helpers-integration';
+import type { ReplayFactoryReference } from './helpers-history-corpus';
 
 const test = makeTestFunction({
   workflowsPath: __filename,
@@ -19,12 +20,16 @@ const test = makeTestFunction({
     },
   },
 });
+const replay: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeLocalActivitiesReplay',
+};
 
 export async function runOneLocalActivity(s: string): Promise<string> {
   return await workflow.proxyLocalActivities({ startToCloseTimeout: '1m' }).echo(s);
 }
 
-test.serial('Simple local activity works end to end', async (t) => {
+test.serial.history(replay, 'Simple local activity works end to end', async (t) => {
   const { executeWorkflow, createWorker } = helpers(t);
   const worker = await createWorker({
     activities: {
@@ -56,44 +61,48 @@ export async function localActivityWithMarkerArguments(
 }
 
 for (const includeArgumentsInMarker of [undefined, false, true]) {
-  test.serial(`Local activity marker arguments: ${includeArgumentsInMarker ?? 'default'}`, async (t) => {
-    const { startWorkflow, createWorker } = helpers(t);
-    const worker = await createWorker({
-      activities: {
-        async echoArguments(...args: unknown[]): Promise<unknown[]> {
-          return args;
+  test.serial.history(
+    replay,
+    `Local activity marker arguments: ${includeArgumentsInMarker ?? 'default'}`,
+    async (t) => {
+      const { startWorkflow, createWorker } = helpers(t);
+      const worker = await createWorker({
+        activities: {
+          async echoArguments(...args: unknown[]): Promise<unknown[]> {
+            return args;
+          },
         },
-      },
-    });
-    await worker.runUntil(async () => {
-      const args = ['hello', { count: 42 }];
-      const localActivityOptions = includeArgumentsInMarker === undefined ? {} : { includeArgumentsInMarker };
-      const handle = await startWorkflow(localActivityWithMarkerArguments, {
-        args: [localActivityOptions, args],
       });
-      t.deepEqual(await handle.result(), args);
+      await worker.runUntil(async () => {
+        const args = ['hello', { count: 42 }];
+        const localActivityOptions = includeArgumentsInMarker === undefined ? {} : { includeArgumentsInMarker };
+        const handle = await startWorkflow(localActivityWithMarkerArguments, {
+          args: [localActivityOptions, args],
+        });
+        t.deepEqual(await handle.result(), args);
 
-      const history = await handle.fetchHistory();
-      const markers = history.events?.flatMap((event) =>
-        event.markerRecordedEventAttributes?.markerName === 'core_local_activity'
-          ? [event.markerRecordedEventAttributes]
-          : []
-      );
-      t.is(markers?.length, 1);
-      const input = markers?.[0].details?.input;
-      if (includeArgumentsInMarker) {
-        t.deepEqual(
-          input?.payloads?.map((payload) => defaultPayloadConverter.fromPayload(payload)),
-          args
+        const history = await handle.fetchHistory();
+        const markers = history.events?.flatMap((event) =>
+          event.markerRecordedEventAttributes?.markerName === 'core_local_activity'
+            ? [event.markerRecordedEventAttributes]
+            : []
         );
-      } else {
-        t.is(input, undefined);
-      }
-    });
-  });
+        t.is(markers?.length, 1);
+        const input = markers?.[0].details?.input;
+        if (includeArgumentsInMarker) {
+          t.deepEqual(
+            input?.payloads?.map((payload) => defaultPayloadConverter.fromPayload(payload)),
+            args
+          );
+        } else {
+          t.is(input, undefined);
+        }
+      });
+    }
+  );
 }
 
-test.serial('Local activity with various timeouts', async (t) => {
+test.serial.history(replay, 'Local activity with various timeouts', async (t) => {
   const { executeWorkflow, createWorker } = helpers(t);
   const worker = await createWorker({
     activities: {
@@ -152,7 +161,7 @@ export async function getIsLocal(fromInsideLocal: boolean): Promise<boolean> {
     : workflow.proxyActivities({ startToCloseTimeout: '1m' }).isLocal());
 }
 
-test.serial('isLocal is set correctly', async (t) => {
+test.serial.history(replay, 'isLocal is set correctly', async (t) => {
   const { executeWorkflow, createWorker } = helpers(t);
   const worker = await createWorker({
     activities: {
@@ -171,7 +180,7 @@ export async function runParallelLocalActivities(...ss: string[]): Promise<strin
   return await Promise.all(ss.map(workflow.proxyLocalActivities({ startToCloseTimeout: '1m' }).echo));
 }
 
-test.serial('Parallel local activities work end to end', async (t) => {
+test.serial.history(replay, 'Parallel local activities work end to end', async (t) => {
   const { startWorkflow, createWorker } = helpers(t);
   const worker = await createWorker({
     activities: {
@@ -201,7 +210,7 @@ export async function throwAnErrorFromLocalActivity(message: string): Promise<vo
   await workflow.proxyLocalActivities({ startToCloseTimeout: '1m' }).throwAnError(message);
 }
 
-test.serial('Local activity error is propagated properly to the Workflow', async (t) => {
+test.serial.history(replay, 'Local activity error is propagated properly to the Workflow', async (t) => {
   const { executeWorkflow, createWorker } = helpers(t);
   const worker = await createWorker({
     activities: {
@@ -230,7 +239,7 @@ export async function cancelALocalActivity(): Promise<void> {
   });
 }
 
-test.serial('Local activity cancellation is propagated properly to the Workflow', async (t) => {
+test.serial.history(replay, 'Local activity cancellation is propagated properly to the Workflow', async (t) => {
   const { executeWorkflow, createWorker } = helpers(t);
   const worker = await createWorker({
     activities: {
@@ -374,7 +383,7 @@ export async function throwARetryableErrorWithASingleRetry(message: string): Pro
   await throwAnError(false, message);
 }
 
-test.serial('Local activity can retry once', async (t) => {
+test.serial.history(replay, 'Local activity can retry once', async (t) => {
   let attempts = 0;
   const { executeWorkflow, createWorker } = helpers(t);
   const worker = await createWorker({
@@ -410,7 +419,7 @@ export async function throwAnErrorWithBackoff(): Promise<void> {
   await succeedAfterFirstAttempt();
 }
 
-test.serial('Local activity backs off with timer', async (t) => {
+test.serial.history(replay, 'Local activity backs off with timer', async (t) => {
   let attempts = 0;
   const { startWorkflow, createWorker } = helpers(t);
   const worker = await createWorker({
