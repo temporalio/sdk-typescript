@@ -6,9 +6,15 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const [version] = process.argv.slice(2);
-assert(['1.16.3', '1.24.0'].includes(version), 'Only audited, lock-compatible archives may be expanded');
+assert(['1.16.3', '1.20.3', '1.24.0'].includes(version), 'Only audited archives may be expanded');
 const directory = path.join(root, 'build/history-corpus/releases', version);
 const experiment = JSON.parse(await readFile(path.join(directory, 'experiment.json'), 'utf8'));
+if (version === '1.20.3')
+  assert.equal(
+    experiment.producing_build?.kind,
+    'tagged-source-regenerated-bridge-lock',
+    'v1.20.3 requires explicit authorized dependency provenance'
+  );
 const previous = experiment.source_revision;
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
 const current = (filename) => execFileSync('git', ['show', `HEAD:${filename}`], { cwd: root, encoding: 'utf8' });
