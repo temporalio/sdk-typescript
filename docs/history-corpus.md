@@ -141,6 +141,12 @@ and `experiment.json`. Follow that tag's contributor instructions to initialize
 its exact Core and build with `pnpm install --frozen-lockfile` and `pnpm build`.
 Coordinate native builds before starting them.
 
+After committing a capture-plumbing compatibility fix, use
+`node scripts/history-corpus/refresh-release.mjs VERSION` to refresh only the
+collector/runner files in an existing generated archive. It verifies their previous
+contents and appends a new durable source commit; it does not change release SDK
+sources, dependency pins, factories, or original test bodies.
+
 For capture from an archive, set `TEMPORAL_HISTORY_REPOSITORY` to the attached
 repository and `TEMPORAL_HISTORY_SOURCE_REVISION` to its recorded backport commit.
 The launcher validates archive inputs against Git objects before running.

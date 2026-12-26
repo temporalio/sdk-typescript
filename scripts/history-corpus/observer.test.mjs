@@ -69,7 +69,7 @@ async function harness(histories) {
     '@temporalio/proto': { temporal: { api: { workflowservice: { v1: service } } } },
     '@temporalio/testing': { TestWorkflowEnvironment: Environment },
     '@temporalio/worker/package.json': { version: '1.0.0' },
-    '@temporalio/common/proto-utils': { historyToJSON: (history) => JSON.stringify(history) },
+    '@temporalio/common/lib/proto-utils': { historyToJSON: (history) => JSON.stringify(history) },
   };
   const source = await fs.readFile('packages/test/src/history-corpus/observer.ts', 'utf8');
   const ts = require('typescript-compat');

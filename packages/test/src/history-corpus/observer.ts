@@ -7,7 +7,7 @@ import * as grpc from '@grpc/grpc-js';
 import { temporal } from '@temporalio/proto';
 import { TestWorkflowEnvironment } from '@temporalio/testing';
 import workerPackage from '@temporalio/worker/package.json';
-import { historyToJSON } from '@temporalio/common/proto-utils';
+import { historyToJSON } from '@temporalio/common/lib/proto-utils';
 import type { ReplayFactoryReference } from '../helpers-history-corpus';
 
 type Environment = TestWorkflowEnvironment;
