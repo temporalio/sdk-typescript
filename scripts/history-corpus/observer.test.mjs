@@ -60,7 +60,10 @@ async function harness(histories) {
     },
   };
   const Environment = {
-    createLocal: async () => environment,
+    createLocal: async () => {
+      environment.sendNative = native.clientSendWorkflowServiceRequest.bind(undefined, environment.nativeConnection);
+      return environment;
+    },
     createTimeSkipping: async () => 'ordinary-time-skipping-environment',
     createFromExistingServer: async () => 'ordinary-external-environment',
   };
@@ -321,4 +324,27 @@ test('profiles reject zero, conflicting, changed and unknown bindings and replay
       /binding|factories|overrides|No explicit replay factory/i
     );
   }
+});
+
+test('native request observer installs before connection binding and retains exact run IDs without scope leakage', async () => {
+  const { observer, stage, environment } = await harness({ nativeRoot: completed('native') });
+  await environment.sendNative({
+    rpc: 'StartWorkflowExecution',
+    req: Buffer.from(JSON.stringify({ namespace: 'default', workflowId: 'outsideScope' })),
+  });
+  const scoped = {};
+  observer.beginScope(scoped);
+  await observer.observeTest(scoped, factory, 'native test', async () => {
+    const bytes = await environment.sendNative({
+      rpc: 'StartWorkflowExecution',
+      req: Buffer.from(JSON.stringify({ namespace: 'default', workflowId: 'nativeRoot' })),
+    });
+    assert.equal(JSON.parse(bytes).runId, 'nativeRoot');
+  });
+  const manifests = await Promise.all(
+    (await files(stage, '.manifest.json')).map(async (file) => JSON.parse(await fs.readFile(file)))
+  );
+  assert.equal(manifests.length, 1);
+  assert.equal(manifests[0].run_id, 'nativeRoot');
+  assert.equal(manifests[0].capture_origin, 'native-service');
 });
