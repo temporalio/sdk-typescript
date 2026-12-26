@@ -4,10 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { temporal } from '@temporalio/proto';
 import type { Payload, StorageDriver } from '@temporalio/common';
-import {
-  decodeReferencePayload,
-  isReferencePayload,
-} from '@temporalio/common/lib/internal-non-workflow/extstore-helpers';
+import { decodeReferencePayload, isReferencePayload } from '@temporalio/common/internal/internal-non-workflow';
 import type { ReplayWorkerOptions } from '@temporalio/worker';
 import { historyDriverState } from '../extstore-fake-driver';
 

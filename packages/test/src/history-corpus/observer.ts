@@ -8,11 +8,13 @@ import { temporal } from '@temporalio/proto';
 import { TestWorkflowEnvironment } from '@temporalio/testing';
 import workerPackage from '@temporalio/worker/package.json';
 import { Worker } from '@temporalio/worker';
+// The native transport's opaque handle needs the SDK's own ownership accessor.
+// oxlint-disable-next-line no-restricted-imports
 import { extractNativeClient } from '@temporalio/worker/lib/connection';
 import { native } from '@temporalio/core-bridge';
 import { historyToJSON } from '@temporalio/common/lib/proto-utils';
-import { snapshotStorage } from './storage';
 import type { ReplayFactoryReference, ReplayFactorySelection } from '../helpers-history-corpus';
+import { snapshotStorage } from './storage';
 
 type Environment = TestWorkflowEnvironment;
 interface Execution {

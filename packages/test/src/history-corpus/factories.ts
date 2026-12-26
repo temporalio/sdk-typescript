@@ -1,10 +1,10 @@
 import type { ReplayWorkerOptions } from '@temporalio/worker';
 import { bundleWorkflowCode } from '@temporalio/worker';
-import { createTestWorkflowBundle } from '../helpers-integration';
-import { prepareTestProtos } from './prepare-protos';
-import { ByteSkewerPayloadCodec } from '../helpers';
 import { ExternalStorage } from '@temporalio/common';
+import { createTestWorkflowBundle } from '../helpers-integration';
+import { ByteSkewerPayloadCodec } from '../helpers';
 import { makeFakeDriver } from '../extstore-fake-driver';
+import { prepareTestProtos } from './prepare-protos';
 
 export async function makeDefaultReplay(): Promise<ReplayWorkerOptions> {
   return { workflowBundle: await createTestWorkflowBundle({ workflowsPath: require.resolve('../workflows') }) };
@@ -119,13 +119,13 @@ async function multiCodecReplay(workflowsPath: string, byteSkewer: boolean): Pro
   };
 }
 
-export const makeSplitOnePlainReplay = () =>
+export const makeSplitOnePlainReplay = (): Promise<ReplayWorkerOptions> =>
   multiCodecReplay(require.resolve('../test-integration-split-one.cloud-pending'), false);
-export const makeSplitOneByteSkewerReplay = () =>
+export const makeSplitOneByteSkewerReplay = (): Promise<ReplayWorkerOptions> =>
   multiCodecReplay(require.resolve('../test-integration-split-one.cloud-pending'), true);
-export const makeSplitTwoPlainReplay = () =>
+export const makeSplitTwoPlainReplay = (): Promise<ReplayWorkerOptions> =>
   multiCodecReplay(require.resolve('../test-integration-split-two.cloud-pending'), false);
-export const makeSplitTwoByteSkewerReplay = () =>
+export const makeSplitTwoByteSkewerReplay = (): Promise<ReplayWorkerOptions> =>
   multiCodecReplay(require.resolve('../test-integration-split-two.cloud-pending'), true);
 export const makeSplitThreePlainReplay = async (): Promise<ReplayWorkerOptions> => ({
   workflowBundle: await bundleWorkflowCode({ workflowsPath: require.resolve('../workflows') }),

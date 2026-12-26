@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import test from 'ava';
 import { Worker } from '@temporalio/worker';
 import type { ReplayWorkerOptions } from '@temporalio/worker';
-import path from 'node:path';
 import { restoreStorage, type InMemoryStorageIndex } from './storage';
 
 interface ReplayCase {
