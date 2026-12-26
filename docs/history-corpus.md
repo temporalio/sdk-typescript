@@ -110,7 +110,8 @@ All generated output is ignored under `build/history-corpus/`:
   metadata-only backport patches, inventories, and source commit references.
 
 Manifests distinguish the **test-source commit** from the **producing SDK
-revision/version/tag**, and record the factory, test file/title, namespace,
+revision/version/tag**, and record the factory, test file/title, registration title
+(separate from a macro's final parametrized title), namespace,
 workflow type/ID, concrete run ID, closed state, and history checksum. Source commits
 must remain available in the attached SDK repository. No Git bundles are used.
 

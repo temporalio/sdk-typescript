@@ -9,12 +9,11 @@ import { files, sha256 } from './protocol.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const require = createRequire(path.join(root, 'package.json'));
-let ts;
-try {
-  ts = require('typescript-compat');
-} catch {
-  ts = require('typescript');
-}
+const runtimeManifest = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+const ts = require(runtimeManifest.devDependencies?.['typescript-compat'] ? 'typescript-compat' : 'typescript');
+const repository =
+  process.env.TEMPORAL_HISTORY_REPOSITORY ??
+  execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' }).trim();
 const corpus = path.resolve(process.argv[2] ?? 'build/history-corpus/cases');
 const manifests = await files(corpus, 'manifest.json');
 assert(manifests.length, 'Corpus contains no manifests');
@@ -30,10 +29,10 @@ async function snapshot(revision) {
   const directory = path.join(run, 'sources', revision);
   await mkdir(directory, { recursive: true });
   const sourcePackages = ['packages/test', 'packages/test-helpers'].filter(
-    (name) => execFileSync('git', ['ls-tree', revision, name], { cwd: root }).length > 0
+    (name) => execFileSync('git', ['ls-tree', revision, name], { cwd: repository }).length > 0
   );
   const archive = execFileSync('git', ['archive', revision, ...sourcePackages], {
-    cwd: root,
+    cwd: repository,
     maxBuffer: 64 * 1024 * 1024,
   });
   execFileSync('tar', ['-xf', '-', '-C', directory], { input: archive });
@@ -127,6 +126,8 @@ await writeFile(path.join(run, 'ava.log'), `${result.stdout ?? ''}\n${result.std
 const report = {
   runtime_version: JSON.parse(await readFile(path.join(root, 'packages/worker/package.json'), 'utf8')).version,
   node: process.version,
+  repository,
+  runtime_worker_path: require.resolve('@temporalio/worker', { paths: [path.join(root, 'packages/test')] }),
   attempted: plan.length,
   load_errors: errors,
   ava_exit_code: result.status,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import * as grpc from '@grpc/grpc-js';
 import { temporal } from '@temporalio/proto';
@@ -19,6 +19,7 @@ interface Execution {
 interface Scope {
   id: string;
   title: string;
+  registrationTitle?: string;
   factory?: ReplayFactoryReference;
   roots: Map<string, Execution>;
   errors: string[];
@@ -120,7 +121,10 @@ export function installObserver(): void {
             for (const op of started) {
               assert(op.response?.runId, `${name} returned no concrete run ID`);
               assert.equal(op.request.namespace, env.namespace ?? 'default', 'Capture namespace mismatch');
-              const execution = { env, workflowId: op.request.workflowId, runId: op.response.runId };
+              const workflowId =
+                name === 'ResetWorkflowExecution' ? op.request.workflowExecution?.workflowId : op.request.workflowId;
+              assert(workflowId, `${name} has no workflow ID`);
+              const execution = { env, workflowId, runId: op.response.runId };
               scope.roots.set(key(execution), execution);
             }
           } catch (err) {
@@ -138,13 +142,15 @@ export async function observeTest(
   testContext: unknown,
   factory: ReplayFactoryReference,
   title: string,
-  body: () => unknown
+  body: () => unknown,
+  registrationTitle: string = title
 ): Promise<void> {
   assert(!path.isAbsolute(factory.module) && !factory.module.split('/').includes('..'));
   const scope = (testContext as any)?.[scopeKey] as Scope | undefined;
   assert(scope, 'Missing test scope; use the history-enabled test function and do not replace t.context');
   scope.factory = factory;
   scope.title = title;
+  scope.registrationTitle = registrationTitle;
   scopes.add(scope);
   await context.run(scope, async () => {
     const result = body();
@@ -199,6 +205,7 @@ async function collect(scope: Scope, env: Environment): Promise<void> {
       continue;
     }
     const historyText = historyToJSON(history);
+    await rm(path.join(directory, `${executionId}.omitted.json`), { force: true });
     const manifest = {
       schema_version: 1,
       source_revision: process.env.TEMPORAL_HISTORY_SOURCE,
@@ -207,6 +214,7 @@ async function collect(scope: Scope, env: Environment): Promise<void> {
       producing_tag: process.env.TEMPORAL_HISTORY_PRODUCING_TAG || null,
       workflow_environment: 'local',
       test: scope.title,
+      registration_title: scope.registrationTitle,
       test_file: process.env.TEMPORAL_HISTORY_TEST_FILE,
       replay_factory: scope.factory,
       namespace: env.namespace ?? 'default',

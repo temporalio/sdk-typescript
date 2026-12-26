@@ -74,7 +74,7 @@ export function withHistoryCapture<C>(test: TestFn<C>): HistoryTestFn<C> {
               value: (callback: () => void | Promise<void>) =>
                 teardown(() => collector!.runInScope(t.context, callback)),
             });
-            await collector!.observeTest(t.context, factory, t.title, () => exec(t, ...parameters));
+            await collector!.observeTest(t.context, factory, t.title, () => exec(t, ...parameters), title);
           },
         },
         ...args

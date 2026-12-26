@@ -22,7 +22,17 @@ async function harness(histories) {
       queueMicrotask(() =>
         args.at(-1)(
           request.fail ? Error('RPC failed') : null,
-          Buffer.from(JSON.stringify({ runId: request.workflowId }))
+          Buffer.from(
+            JSON.stringify(
+              request.operations
+                ? {
+                    responses: request.operations.map((op) => ({
+                      startWorkflow: { runId: op.startWorkflow.workflowId },
+                    })),
+                  }
+                : { runId: request.workflowId ?? request.workflowExecution.workflowId }
+            )
+          )
         )
       );
       return 'original-call-object';
@@ -98,18 +108,20 @@ async function harness(histories) {
   observer.installObserver();
   await Environment.createLocal();
   const client = new Client();
-  const start = (workflowId, fail = false, operation = 'StartWorkflowExecution') =>
+  const raw = (request, operation) =>
     new Promise((resolve, reject) => {
       const call = client.makeUnaryRequest(
         `/temporal.api.workflowservice.v1.WorkflowService/${operation}`,
         null,
         null,
-        Buffer.from(JSON.stringify({ namespace: 'default', workflowId, fail })),
+        Buffer.from(JSON.stringify(request)),
         (error) => (error ? reject(error) : resolve())
       );
       assert.equal(call, 'original-call-object');
     });
-  return { observer, stage, start, environment, Environment };
+  const start = (workflowId, fail = false, operation = 'StartWorkflowExecution') =>
+    raw({ namespace: 'default', workflowId, fail }, operation);
+  return { observer, stage, start, raw, environment, Environment };
 }
 
 const completed = (name, extra = []) => ({
@@ -179,4 +191,38 @@ test('capture refuses time-skipping/external environments and lost fixture scope
   await assert.rejects(Environment.createTimeSkipping(), /requires createLocal/);
   await assert.rejects(Environment.createFromExistingServer(), /requires createLocal/);
   assert.throws(() => observer.runInScope({}, () => {}), /scope lost/);
+});
+
+test('multi-operation starts and reset responses retain concrete execution identity', async () => {
+  const { observer, stage, raw, environment } = await harness({
+    multi: completed('multi'),
+    reset: completed('reset'),
+  });
+  const context = {};
+  observer.beginScope(context);
+  await observer.observeTest(
+    context,
+    factory,
+    'parameterized [42]',
+    async () => {
+      await raw(
+        { operations: [{ startWorkflow: { namespace: 'default', workflowId: 'multi' } }] },
+        'ExecuteMultiOperation'
+      );
+      await raw(
+        { namespace: 'default', workflowExecution: { workflowId: 'reset', runId: 'old-run' } },
+        'ResetWorkflowExecution'
+      );
+    },
+    'parameterized'
+  );
+  await environment.teardown();
+  const manifests = await Promise.all(
+    (await files(stage, '.manifest.json')).map(async (file) => JSON.parse(await fs.readFile(file)))
+  );
+  assert.deepEqual(manifests.map((item) => [item.workflow_id, item.run_id]).sort(), [
+    ['multi', 'multi'],
+    ['reset', 'reset'],
+  ]);
+  assert(manifests.every((item) => item.test === 'parameterized [42]' && item.registration_title === 'parameterized'));
 });
