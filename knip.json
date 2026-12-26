@@ -11,7 +11,14 @@
       "project": ["**/*.ts"]
     },
     "packages/test": {
-      "entry": ["src/test-*.ts", "src/helpers.ts", "src/mocks/**/*.ts"],
+      "entry": [
+        "src/test-*.ts",
+        "src/helpers.ts",
+        "src/helpers-history-corpus.ts",
+        "src/history-corpus/factories.ts",
+        "src/history-corpus/replay.ts",
+        "src/mocks/**/*.ts"
+      ],
       "project": ["src/**/*.ts"]
     }
   }

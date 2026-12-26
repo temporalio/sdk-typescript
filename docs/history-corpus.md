@@ -145,6 +145,10 @@ metadata, helper integration, and package script entries. Inspect `backport.patc
 and `experiment.json`. Follow that tag's contributor instructions to initialize
 its exact Core and build with `pnpm install --frozen-lockfile` and `pnpm build`.
 Coordinate native builds before starting them.
+First check the bridge's lockfile with `cargo metadata --locked --format-version 1`
+from `packages/core-bridge`. If the release's pinned Core and lockfile disagree,
+report the release as blocked; do not update dependencies or accept a build that
+rewrites its lockfile. The capture input checks reject such changes.
 
 After committing a capture-plumbing compatibility fix, use
 `node scripts/history-corpus/refresh-release.mjs VERSION` to refresh only the
