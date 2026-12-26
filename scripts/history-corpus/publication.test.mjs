@@ -6,7 +6,7 @@ import test from 'node:test';
 import { publicationPlan } from './publication.mjs';
 import { sha256 } from './protocol.mjs';
 
-async function fixture({ comparisonError = false } = {}) {
+async function fixture({ comparisonError = false, mutateCase = false } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ts-publication-'));
   const corpus = path.join(directory, 'cases');
   const receipts = [];
@@ -56,6 +56,7 @@ async function fixture({ comparisonError = false } = {}) {
 const fs = require('node:fs');
 fs.appendFileSync(${JSON.stringify(invoked)}, 'invoked\\n');
 if (process.argv[2] !== 'fingerprint') process.exit(3);
+${mutateCase ? `fs.writeFileSync(${JSON.stringify(path.join(corpus, 'a/history.json'))}, 'modified during comparison');` : ''}
 for (const path of process.argv.slice(3)) {
   const history = JSON.parse(fs.readFileSync(path));
   console.log(JSON.stringify(history.compareError ? {path, error:'unknown representation'} :
@@ -145,4 +146,9 @@ test('a shared bundle does not prove different workflow types equivalent', async
   assert.equal(result.summary.shared_history_groups, 1);
   assert.equal(result.summary.eligible_aliases, 1);
   assert.equal(result.decisions.find((item) => item.case === 'c').decision, 'keep');
+});
+
+test('concurrent case edits invalidate the plan even though the comparator reads verified snapshots', async () => {
+  const input = await fixture({ mutateCase: true });
+  await assert.rejects(publicationPlan(input), /History changed during comparison/);
 });

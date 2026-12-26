@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { access, readFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { files, sha256 } from './protocol.mjs';
 
@@ -80,42 +81,66 @@ export async function publicationPlan({ corpus, executable, evidence }) {
   const executableSha256 = sha256(await readFile(executable));
   const fingerprints = new Map();
   const comparisonErrors = [];
-  for (let offset = 0; offset < cases.length; offset += 128) {
-    const batch = cases.slice(offset, offset + 128);
-    const result = spawnSync(executable, ['fingerprint', ...batch.map((item) => item.history)], {
-      encoding: 'utf8',
-      maxBuffer: 32 * 1024 * 1024,
-    });
-    const rows = new Map();
-    let batchError;
-    try {
-      if (result.error) throw result.error;
-      assert.equal(result.status, 0, `core-history exit ${result.status}: ${result.stderr}`);
-      for (const line of result.stdout.split('\n').filter((line) => line.trim())) {
-        const row = JSON.parse(line);
-        assert(typeof row.path === 'string', 'Missing comparator path');
-        const filename = path.resolve(row.path);
-        assert(
-          batch.some((item) => item.history === filename),
-          `Unexpected comparator path: ${row.path}`
-        );
-        assert(!rows.has(filename), `Duplicate comparator row: ${row.path}`);
-        rows.set(filename, row);
+  // Snapshot verified bytes so concurrent artifact edits cannot change the CLI's
+  // actual inputs between the evidence check and fingerprinting.
+  const snapshots = await mkdtemp(path.join(os.tmpdir(), 'ts-core-history-'));
+  try {
+    for (let offset = 0; offset < cases.length; offset += 128) {
+      const batch = cases.slice(offset, offset + 128);
+      const inputs = new Map();
+      for (const [index, item] of batch.entries()) {
+        const bytes = await readFile(item.history);
+        assert.equal(sha256(bytes), item.history_sha256, `History changed before comparison: ${item.case}`);
+        const filename = path.join(snapshots, `${offset + index}.json`);
+        await writeFile(filename, bytes, { mode: 0o400, flag: 'wx' });
+        inputs.set(filename, item);
       }
-    } catch (error) {
-      batchError = String(error);
+      const result = spawnSync(executable, ['fingerprint', ...inputs.keys()], {
+        encoding: 'utf8',
+        maxBuffer: 32 * 1024 * 1024,
+      });
+      const rows = new Map();
+      let batchError;
+      try {
+        if (result.error) throw result.error;
+        assert.equal(result.status, 0, `core-history exit ${result.status}: ${result.stderr}`);
+        for (const line of result.stdout.split('\n').filter((line) => line.trim())) {
+          const row = JSON.parse(line);
+          assert(typeof row.path === 'string', 'Missing comparator path');
+          const filename = path.resolve(row.path);
+          assert(inputs.has(filename), `Unexpected comparator path: ${row.path}`);
+          assert(!rows.has(filename), `Duplicate comparator row: ${row.path}`);
+          rows.set(filename, row);
+        }
+      } catch (error) {
+        batchError = String(error);
+      }
+      for (const [filename, item] of inputs) {
+        const row = rows.get(filename);
+        if (batchError || row?.error || !/^core-v\d+:[a-f0-9]{64}$/.test(row?.fingerprint ?? '')) {
+          comparisonErrors.push({
+            case: item.case,
+            reason: batchError ?? String(row?.error ?? 'Missing or invalid shared fingerprint'),
+          });
+        } else fingerprints.set(item.case, row.fingerprint);
+      }
     }
-    for (const item of batch) {
-      const row = rows.get(item.history);
-      if (batchError || row?.error || !/^core-v\d+:[a-f0-9]{64}$/.test(row?.fingerprint ?? '')) {
-        comparisonErrors.push({
-          case: item.case,
-          reason: batchError ?? String(row?.error ?? 'Missing or invalid shared fingerprint'),
-        });
-      } else fingerprints.set(item.case, row.fingerprint);
-    }
+  } finally {
+    await rm(snapshots, { recursive: true, force: true });
   }
   assert.equal(sha256(await readFile(executable)), executableSha256, 'Comparator changed during comparison');
+  for (const item of cases) {
+    assert.equal(
+      sha256(await readFile(item.history)),
+      item.history_sha256,
+      `History changed during comparison: ${item.case}`
+    );
+    assert.equal(
+      sha256(await readFile(path.join(path.dirname(item.history), 'manifest.json'))),
+      item.manifest_sha256,
+      `Manifest changed during comparison: ${item.case}`
+    );
+  }
 
   const historyGroups = new Map();
   const eligibleGroups = new Map();
