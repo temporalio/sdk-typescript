@@ -19,9 +19,12 @@ async function fixture({ comparisonError = false } = {}) {
     await mkdir(caseDirectory, { recursive: true });
     const history = JSON.stringify({ name, compareError: comparisonError && name === 'b' });
     const manifest = JSON.stringify({
+      schema_version: 1,
       producing_sdk_version: '1.0.0',
       source_revision: revision.repeat(40),
       workflow_environment: 'local',
+      namespace: 'default',
+      workflow_type: 'workflow',
       replay_factory: { module: 'factory.ts', export: 'makeReplay' },
       history_sha256: sha256(history),
     });
@@ -100,4 +103,46 @@ test('comparison errors retain affected cases explicitly rather than using a fal
   assert.equal(result.summary.eligible_aliases, 0);
   assert.equal(result.decisions.find((item) => item.case === 'b').decision, 'keep');
   assert.match(result.analysis.unresolved[0].reason, /unknown representation/);
+});
+
+test('failed replay evidence and unknown storage/configuration metadata cannot authorize aliases', async () => {
+  const input = await fixture();
+  const report = JSON.parse(await readFile(input.evidence[1]));
+  await writeFile(input.evidence[1], JSON.stringify({ ...report, ava_exit_code: 1 }));
+  await assert.rejects(publicationPlan(input), /Replay failed/);
+  await assert.rejects(readFile(input.invoked), { code: 'ENOENT' });
+
+  const manifestFile = path.join(input.corpus, 'b/manifest.json');
+  const manifest = { ...JSON.parse(await readFile(manifestFile)), in_memory_storage: { unreviewed: true } };
+  const bytes = JSON.stringify(manifest);
+  await writeFile(manifestFile, bytes);
+  for (const filename of input.evidence) {
+    const receipt = filename === input.evidence[1] ? report : JSON.parse(await readFile(filename));
+    receipt.validated_cases.find((item) => item.case === 'b').manifest_sha256 = sha256(bytes);
+    await writeFile(filename, JSON.stringify(receipt));
+  }
+  const result = await publicationPlan(input);
+  assert.equal(result.decisions.find((item) => item.case === 'b').decision, 'keep');
+  assert.equal(result.summary.unresolved_source_configurations, 1);
+});
+
+test('a shared bundle does not prove different workflow types equivalent', async () => {
+  const input = await fixture();
+  const filename = path.join(input.corpus, 'c/manifest.json');
+  const manifest = {
+    ...JSON.parse(await readFile(filename)),
+    source_revision: 'a'.repeat(40),
+    workflow_type: 'differentWorkflow',
+  };
+  const bytes = JSON.stringify(manifest);
+  await writeFile(filename, bytes);
+  for (const file of input.evidence) {
+    const receipt = JSON.parse(await readFile(file));
+    receipt.validated_cases.find((item) => item.case === 'c').manifest_sha256 = sha256(bytes);
+    await writeFile(file, JSON.stringify(receipt));
+  }
+  const result = await publicationPlan(input);
+  assert.equal(result.summary.shared_history_groups, 1);
+  assert.equal(result.summary.eligible_aliases, 1);
+  assert.equal(result.decisions.find((item) => item.case === 'c').decision, 'keep');
 });

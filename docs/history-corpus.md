@@ -195,8 +195,9 @@ There is no automatic build, download, SDK-pin change, or alternate comparator.
 Comparator errors retain the affected cases and report why.
 
 Shared history fingerprints only form candidate groups. Eligible aliases additionally
-require identical committed source revision, named replay factory, and workflow
-environment. Different revisions/factories remain unproven and are retained; no
+require identical committed source revision, named replay factory, workflow type,
+namespace, and workflow environment. Different revisions/factories remain unproven
+and are retained; unrecognized configuration/storage metadata also prevents aliases. No
 TypeScript semantic interpreter or cross-source equivalence is implied. Reports
 separate history-only grouping counts from authorized source/configuration aliases,
 and record the comparator binary checksum and replay evidence.

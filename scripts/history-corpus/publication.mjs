@@ -6,6 +6,24 @@ import path from 'node:path';
 import { files, sha256 } from './protocol.mjs';
 
 const evidenceKey = (item) => JSON.stringify([item.manifest_sha256, item.history_sha256]);
+const knownManifestFields = new Set([
+  'schema_version',
+  'source_revision',
+  'producing_sdk_version',
+  'producing_sdk_revision',
+  'producing_tag',
+  'workflow_environment',
+  'test',
+  'test_file',
+  'registration_title',
+  'namespace',
+  'workflow_id',
+  'run_id',
+  'workflow_type',
+  'closed',
+  'history_sha256',
+  'replay_factory',
+]);
 
 export async function publicationPlan({ corpus, executable, evidence }) {
   assert(path.isAbsolute(executable), 'Supply an absolute prebuilt --core-history executable; no build is performed');
@@ -13,6 +31,12 @@ export async function publicationPlan({ corpus, executable, evidence }) {
   for (const file of (await files(corpus, 'manifest.json')).sort()) {
     const bytes = await readFile(file);
     const manifest = JSON.parse(bytes);
+    assert.equal(manifest.schema_version, 1, `Unsupported manifest schema: ${file}`);
+    assert.equal(manifest.workflow_environment, 'local', `Unsupported workflow environment: ${file}`);
+    assert(
+      typeof manifest.replay_factory?.module === 'string' && typeof manifest.replay_factory?.export === 'string',
+      `Missing named replay factory: ${file}`
+    );
     const history = path.resolve(path.dirname(file), 'history.json');
     assert.equal(sha256(await readFile(history)), manifest.history_sha256, `History checksum mismatch: ${file}`);
     assert.match(manifest.source_revision, /^[a-f0-9]{40}$/);
@@ -97,12 +121,15 @@ export async function publicationPlan({ corpus, executable, evidence }) {
   const eligibleGroups = new Map();
   const exactGroups = new Set();
   const decisions = [];
+  const sourceConfigUnresolved = [];
   for (const item of cases) {
     const manifest = item.manifest;
     const sourceConfig = JSON.stringify([
       manifest.source_revision,
       manifest.replay_factory,
       manifest.workflow_environment,
+      manifest.namespace,
+      manifest.workflow_type,
     ]);
     exactGroups.add(JSON.stringify([sourceConfig, item.history_sha256]));
     const fingerprint = fingerprints.get(item.case);
@@ -113,7 +140,25 @@ export async function publicationPlan({ corpus, executable, evidence }) {
     }
     // Same committed factory/source is the only proof implemented here. Similar
     // histories alone never establish workflow or converter equivalence.
-    const eligibility = fingerprint ? JSON.stringify([sourceConfig, fingerprint]) : undefined;
+    const unknown = Object.keys(manifest).filter((field) => !knownManifestFields.has(field));
+    const factoryUnknown = Object.keys(manifest.replay_factory).filter(
+      (field) => !['module', 'export'].includes(field)
+    );
+    const missingIdentity = ['namespace', 'workflow_type'].filter(
+      (field) => typeof manifest[field] !== 'string' || !manifest[field]
+    );
+    if (unknown.length || factoryUnknown.length || missingIdentity.length)
+      sourceConfigUnresolved.push({
+        case: item.case,
+        reason: 'Unrecognized configuration/storage metadata; no alias proof',
+        fields: unknown,
+        factory_fields: factoryUnknown,
+        missing_identity: missingIdentity,
+      });
+    const eligibility =
+      fingerprint && !unknown.length && !factoryUnknown.length && !missingIdentity.length
+        ? JSON.stringify([sourceConfig, fingerprint])
+        : undefined;
     const representative = eligibility ? eligibleGroups.get(eligibility) : undefined;
     if (eligibility && !representative) eligibleGroups.set(eligibility, item.case);
     decisions.push({
@@ -122,7 +167,7 @@ export async function publicationPlan({ corpus, executable, evidence }) {
       representative,
       fingerprint,
       source_config_proof: representative
-        ? 'Identical source revision, replay factory and workflow environment'
+        ? 'Identical source revision, replay factory, workflow type, namespace and environment'
         : undefined,
       reason: representative
         ? 'Shared history fingerprint and proven source/configuration identity'
@@ -146,13 +191,16 @@ export async function publicationPlan({ corpus, executable, evidence }) {
       eligible_aliases: decisions.filter((item) => item.decision === 'alias').length,
       retained_representatives: decisions.filter((item) => item.decision === 'keep').length,
       unresolved_comparisons: comparisonErrors.length,
+      unresolved_source_configurations: sourceConfigUnresolved.length,
       history_only_aliases_not_authorized:
         fingerprints.size - groups.length - decisions.filter((item) => item.decision === 'alias').length,
     },
     history_groups: groups,
     analysis: {
       unresolved: comparisonErrors,
-      source_config_rule: 'Different source revisions or factories remain unproven and are retained',
+      unresolved_source_configurations: sourceConfigUnresolved,
+      source_config_rule:
+        'Only identical committed source, factory, workflow type, namespace and environment with known metadata authorize aliases',
     },
     decisions,
   };
