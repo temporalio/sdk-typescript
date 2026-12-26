@@ -261,9 +261,17 @@ function trace(module, nodes, limit = 250) {
     traversal_limit_reached: pending.length > 0,
   };
 }
+let runtimeDiscovery = { results: [] };
+try {
+  runtimeDiscovery = JSON.parse(await readFile('build/history-corpus/discovered-runtime-registrations.json', 'utf8'));
+} catch {}
 const manifests = [];
 const receipts = new Map();
-for (const reportFile of JSON.parse(await readFile('build/history-corpus/expanded-evidence-files.json', 'utf8'))) {
+let evidenceFiles = [];
+try {
+  evidenceFiles = JSON.parse(await readFile('build/history-corpus/expanded-evidence-files.json', 'utf8'));
+} catch {}
+for (const reportFile of evidenceFiles) {
   const report = JSON.parse(await readFile(reportFile, 'utf8'));
   for (const item of report.validated_cases ?? []) {
     const key = JSON.stringify([item.manifest_sha256, item.history_sha256]);
@@ -326,6 +334,18 @@ for (const module of modules.values()) {
               : []
         );
         const result = trace(module, bodies);
+        const runtimeRows = runtimeDiscovery.results
+          .filter((item) => item.file === module.file && item.status === 0)
+          .flatMap((item) => item.registrations)
+          .filter((item) => {
+            const escaped = module.file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const frame = item.stack?.match(new RegExp(`${escaped}:(\\d+):\\d+`));
+            return (
+              frame &&
+              Number(frame[1]) >= location(module, node).line &&
+              Number(frame[1]) <= module.ast.getLineAndCharacterOfPosition(node.end).line + 1
+            );
+          });
         const fixtureResult = trace(
           module,
           module.hooks.flatMap((hook) => [...hook.arguments].filter((arg) => ts.isFunctionLike(arg)))
@@ -339,9 +359,11 @@ for (const module of modules.values()) {
         }
         const evidence = manifests.filter(
           ({ manifest }) =>
-            title !== undefined &&
+            (title !== undefined || runtimeRows.length) &&
             path.basename(manifest.test_file ?? '').replace(/\.js$/, '.ts') === path.posix.basename(module.file) &&
-            (manifest.test === title || manifest.registration_title === title)
+            (runtimeRows.length
+              ? runtimeRows.some((row) => row.title === manifest.test)
+              : manifest.test === title || manifest.registration_title === title)
         );
         const blockers = [];
         if (discoveredAliases.get(base) === 'conventional-name-unresolved-factory')
@@ -358,7 +380,7 @@ for (const module of modules.values()) {
             required_action:
               'Review this exact body/fixture and declare its committed workflow/converter/interceptor factory',
           });
-        if (!title || loops.length)
+        if ((!title || loops.length) && !runtimeRows.length)
           blockers.push({
             code: 'runtime_title_or_variant_expansion_unresolved',
             registration: location(module, node),
@@ -394,6 +416,11 @@ for (const module of modules.values()) {
           title,
           title_expression: titleNode?.getText(module.ast),
           alias_discovery: discoveredAliases.get(base) ?? 'project-import-or-type-alias',
+          runtime_instances: runtimeRows.map((item) => ({
+            title: item.title,
+            flags: item.flags,
+            discovery_only: true,
+          })),
           argument_sources: args.map((arg) => arg.getText(module.ast).slice(0, 300)),
           explicit_history_registration: explicit,
           corpus_opt_in: history,

@@ -92,7 +92,14 @@ export function discoverTestAliases(ast) {
   function conventional(node) {
     if (ts.isCallExpression(node)) {
       const base = node.expression.getText(ast).split('.')[0];
-      if (['test', 'it', 'integrationTest', 'anyTest'].includes(base) && !aliases.has(base)) {
+      const factory = unwrap(variables.get(base)?.initializer);
+      const registrationShape =
+        node.arguments[0] &&
+        ts.isStringLiteralLike(node.arguments[0]) &&
+        [...node.arguments].some((argument) => ts.isFunctionLike(argument)) &&
+        factory &&
+        ts.isCallExpression(factory);
+      if ((['test', 'it', 'integrationTest', 'anyTest'].includes(base) || registrationShape) && !aliases.has(base)) {
         aliases.set(base, 'conventional-name-unresolved-factory');
       }
     }

@@ -4,7 +4,7 @@ import { mkdir, readFile, readlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { finalize } from './protocol.mjs';
+import { finalize, sha256 } from './protocol.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const [requested, testFile, ...avaArgs] = process.argv.slice(2);
@@ -22,6 +22,29 @@ const git = (...args) => execFileSync('git', args, { cwd: repository, encoding: 
 const source = process.env.TEMPORAL_HISTORY_SOURCE_REVISION ?? git('rev-parse', 'HEAD');
 assert.match(source, /^[a-f0-9]{40}$/);
 const tag = requested === 'current' ? source : git('rev-parse', `v${version}^{commit}`);
+let dependencyExperiment;
+if (process.env.TEMPORAL_HISTORY_DEPENDENCY_EXPERIMENT) {
+  assert.equal(version, '1.20.3', 'Only the explicitly authorized v1.20.3 dependency experiment is supported');
+  assert.notEqual(requested, 'current');
+  dependencyExperiment = JSON.parse(await readFile(process.env.TEMPORAL_HISTORY_DEPENDENCY_EXPERIMENT, 'utf8'));
+  assert.equal(dependencyExperiment.kind, 'tagged-source-regenerated-bridge-lock');
+  assert.equal(dependencyExperiment.sdk_revision, tag);
+  const lock = 'packages/core-bridge/Cargo.lock';
+  assert.equal(
+    sha256(execFileSync('git', ['show', `${tag}:${lock}`], { cwd: repository })),
+    dependencyExperiment.original_lock_sha256
+  );
+  assert.equal(sha256(await readFile(path.join(root, lock))), dependencyExperiment.regenerated_lock_sha256);
+  assert.equal(
+    git('ls-tree', tag, 'packages/core-bridge/sdk-core').split(/\s+/)[2],
+    dependencyExperiment.core_revision
+  );
+  assert.match(dependencyExperiment.native_binary, /^packages\/core-bridge\/releases\/[\w-]+\/index\.node$/);
+  assert.equal(
+    sha256(await readFile(path.join(root, dependencyExperiment.native_binary))),
+    dependencyExperiment.native_sha256
+  );
+}
 const sourcePaths = [
   'packages/test',
   'packages/test-helpers',
@@ -63,7 +86,8 @@ assert.equal(
     'contrib',
     'pnpm-lock.yaml',
     ':!packages/test',
-    ':!packages/test-helpers'
+    ':!packages/test-helpers',
+    ...(dependencyExperiment ? [':!packages/core-bridge/Cargo.lock'] : [])
   ),
   '',
   'Producing SDK sources/dependencies differ from the release tag'
@@ -83,6 +107,7 @@ await writeFile(
       test_file: testFile,
       ava_args: avaArgs,
       lockfile_sha256: (await import('./protocol.mjs')).sha256(await readFile(path.join(root, 'pnpm-lock.yaml'))),
+      producing_build: dependencyExperiment,
     },
     null,
     2
@@ -100,6 +125,7 @@ const child = spawn('pnpm', ['ava', testFile, '--tap', ...avaArgs], {
     TEMPORAL_HISTORY_PRODUCING_REVISION: tag,
     TEMPORAL_HISTORY_PRODUCING_TAG: requested === 'current' ? '' : `v${version}`,
     TEMPORAL_HISTORY_TEST_FILE: testFile,
+    TEMPORAL_HISTORY_BUILD_PROVENANCE: dependencyExperiment ? JSON.stringify(dependencyExperiment) : '',
   },
   stdio: ['ignore', 'pipe', 'pipe'],
 });

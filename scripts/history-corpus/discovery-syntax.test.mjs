@@ -46,3 +46,15 @@ test('opaque conventional factories are accounted for as unresolved, never silen
     'conventional-name-unresolved-factory'
   );
 });
+
+test('nonconventional aliases from opaque fixture factories are retained when they have registration shape', () => {
+  assert.equal(
+    discoverTestAliases(
+      parse(`
+    const eventGroupCases = customImportedFixture();
+    eventGroupCases('actual source site', async t => {});
+  `)
+    ).get('eventGroupCases'),
+    'conventional-name-unresolved-factory'
+  );
+});
