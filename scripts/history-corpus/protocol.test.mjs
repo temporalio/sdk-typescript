@@ -145,7 +145,7 @@ test('real AVA adapter supports serial macros, parameters, scoped hooks and tear
         t.is(parameter, 42);
         t.teardown(async () => {
           await Promise.resolve();
-          t.is(storage.getStore(), t.context.id);
+          require('node:assert/strict').equal(storage.getStore(), t.context.id);
         });
       },
     });
