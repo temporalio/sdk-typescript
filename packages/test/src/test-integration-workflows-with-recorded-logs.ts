@@ -6,12 +6,17 @@ import { WorkflowFailedError, WorkflowUpdateFailedError } from '@temporalio/clie
 import type { Context } from './helpers-integration';
 import { helpers, makeTestFunction } from './helpers-integration';
 import { waitUntil } from './helpers';
+import type { ReplayFactoryReference } from './helpers-history-corpus';
 
 const recordedLogs: { [workflowId: string]: LogEntry[] } = {};
 const test = makeTestFunction({
   workflowsPath: __filename,
   recordedLogs,
 });
+const replay: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeRecordedLogsReplay',
+};
 
 export const unfinishedHandlersUpdate = workflow.defineUpdate<void>('unfinished-handlers-update');
 export const unfinishedHandlersUpdate_ABANDON = workflow.defineUpdate<void>('unfinished-handlers-update-ABANDON');
@@ -65,11 +70,11 @@ export async function unfinishedHandlersWorkflow(waitAllHandlersFinished: boolea
 
 // These tests confirms that the unfinished-handler warning is issued, and respects the policy, and
 // can be avoided by waiting for the `allHandlersFinished` condition.
-test('unfinished update handler', async (t) => {
+test.history(replay, 'unfinished update handler', async (t) => {
   await new UnfinishedHandlersTest(t, 'update').testWaitAllHandlersFinishedAndUnfinishedHandlersWarning();
 });
 
-test('unfinished signal handler', async (t) => {
+test.history(replay, 'unfinished signal handler', async (t) => {
   await new UnfinishedHandlersTest(t, 'signal').testWaitAllHandlersFinishedAndUnfinishedHandlersWarning();
 });
 
@@ -309,11 +314,11 @@ test('workflow cancellation causes unfinished signal handler warnings when handl
 // and in this case the workflow is probably acting as some sort of task processor that must not
 // drop work.
 
-test('unfinished update handler with continue-as-new', async (t) => {
+test.history(replay, 'unfinished update handler with continue-as-new', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(t, 'update', 'continue-as-new').testWarningIsIssued(true);
 });
 
-test('unfinished update handler with continue-as-new waiting for all handlers to finish', async (t) => {
+test.history(replay, 'unfinished update handler with continue-as-new waiting for all handlers to finish', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(
     t,
     'update',
@@ -322,11 +327,11 @@ test('unfinished update handler with continue-as-new waiting for all handlers to
   ).testWarningIsIssued(false);
 });
 
-test('unfinished signal handler with continue-as-new', async (t) => {
+test.history(replay, 'unfinished signal handler with continue-as-new', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(t, 'signal', 'continue-as-new').testWarningIsIssued(true);
 });
 
-test('unfinished signal handler with continue-as-new waiting for all handlers to finish', async (t) => {
+test.history(replay, 'unfinished signal handler with continue-as-new waiting for all handlers to finish', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(
     t,
     'signal',

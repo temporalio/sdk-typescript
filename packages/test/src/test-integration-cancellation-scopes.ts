@@ -11,6 +11,7 @@ import {
 } from './integration-workflows-common';
 import { helpers, makeTestFunction } from './helpers-integration';
 import { waitUntil } from './helpers';
+import type { ReplayFactoryReference } from './helpers-history-corpus';
 
 export * from './integration-workflows-common';
 
@@ -18,8 +19,12 @@ const test = makeTestFunction({
   workflowsPath: __filename,
   workflowInterceptorModules: [__filename],
 });
+const replay: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeCancellationScopesReplay',
+};
 
-test('Propagation of cancellation from non-cancellable scopes - before vs after', async (t) => {
+test.history(replay, 'Propagation of cancellation from non-cancellable scopes - before vs after', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
   const worker = await createWorker();
   const [childScope1Cancelled, childScope2Cancelled] = await worker.runUntil(
@@ -29,7 +34,7 @@ test('Propagation of cancellation from non-cancellable scopes - before vs after'
   t.false(childScope2Cancelled);
 });
 
-test('CancellableScopes extensive checks - cancelleable/cancellable - 1.10.3+', async (t) => {
+test.history(replay, 'CancellableScopes extensive checks - cancelleable/cancellable - 1.10.3+', async (t) => {
   await cancellableScopesExtensiveChecksHelper(t, true, true, false, {
     parentScope_cancelRequestedCancelled: true,
     parentScope_timerCancelled: true,
@@ -47,7 +52,7 @@ test('CancellableScopes extensive checks - cancelleable/cancellable - 1.10.3+', 
   });
 });
 
-test('CancellableScopes extensive checks - cancelleable/cancellable - legacy', async (t) => {
+test.history(replay, 'CancellableScopes extensive checks - cancelleable/cancellable - legacy', async (t) => {
   await cancellableScopesExtensiveChecksHelper(t, true, true, true, {
     parentScope_cancelRequestedCancelled: true,
     parentScope_timerCancelled: true,
@@ -65,7 +70,7 @@ test('CancellableScopes extensive checks - cancelleable/cancellable - legacy', a
   });
 });
 
-test('CancellableScopes extensive checks - cancelleable/non-cancellable - 1.10.3+', async (t) => {
+test.history(replay, 'CancellableScopes extensive checks - cancelleable/non-cancellable - 1.10.3+', async (t) => {
   await cancellableScopesExtensiveChecksHelper(t, true, false, false, {
     parentScope_cancelRequestedCancelled: true,
     parentScope_timerCancelled: true,
@@ -83,7 +88,7 @@ test('CancellableScopes extensive checks - cancelleable/non-cancellable - 1.10.3
   });
 });
 
-test('CancellableScopes extensive checks - cancelleable/non-cancellable - legacy', async (t) => {
+test.history(replay, 'CancellableScopes extensive checks - cancelleable/non-cancellable - legacy', async (t) => {
   await cancellableScopesExtensiveChecksHelper(t, true, false, true, {
     parentScope_cancelRequestedCancelled: true,
     parentScope_timerCancelled: true,
@@ -101,7 +106,7 @@ test('CancellableScopes extensive checks - cancelleable/non-cancellable - legacy
   });
 });
 
-test('CancellableScopes extensive checks - non-cancelleable/cancellable - 1.10.3+', async (t) => {
+test.history(replay, 'CancellableScopes extensive checks - non-cancelleable/cancellable - 1.10.3+', async (t) => {
   await cancellableScopesExtensiveChecksHelper(t, false, true, false, {
     parentScope_cancelRequestedCancelled: true,
     parentScope_timerCancelled: false,
@@ -119,7 +124,7 @@ test('CancellableScopes extensive checks - non-cancelleable/cancellable - 1.10.3
   });
 });
 
-test('CancellableScopes extensive checks - non-cancelleable/cancellable - legacy', async (t) => {
+test.history(replay, 'CancellableScopes extensive checks - non-cancelleable/cancellable - legacy', async (t) => {
   await cancellableScopesExtensiveChecksHelper(t, false, true, true, {
     parentScope_cancelRequestedCancelled: true,
     parentScope_timerCancelled: false,
@@ -137,7 +142,7 @@ test('CancellableScopes extensive checks - non-cancelleable/cancellable - legacy
   });
 });
 
-test('CancellableScopes extensive checks - non-cancelleable/non-cancellable - 1.10.3+', async (t) => {
+test.history(replay, 'CancellableScopes extensive checks - non-cancelleable/non-cancellable - 1.10.3+', async (t) => {
   await cancellableScopesExtensiveChecksHelper(t, false, false, false, {
     parentScope_cancelRequestedCancelled: true,
     parentScope_timerCancelled: false,
@@ -155,7 +160,7 @@ test('CancellableScopes extensive checks - non-cancelleable/non-cancellable - 1.
   });
 });
 
-test('CancellableScopes extensive checks - non-cancelleable/non-cancellable - legacy', async (t) => {
+test.history(replay, 'CancellableScopes extensive checks - non-cancelleable/non-cancellable - legacy', async (t) => {
   await cancellableScopesExtensiveChecksHelper(t, false, false, true, {
     parentScope_cancelRequestedCancelled: true,
     parentScope_timerCancelled: false,
@@ -173,7 +178,7 @@ test('CancellableScopes extensive checks - non-cancelleable/non-cancellable - le
   });
 });
 
-test('CancellationScope.withTimeout() - timer gets cancelled', async (t) => {
+test.history(replay, 'CancellationScope.withTimeout() - timer gets cancelled', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker({
     activities: {
@@ -196,7 +201,7 @@ test('CancellationScope.withTimeout() - timer gets cancelled', async (t) => {
   t.is(tsToMs(timerStartedEvent?.timerStartedEventAttributes?.startToFireTimeout), msToNumber('12s'));
 });
 
-test('CancellationScope.withTimeout() - scope gets cancelled on timeout', async (t) => {
+test.history(replay, 'CancellationScope.withTimeout() - scope gets cancelled on timeout', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker({
     activities: {
@@ -215,7 +220,7 @@ test('CancellationScope.withTimeout() - scope gets cancelled on timeout', async 
   t.is(activityCancelledEvents?.length, 2);
 });
 
-test('Abandon activity cancel before started works', async (t) => {
+test.history(replay, 'Abandon activity cancel before started works', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker({
     activities: {
@@ -239,32 +244,36 @@ export async function setTimeoutThenClearOnSignal(): Promise<void> {
 }
 
 // Regression test for #2785: with a shared V8 context, timer seq numbers from concurrent runs collide.
-test('clearTimeout only cancels the timer of the calling workflow run when reusing V8 context', async (t) => {
-  const { createWorker, startWorkflow, runReplayHistory } = helpers(t);
-  const worker = await createWorker({ reuseV8Context: true });
-  await worker.runUntil(async () => {
-    const timerStarted = async (handle: WorkflowHandle) =>
-      (await handle.fetchHistory()).events?.some((ev) => ev.timerStartedEventAttributes) ?? false;
+test.history(
+  replay,
+  'clearTimeout only cancels the timer of the calling workflow run when reusing V8 context',
+  async (t) => {
+    const { createWorker, startWorkflow, runReplayHistory } = helpers(t);
+    const worker = await createWorker({ reuseV8Context: true });
+    await worker.runUntil(async () => {
+      const timerStarted = async (handle: WorkflowHandle) =>
+        (await handle.fetchHistory()).events?.some((ev) => ev.timerStartedEventAttributes) ?? false;
 
-    // Both runs allocate timer seq 1 in the same V8 context.
-    const handleA = await startWorkflow(setTimeoutThenClearOnSignal);
-    await waitUntil(() => timerStarted(handleA), 10_000);
-    const handleB = await startWorkflow(setTimeoutThenClearOnSignal);
-    await waitUntil(() => timerStarted(handleB), 10_000);
+      // Both runs allocate timer seq 1 in the same V8 context.
+      const handleA = await startWorkflow(setTimeoutThenClearOnSignal);
+      await waitUntil(() => timerStarted(handleA), 10_000);
+      const handleB = await startWorkflow(setTimeoutThenClearOnSignal);
+      await waitUntil(() => timerStarted(handleB), 10_000);
 
-    await handleA.signal(clearTimerSignal);
-    await handleA.result();
-    const historyA = await handleA.fetchHistory();
-    t.is(historyA.events?.filter((ev) => ev.timerCanceledEventAttributes).length, 1);
-    await t.notThrowsAsync(runReplayHistory({}, historyA));
+      await handleA.signal(clearTimerSignal);
+      await handleA.result();
+      const historyA = await handleA.fetchHistory();
+      t.is(historyA.events?.filter((ev) => ev.timerCanceledEventAttributes).length, 1);
+      await t.notThrowsAsync(runReplayHistory({}, historyA));
 
-    // B's timer must still be pending
-    t.false((await handleB.fetchHistory()).events?.some((ev) => ev.timerCanceledEventAttributes));
+      // B's timer must still be pending
+      t.false((await handleB.fetchHistory()).events?.some((ev) => ev.timerCanceledEventAttributes));
 
-    await handleB.signal(clearTimerSignal);
-    await handleB.result();
-    const historyB = await handleB.fetchHistory();
-    t.is(historyB.events?.filter((ev) => ev.timerCanceledEventAttributes).length, 1);
-    await t.notThrowsAsync(runReplayHistory({}, historyB));
-  });
-});
+      await handleB.signal(clearTimerSignal);
+      await handleB.result();
+      const historyB = await handleB.fetchHistory();
+      t.is(historyB.events?.filter((ev) => ev.timerCanceledEventAttributes).length, 1);
+      await t.notThrowsAsync(runReplayHistory({}, historyB));
+    });
+  }
+);

@@ -33,6 +33,8 @@ import {
   test as anyTest,
   Worker,
 } from '@temporalio/test-helpers';
+import type { HistoryTestFn } from './helpers-history-corpus';
+import { withHistoryCapture } from './helpers-history-corpus';
 
 export { defaultSAKeys, createLocalTestEnvironment };
 
@@ -80,7 +82,11 @@ export async function createTestWorkflowBundle(
 ): ReturnType<typeof createTestWorkflowBundleBase> {
   return createTestWorkflowBundleBase({
     ...opts,
-    additionalIgnoreModules: [require.resolve('./activities'), require.resolve('./mock-native-worker')],
+    additionalIgnoreModules: [
+      require.resolve('./activities'),
+      require.resolve('./mock-native-worker'),
+      require.resolve('./history-corpus/observer'),
+    ],
   });
 }
 
@@ -111,17 +117,19 @@ export interface TestFunctionOptions<C extends Context = Context> {
   runtimeOpts?: Partial<RuntimeOptions> | (() => Promise<[Partial<RuntimeOptions>, Partial<C>]>) | undefined;
 }
 
-export function makeTestFunction<C extends Context = Context>(opts: TestFunctionOptions<C>): TestFn<C> {
-  return makeConfigurableEnvironmentTestFn<C>({
-    recordedLogs: opts.recordedLogs,
-    runtimeOpts: opts.runtimeOpts,
-    createTestContext: makeDefaultTestContextFunction(opts) as (t: ExecutionContext) => Promise<C>,
-    teardown: async (c: Context) => {
-      if (c.env) {
-        await c.env.teardown();
-      }
-    },
-  });
+export function makeTestFunction<C extends Context = Context>(opts: TestFunctionOptions<C>): HistoryTestFn<C> {
+  return withHistoryCapture(
+    makeConfigurableEnvironmentTestFn<C>({
+      recordedLogs: opts.recordedLogs,
+      runtimeOpts: opts.runtimeOpts,
+      createTestContext: makeDefaultTestContextFunction(opts) as (t: ExecutionContext) => Promise<C>,
+      teardown: async (c: Context) => {
+        if (c.env) {
+          await c.env.teardown();
+        }
+      },
+    })
+  );
 }
 
 export function makeDefaultTestContextFunction(opts: TestFunctionOptions): (t: ExecutionContext) => Promise<Context> {

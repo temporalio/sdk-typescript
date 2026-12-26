@@ -13,6 +13,7 @@ import {
   runTestActivity,
 } from './integration-workflows-common';
 import { helpers, makeTestFunction } from './helpers-integration';
+import type { ReplayFactoryReference } from './helpers-history-corpus';
 
 export * from './integration-workflows-common';
 
@@ -20,8 +21,12 @@ const test = makeTestFunction({
   workflowsPath: __filename,
   workflowInterceptorModules: [__filename],
 });
+const replay: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeActivitiesReplay',
+};
 
-test('Worker cancels activities after shutdown has been requested', async (t) => {
+test.history(replay, 'Worker cancels activities after shutdown has been requested', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   let cancelReason = null as CancelReason | null;
   const worker = await createWorker({
@@ -46,7 +51,7 @@ test('Worker cancels activities after shutdown has been requested', async (t) =>
   t.is(cancelReason, 'WORKER_SHUTDOWN');
 });
 
-test('Worker allows heartbeating activities after shutdown has been requested', async (t) => {
+test.history(replay, 'Worker allows heartbeating activities after shutdown has been requested', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
 
   const workerWasShutdownSubject = new Subject<void>();
@@ -82,7 +87,7 @@ test('Worker allows heartbeating activities after shutdown has been requested', 
   t.is(cancelReason, 'CANCELLED');
 });
 
-test('Activity initialInterval is not getting rounded', async (t) => {
+test.history(replay, 'Activity initialInterval is not getting rounded', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker({
     activities: {
@@ -104,7 +109,7 @@ test('Activity initialInterval is not getting rounded', async (t) => {
   t.is(tsToMs(retryPolicy?.initialInterval), 50);
 });
 
-test('nextRetryDelay for activities', async (t) => {
+test.history(replay, 'nextRetryDelay for activities', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker({
     activities: {
@@ -121,7 +126,7 @@ test('nextRetryDelay for activities', async (t) => {
   t.pass();
 });
 
-test('Activity pause returns expected cancellation details', async (t) => {
+test.history(replay, 'Activity pause returns expected cancellation details', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
   const worker = await createWorker({
     activities: {
@@ -145,7 +150,7 @@ test('Activity pause returns expected cancellation details', async (t) => {
   });
 });
 
-test('Activity can be cancelled via pause and retry after unpause', async (t) => {
+test.history(replay, 'Activity can be cancelled via pause and retry after unpause', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
 
   const worker = await createWorker({
@@ -164,7 +169,7 @@ test('Activity can be cancelled via pause and retry after unpause', async (t) =>
   });
 });
 
-test('Activity reset without retry returns expected cancellation details', async (t) => {
+test.history(replay, 'Activity reset without retry returns expected cancellation details', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
   const worker = await createWorker({
     activities: {
@@ -185,7 +190,7 @@ test('Activity reset without retry returns expected cancellation details', async
   });
 });
 
-test('Activity reset with retry returns expected cancellation details', async (t) => {
+test.history(replay, 'Activity reset with retry returns expected cancellation details', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
   const worker = await createWorker({
     activities: {
@@ -199,7 +204,7 @@ test('Activity reset with retry returns expected cancellation details', async (t
   });
 });
 
-test('Activity paused and reset returns expected cancellation details', async (t) => {
+test.history(replay, 'Activity paused and reset returns expected cancellation details', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
   const worker = await createWorker({
     activities: {

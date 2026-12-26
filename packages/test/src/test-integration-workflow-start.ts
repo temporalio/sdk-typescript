@@ -12,6 +12,7 @@ import {
   runTestActivity,
 } from './integration-workflows-common';
 import { helpers, makeTestFunction } from './helpers-integration';
+import type { ReplayFactoryReference } from './helpers-history-corpus';
 
 export * from './integration-workflows-common';
 
@@ -19,8 +20,12 @@ const test = makeTestFunction({
   workflowsPath: __filename,
   workflowInterceptorModules: [__filename],
 });
+const replay: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeWorkflowStartReplay',
+};
 
-test('Workflow fails if it tries to start a child with an existing workflow ID', async (t) => {
+test.history(replay, 'Workflow fails if it tries to start a child with an existing workflow ID', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -35,7 +40,7 @@ test('Workflow fails if it tries to start a child with an existing workflow ID',
   });
 });
 
-test('Start of workflow is delayed', async (t) => {
+test.history(replay, 'Start of workflow is delayed', async (t) => {
   const { startWorkflow } = helpers(t);
   // This workflow never runs
   const handle = await startWorkflow(runTestActivity, {
@@ -47,7 +52,7 @@ test('Start of workflow is delayed', async (t) => {
   t.is(tsToMs(startDelay), 5678000);
 });
 
-test('Start of workflow respects workflow id conflict policy', async (t) => {
+test.history(replay, 'Start of workflow respects workflow id conflict policy', async (t) => {
   const { createWorker, taskQueue } = helpers(t);
   const wfid = `${taskQueue}-` + randomUUID();
   const client = t.context.env.client;
@@ -120,7 +125,7 @@ test('Start of workflow respects workflow id conflict policy', async (t) => {
 
 // FIXME: This test is passing, but spitting out "signalTarget not exported by
 //        the workflow bundle" errors. To be revisited at a later time.
-test('Start of workflow with signal respects conflict id policy', async (t) => {
+test.history(replay, 'Start of workflow with signal respects conflict id policy', async (t) => {
   const { createWorker, taskQueue } = helpers(t);
   const wfid = `${taskQueue}-` + randomUUID();
   const client = t.context.env.client;

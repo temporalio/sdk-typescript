@@ -1,0 +1,164 @@
+# Replay corpus from ordinary tests
+
+The corpus collector is an opt-in companion to the explicit
+[`testWorkflowHistory` fixture workflow](workflow-history-generation.md). The
+fixture helper still captures one selected history or replays a checked-in fixture.
+Corpus collection instead observes an ordinary test's executions without copying
+its body into a capture callback.
+
+## Opt in
+
+`makeTestFunction` returns the usual AVA test function with `.history` registration:
+
+```ts
+import { defaultHistoryReplay } from './helpers-history-corpus';
+
+test.history(defaultHistoryReplay, 'my existing test', async (t) => {
+  // Keep the existing test body.
+});
+```
+
+Use `test.serial.history(factory, title, implementation, ...parameters)` for serial
+tests. AVA macros, their title functions, explicit parameter arguments, and loops
+registering named instances are supported. Each instance retains its final AVA
+title. Other AVA test functions can use `withHistoryCapture(existingTest)`; register
+per-test hooks through the returned function so observation includes their RPCs.
+Do not wrap the same AVA function more than once in a file.
+
+`defaultHistoryReplay` is for the default `./workflows` bundle and converter. Other
+bundles/configurations declare a reusable reference:
+
+```ts
+const replay = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeRecordedLogsReplay',
+};
+```
+
+The reference names a repository-relative **source** module and exported
+zero-argument function returning `ReplayWorkerOptions`, or a promise of them.
+Factories and their workflow/helper sources must be committed. Factories configure
+the bundle, converters/codecs, workflow interceptors, and other replay options
+explicitly. They cannot depend on live fixtures or closures. See
+`packages/test/src/history-corpus/factories.ts` for examples.
+
+One factory must support every execution collected from a test. Do not opt in
+tests that switch between incompatible bundles or converters for the same workflow
+type. In particular, the existing multi-codec helper drives multiple incompatible
+configurations inside one AVA instance; it needs separate named test instances and
+factories before collection. Observable-returning bodies need an explicit async
+adapter. Capture reports unsupported setups as errors, not approved exclusions.
+
+Without `TEMPORAL_HISTORY_STAGE`, registrations delegate to ordinary AVA execution:
+no observers, factory imports, environment changes, or history writes. This is an
+internal launcher variable; use the command below rather than setting it manually.
+
+## Capture and validate
+
+After the repository build, commit the test/factory/plumbing changes, then run:
+
+```sh
+pnpm history:capture current lib/test-default-activity.js
+pnpm history:replay build/history-corpus/cases
+```
+
+`current` records the actual committed source/runtime revision, not a release tag.
+For an old-version experiment, pass its version instead, e.g. `1.24.0`. That mode
+checks the SDK source and lockfile against `v1.24.0`; only test/capture plumbing may
+differ. Never use current build output to produce an old-version case.
+
+The capture launcher invokes the repository's AVA command with TAP output.
+Candidates remain in an experiment-specific staging directory until **the entire
+AVA invocation exits successfully**, including assertions, per-test teardown,
+per-test hooks, shared teardown, and worker exit. Any failure finalizes no cases
+from that invocation, including otherwise passing tests. Staged candidates and
+logs remain for diagnosis. Split independent files into separate invocations to
+avoid unnecessarily losing passing coverage.
+
+Only SDK-created local Temporal dev-server environments are eligible. The existing
+local environment helper and its server/search-attribute configuration remain in
+use. Time-skipping and external-server environments are rejected. Never opt in
+secret-bearing or S3/GCS cases. No payload storage driver is substituted.
+
+The service-boundary observer records successful start, signal-with-start,
+update-with-start (multi-operation), and reset responses with concrete run IDs.
+It attributes RPCs using per-test asynchronous scopes, including adapted
+`beforeEach`, `afterEach`, and `t.teardown` callbacks. Shared clients/workers remain
+caller-owned. File-level setup executions, subprocesses, native-only starts,
+server-side schedules, and hooks registered through the unadapted AVA function
+are outside collection scope. Keep `t.context` as an object and mutate it rather
+than replacing it during capture.
+
+Before a local environment is torn down, collection refreshes all tracked
+histories. It follows recorded child runs and continue-as-new/retry/cron successors,
+fetching each complete paginated history with a run-pinned handle. Each run is a
+separate case. Executions without a completed workflow task are omitted and
+reported; open prefixes with a completed task are retained. Collection does not
+wait for background workflows, terminate them, or change their execution.
+
+## Artifacts and source identity
+
+All generated output is ignored under `build/history-corpus/`:
+
+- `experiments/<version>-<timestamp>/`: provenance, original AVA output, staged
+  histories, omission records, and finalization counts.
+- `cases/<version>/<identity>/<history-sha256>/`: immutable `manifest.json` and
+  unmodified Temporal `history.json`.
+- `replay/<timestamp>/`: historical source snapshots, a per-case replay plan,
+  AVA output, and runtime/load-error report.
+- `releases/<version>/`: optional historical plain-source build archives,
+  metadata-only backport patches, inventories, and source commit references.
+
+Manifests distinguish the **test-source commit** from the **producing SDK
+revision/version/tag**, and record the factory, test file/title, namespace,
+workflow type/ID, concrete run ID, closed state, and history checksum. Source commits
+must remain available in the attached SDK repository. No Git bundles are used.
+
+Replay reads original committed test/workflow/helper sources, transpiles them, and
+rebuilds their bundles against the SDK under test. Historical test-helper packages
+resolve from those snapshots; SDK packages/native code and third-party modules
+resolve from the current replay environment. The historical lockfile documents
+producing dependencies; replay may expose separate source/dependency compatibility
+failures. Only run trusted factories.
+
+Replay attempts every loadable case as a separate AVA test and reports load errors
+with immutable case IDs. No failures are automatically whitelisted. A producing-SDK
+replay and a current-SDK replay are both required before central integration.
+
+## Historical releases
+
+The audited preparation script creates local durable backport commits and plain
+source archives inside this workspace, without switching the current checkout:
+
+```sh
+node scripts/history-corpus/prepare-release.mjs 1.24.0
+```
+
+It retains the release's original tests, workflows, manifests, and dependency
+lockfile. Changes are restricted to capture plumbing, factory declarations, opt-in
+metadata, helper integration, and package script entries. Inspect `backport.patch`
+and `experiment.json`. Follow that tag's contributor instructions to initialize
+its exact Core and build with `pnpm install --frozen-lockfile` and `pnpm build`.
+Coordinate native builds before starting them.
+
+For capture from an archive, set `TEMPORAL_HISTORY_REPOSITORY` to the attached
+repository and `TEMPORAL_HISTORY_SOURCE_REVISION` to its recorded backport commit.
+The launcher validates archive inputs against Git objects before running.
+Use that archive's SDK/build for producing replay, then replay its cases from the
+current checkout. Preserve failed histories and case-scoped errors.
+
+## Publication comparison
+
+Fresh cases survive capture and replay unchanged. Publication comparison is a
+separate, non-mutating operation:
+
+```sh
+pnpm history:dedup build/history-corpus/cases build/history-corpus/deduplication.json
+```
+
+The current planner recognizes exact source/factory/history repeats only.
+Structural source/configuration equivalence remains unresolved and is reported
+with a conservative `keep` decision. It does not discard payload encodings,
+storage representations, SDK flags, marker control data, or any other history
+attributes. The plan never deletes cases and is not itself replay validation.
+Central integration/publication remains a separate reviewed operation.

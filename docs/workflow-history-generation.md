@@ -1,5 +1,9 @@
 # Generating workflow histories
 
+For opt-in collection from ordinary test bodies, see
+[Replay corpus from ordinary tests](history-corpus.md). The explicit single-history
+fixture workflow below remains available and unchanged.
+
 Capture existing workflow behavior on the requested SDK version, then verify that
 the current SDK can replay it. Use the SDK repository's `test` package, workflows,
 activities, converters, helpers, and pinned dependencies—not a separate project.

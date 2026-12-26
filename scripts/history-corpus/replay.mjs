@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { copyFile, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { files, sha256 } from './protocol.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const require = createRequire(path.join(root, 'package.json'));
+let ts;
+try {
+  ts = require('typescript-compat');
+} catch {
+  ts = require('typescript');
+}
+const corpus = path.resolve(process.argv[2] ?? 'build/history-corpus/cases');
+const manifests = await files(corpus, 'manifest.json');
+assert(manifests.length, 'Corpus contains no manifests');
+const run = path.join(root, 'build/history-corpus/replay', `${Date.now()}`);
+await mkdir(run, { recursive: true });
+const snapshots = new Map();
+const plan = [];
+const errors = [];
+
+async function snapshot(revision) {
+  if (snapshots.has(revision)) return snapshots.get(revision);
+  assert.match(revision, /^[a-f0-9]{40}$/);
+  const directory = path.join(run, 'sources', revision);
+  await mkdir(directory, { recursive: true });
+  const sourcePackages = ['packages/test', 'packages/test-helpers'].filter(
+    (name) => execFileSync('git', ['ls-tree', revision, name], { cwd: root }).length > 0
+  );
+  const archive = execFileSync('git', ['archive', revision, ...sourcePackages], {
+    cwd: root,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  execFileSync('tar', ['-xf', '-', '-C', directory], { input: archive });
+  for (const asset of await files(directory, '.json')) {
+    if (!asset.includes('/src/')) continue;
+    const output = asset.replace('/src/', '/lib/');
+    await mkdir(path.dirname(output), { recursive: true });
+    await copyFile(asset, output);
+  }
+  for (const source of await files(directory, '.ts')) {
+    if (source.endsWith('.d.ts') || !source.includes('/src/')) continue;
+    const output = source.replace('/src/', '/lib/').replace(/\.ts$/, '.js');
+    const result = ts.transpileModule(await readFile(source, 'utf8'), {
+      fileName: source,
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+        esModuleInterop: true,
+        experimentalDecorators: true,
+        resolveJsonModule: true,
+      },
+      reportDiagnostics: true,
+    });
+    const diagnostics = result.diagnostics?.filter((item) => item.category === ts.DiagnosticCategory.Error) ?? [];
+    assert.equal(diagnostics.length, 0, JSON.stringify(diagnostics));
+    await mkdir(path.dirname(output), { recursive: true });
+    await writeFile(output, result.outputText);
+  }
+  // Historical test helpers are source dependencies. SDK packages, third-party
+  // modules and native code must instead resolve to the SDK runtime under test.
+  const modules = path.join(directory, 'node_modules');
+  await mkdir(modules);
+  const currentModules = path.join(root, 'packages/test/node_modules');
+  for (const entry of await readdir(currentModules)) {
+    if (entry === '.bin') continue;
+    if (!entry.startsWith('@')) await symlink(path.join(currentModules, entry), path.join(modules, entry));
+    else {
+      await mkdir(path.join(modules, entry));
+      for (const name of await readdir(path.join(currentModules, entry))) {
+        const source =
+          entry === '@temporalio' &&
+          name === 'test-helpers' &&
+          existsSync(path.join(directory, 'packages/test-helpers'))
+            ? path.join(directory, 'packages/test-helpers')
+            : path.join(currentModules, entry, name);
+        await symlink(source, path.join(modules, entry, name));
+      }
+    }
+  }
+  snapshots.set(revision, directory);
+  return directory;
+}
+
+for (const file of manifests) {
+  const caseId = path.relative(corpus, path.dirname(file));
+  try {
+    const manifest = JSON.parse(await readFile(file, 'utf8'));
+    assert.equal(manifest.schema_version, 1);
+    assert.equal(manifest.workflow_environment, 'local');
+    const history = path.join(path.dirname(file), 'history.json');
+    assert.equal(sha256(await readFile(history)), manifest.history_sha256, 'History checksum mismatch');
+    const reference = manifest.replay_factory;
+    assert(!path.isAbsolute(reference.module) && !reference.module.split('/').includes('..'));
+    assert.match(reference.module, /^packages\/test\/src\/.+\.ts$/);
+    const directory = await snapshot(manifest.source_revision);
+    plan.push({
+      case: caseId,
+      history,
+      factory: path.join(directory, reference.module.replace('/src/', '/lib/').replace(/\.ts$/, '.js')),
+      export: reference.export,
+      source_revision: manifest.source_revision,
+    });
+  } catch (error) {
+    errors.push({ case: caseId, phase: 'load', error: String(error) });
+  }
+}
+const planPath = path.join(run, 'plan.json');
+await writeFile(planPath, JSON.stringify(plan, null, 2));
+let result = { status: 1, stdout: '', stderr: '' };
+if (plan.length) {
+  result = spawnSync('pnpm', ['ava', 'lib/history-corpus/replay.js', '--tap', '--timeout=2m'], {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    env: { ...process.env, TEMPORAL_HISTORY_REPLAY_PLAN: planPath },
+  });
+  process.stdout.write(result.stdout ?? '');
+  process.stderr.write(result.stderr ?? '');
+}
+await writeFile(path.join(run, 'ava.log'), `${result.stdout ?? ''}\n${result.stderr ?? ''}`);
+const report = {
+  runtime_version: JSON.parse(await readFile(path.join(root, 'packages/worker/package.json'), 'utf8')).version,
+  node: process.version,
+  attempted: plan.length,
+  load_errors: errors,
+  ava_exit_code: result.status,
+  spawn_error: result.error ? String(result.error) : undefined,
+};
+await writeFile(path.join(run, 'report.json'), JSON.stringify(report, null, 2));
+console.log(JSON.stringify({ artifacts: run, ...report }, null, 2));
+process.exitCode = errors.length || result.error || result.status !== 0 ? 1 : 0;
