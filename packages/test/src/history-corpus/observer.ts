@@ -80,9 +80,11 @@ export function installObserver(): void {
     return env;
   };
   for (const method of ['createTimeSkipping', 'createFromExistingServer'] as const) {
-    TestWorkflowEnvironment[method] = async () => {
-      throw new Error(`History capture requires createLocal, not ${method}`);
-    };
+    const original = TestWorkflowEnvironment[method];
+    TestWorkflowEnvironment[method] = async function (this: typeof TestWorkflowEnvironment, ...args: any[]) {
+      if (context.getStore()?.factory) throw new Error(`History capture requires createLocal, not ${method}`);
+      return await (original as any).apply(this, args);
+    } as typeof original;
   }
 
   const original = grpc.Client.prototype.makeUnaryRequest;

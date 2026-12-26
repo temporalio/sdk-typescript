@@ -61,12 +61,8 @@ async function harness(histories) {
   };
   const Environment = {
     createLocal: async () => environment,
-    createTimeSkipping: async () => {
-      throw Error('should be rejected');
-    },
-    createFromExistingServer: async () => {
-      throw Error('should be rejected');
-    },
+    createTimeSkipping: async () => 'ordinary-time-skipping-environment',
+    createFromExistingServer: async () => 'ordinary-external-environment',
   };
   const service = new Proxy({}, { get: () => ({ decode: (bytes) => JSON.parse(bytes) }) });
   const dependencies = {
@@ -188,8 +184,16 @@ test('service observer tracks concurrent tests, setup, multiple roots, children 
 
 test('capture refuses time-skipping/external environments and lost fixture scope', async () => {
   const { observer, Environment } = await harness({});
-  await assert.rejects(Environment.createTimeSkipping(), /requires createLocal/);
-  await assert.rejects(Environment.createFromExistingServer(), /requires createLocal/);
+  assert.equal(await Environment.createTimeSkipping(), 'ordinary-time-skipping-environment');
+  assert.equal(await Environment.createFromExistingServer(), 'ordinary-external-environment');
+  for (const method of ['createTimeSkipping', 'createFromExistingServer']) {
+    const context = {};
+    observer.beginScope(context);
+    await assert.rejects(
+      observer.observeTest(context, factory, 'ineligible', () => Environment[method]()),
+      /requires createLocal/
+    );
+  }
   assert.throws(() => observer.runInScope({}, () => {}), /scope lost/);
 });
 

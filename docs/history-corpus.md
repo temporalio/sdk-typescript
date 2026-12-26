@@ -77,7 +77,8 @@ avoid unnecessarily losing passing coverage.
 
 Only SDK-created local Temporal dev-server environments are eligible. The existing
 local environment helper and its server/search-attribute configuration remain in
-use. Time-skipping and external-server environments are rejected. Never opt in
+use. Opted-in time-skipping and external-server environments are rejected;
+unopted tests retain their original environment behavior. Never opt in
 secret-bearing or S3/GCS cases. No payload storage driver is substituted.
 
 The service-boundary observer records successful start, signal-with-start,
@@ -95,6 +96,9 @@ fetching each complete paginated history with a run-pinned handle. Each run is a
 separate case. Executions without a completed workflow task are omitted and
 reported; open prefixes with a completed task are retained. Collection does not
 wait for background workflows, terminate them, or change their execution.
+A passing invocation containing only explicitly reported no-completed-task
+omissions succeeds with zero retained cases. An empty capture with neither cases
+nor omission records is an error.
 
 ## Artifacts and source identity
 

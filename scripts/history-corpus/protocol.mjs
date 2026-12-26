@@ -30,7 +30,7 @@ export async function finalize(stage, corpus, exitCode) {
     finalized: false,
   };
   if (exitCode !== 0) return report;
-  assert(candidates.length > 0, 'No replay histories captured; nothing to finalize');
+  assert(candidates.length > 0 || report.omitted > 0, 'No replay histories captured; nothing to finalize');
   for (const file of candidates) {
     const manifestBytes = await readFile(file);
     const manifest = JSON.parse(manifestBytes);

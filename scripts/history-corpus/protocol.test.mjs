@@ -54,6 +54,23 @@ test('successful but empty or corrupt captures fail explicitly', async () => {
   await assert.rejects(finalize(empty, corpus, 0), /No replay histories/);
 });
 
+test('a reported no-completed-task execution is a successful omission, not a capture failure', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ts-history-omission-'));
+  await writeFile(
+    path.join(directory, 'one.omitted.json'),
+    JSON.stringify({
+      test: 'delayed start',
+      workflow_id: 'workflow',
+      run_id: 'concrete',
+      reason: 'No completed workflow task',
+    })
+  );
+  const report = await finalize(directory, path.join(directory, 'cases'), 0);
+  assert.equal(report.finalized, true);
+  assert.equal(report.retained, 0);
+  assert.equal(report.omitted, 1);
+});
+
 for (const [name, hook] of [
   ['assertion', "test('case', t => t.fail('intentional'))"],
   ['test teardown', "test('case', t => { t.teardown(() => { throw Error('intentional') }); t.pass() })"],
