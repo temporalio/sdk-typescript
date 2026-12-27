@@ -175,3 +175,39 @@ test('real AVA adapter supports serial macros, parameters, scoped hooks and tear
   assert.match(result.stdout, /serial:42/);
   assert.match(result.stdout, /concurrent:42/);
 });
+
+test('capture-only selection registers all opt-ins and keeps hooks/macros without executing ordinary registrations', async () => {
+  const ts = require('typescript-compat');
+  const source = await readFile(path.join(root, 'packages/test/src/helpers-history-corpus.ts'), 'utf8');
+  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  for (const only of [false, true]) {
+    const registered = [],
+      registration = (title) => registered.push(title);
+    registration.serial = registration;
+    registration.beforeEach = () => {};
+    registration.only = registration;
+    const module = { exports: {} };
+    vm.runInNewContext(js, {
+      module,
+      exports: module.exports,
+      process: { env: { TEMPORAL_HISTORY_STAGE: 'fixture', TEMPORAL_HISTORY_ONLY: only ? '1' : '' } },
+      require(name) {
+        if (name === '@temporalio/workflow') return { inWorkflowContext: () => false };
+        return { installObserver() {} };
+      },
+    });
+    const test = module.exports.withHistoryCapture(registration);
+    test('ordinary', () => {});
+    test.serial('serial ordinary', () => {});
+    test.only('focused ordinary', () => {});
+    test.serial.only('focused serial', () => {});
+    test.history({}, 'captured', () => {});
+    test.serial.history({}, 'captured serial', () => {});
+    assert.deepEqual(
+      registered,
+      only
+        ? ['captured', 'captured serial']
+        : ['ordinary', 'serial ordinary', 'focused ordinary', 'focused serial', 'captured', 'captured serial']
+    );
+  }
+});

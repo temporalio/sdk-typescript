@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { finalize, sha256 } from './protocol.mjs';
+import { verifyRuntime, publicRuntimeIdentity } from './release-runtime.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const [requested, testFile, ...avaArgs] = process.argv.slice(2);
@@ -22,6 +23,13 @@ const git = (...args) => execFileSync('git', args, { cwd: repository, encoding: 
 const source = process.env.TEMPORAL_HISTORY_SOURCE_REVISION ?? git('rev-parse', 'HEAD');
 assert.match(source, /^[a-f0-9]{40}$/);
 const tag = requested === 'current' ? source : git('rev-parse', `v${version}^{commit}`);
+let runtimeArtifact;
+if (process.env.TEMPORAL_HISTORY_RUNTIME_ATTESTATION) {
+  const attestation = JSON.parse(await readFile(process.env.TEMPORAL_HISTORY_RUNTIME_ATTESTATION, 'utf8'));
+  assert.equal(attestation.version, version);
+  await verifyRuntime(root, attestation);
+  runtimeArtifact = publicRuntimeIdentity(attestation);
+}
 let dependencyExperiment;
 if (process.env.TEMPORAL_HISTORY_DEPENDENCY_EXPERIMENT) {
   assert.equal(version, '1.20.3', 'Only the explicitly authorized v1.20.3 dependency experiment is supported');
@@ -108,6 +116,7 @@ await writeFile(
       ava_args: avaArgs,
       lockfile_sha256: (await import('./protocol.mjs')).sha256(await readFile(path.join(root, 'pnpm-lock.yaml'))),
       producing_build: dependencyExperiment,
+      runtime_artifact: runtimeArtifact,
     },
     null,
     2
@@ -126,6 +135,7 @@ const child = spawn('pnpm', ['ava', testFile, '--tap', ...avaArgs], {
     TEMPORAL_HISTORY_PRODUCING_TAG: requested === 'current' ? '' : `v${version}`,
     TEMPORAL_HISTORY_TEST_FILE: testFile,
     TEMPORAL_HISTORY_BUILD_PROVENANCE: dependencyExperiment ? JSON.stringify(dependencyExperiment) : '',
+    TEMPORAL_HISTORY_RUNTIME_ARTIFACT: runtimeArtifact ? JSON.stringify(runtimeArtifact) : '',
   },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
@@ -140,7 +150,14 @@ const exitCode = await new Promise((resolve, reject) => {
   child.on('exit', (code) => resolve(code ?? 1));
 });
 await writeFile(path.join(run, 'ava.log'), Buffer.concat(log));
-const report = await finalize(stage, path.join(root, 'build/history-corpus/cases'), exitCode);
+const corpusOutput = path.resolve(
+  process.env.TEMPORAL_HISTORY_CORPUS_OUTPUT ?? path.join(root, 'build/history-corpus/cases')
+);
+assert(
+  corpusOutput.startsWith(path.join(root, 'build/history-corpus') + path.sep),
+  'Capture output must remain under ignored build/history-corpus'
+);
+const report = await finalize(stage, corpusOutput, exitCode);
 await writeFile(path.join(run, 'capture-report.json'), JSON.stringify(report, null, 2));
 console.log(JSON.stringify({ experiment: run, ...report }, null, 2));
 process.exitCode = exitCode;

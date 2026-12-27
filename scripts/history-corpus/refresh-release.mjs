@@ -20,9 +20,12 @@ for (const filename of [
   'packages/test/src/helpers-history-corpus.ts',
   'packages/test/src/history-corpus/observer.ts',
   'packages/test/src/history-corpus/replay.ts',
+  'packages/test/src/history-corpus/storage.ts',
   'scripts/history-corpus/protocol.mjs',
   'scripts/history-corpus/capture.mjs',
   'scripts/history-corpus/replay.mjs',
+  'scripts/history-corpus/replay-groups.mjs',
+  'scripts/history-corpus/release-runtime.mjs',
   'scripts/history-corpus/dedup.mjs',
   'scripts/history-corpus/publication.mjs',
 ]) {
@@ -34,7 +37,15 @@ for (const filename of [
       stdio: ['ignore', 'pipe', 'ignore'],
     });
   } catch (error) {
-    if (filename !== 'scripts/history-corpus/publication.mjs') throw error;
+    if (
+      ![
+        'scripts/history-corpus/publication.mjs',
+        'scripts/history-corpus/replay-groups.mjs',
+        'scripts/history-corpus/release-runtime.mjs',
+        'packages/test/src/history-corpus/storage.ts',
+      ].includes(filename)
+    )
+      throw error;
     assert(!existsSync(path.join(directory, filename)), `New plumbing path already exists: ${filename}`);
   }
   if (original)

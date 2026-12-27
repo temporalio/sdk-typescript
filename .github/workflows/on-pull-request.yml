@@ -310,7 +310,9 @@ jobs:
         run: node scripts/history-corpus/ci.mjs fetch-sources history-corpus/typescript
 
       - name: Strictly replay approved TypeScript cases
-        run: pnpm history:replay history-corpus/typescript --role current
+        run: |
+          node scripts/history-corpus/release.mjs paths history-corpus/typescript
+          pnpm history:replay history-corpus/typescript --role current
         timeout-minutes: 10
 
   cloud-integration-tests:

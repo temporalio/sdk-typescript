@@ -33,6 +33,171 @@ jobs:
       - name: Require this commit on main or its release branch
         run: pnpm release:check-publish
 
+  history-corpus:
+    name: Validate release-artifact history corpus update
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      cases: ${{ steps.export.outputs.cases }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: /sdk-typescript
+    env:
+      TESTS_CLI_VERSION: v1.11.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Require reviewed immutable corpus and comparator pins
+        id: pins
+        working-directory: ${{ github.workspace }}
+        run: node scripts/history-corpus/release-config.mjs >> "$GITHUB_OUTPUT"
+
+      - name: Create a deterministic public capture checkout
+        working-directory: ${{ github.workspace }}
+        run: |
+          test ! -e /sdk-typescript
+          sudo mkdir /sdk-typescript
+          sudo chown "$(id -u):$(id -g)" /sdk-typescript
+          git clone --no-hardlinks "$GITHUB_WORKSPACE" /sdk-typescript
+          git -C /sdk-typescript checkout --detach "$GITHUB_SHA"
+          git -C /sdk-typescript remote set-url origin https://github.com/temporalio/sdk-typescript.git
+          git -C /sdk-typescript submodule update --init --recursive
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+        with:
+          version: '10'
+          run_install: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Install frozen release dependencies in the public checkout
+        run: pnpm install --frozen-lockfile
+
+      - name: Read release version
+        id: version
+        run: echo "version=$(node -p 'require("./packages/worker/package.json").version')" >> "$GITHUB_OUTPUT"
+
+      - name: Download the exact release tarballs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir release-tarballs
+          gh release download "$GITHUB_REF_NAME" --pattern '*.tgz' --dir release-tarballs
+
+      - name: Install the release runtime before compiling test drivers
+        run: node scripts/history-corpus/release.mjs install-runtime release-tarballs build/history-corpus/runtime-before-build.json
+
+      - name: Compile original release test drivers without rebuilding native code
+        run: pnpm --recursive --stream --filter '!@temporalio/core-bridge' --filter '!typescript-sdk' run build
+
+      - name: Restore and attest exact distributed runtime outputs
+        run: node scripts/history-corpus/release.mjs install-runtime release-tarballs build/history-corpus/release-runtime.json
+
+      - name: Checkout the reviewed immutable baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: temporalio/sdk-history-corpus
+          ref: ${{ steps.pins.outputs.corpus }}
+          path: history-corpus
+          persist-credentials: false
+
+      - name: Download and verify the reviewed shared comparator
+        env:
+          COMPARATOR_URL: ${{ steps.pins.outputs.url }}
+          COMPARATOR_SHA256: ${{ steps.pins.outputs.sha256 }}
+        run: |
+          curl --fail --location --proto '=https' "$COMPARATOR_URL" --output "$RUNNER_TEMP/core-history"
+          printf '%s  %s\n' "$COMPARATOR_SHA256" "$RUNNER_TEMP/core-history" | sha256sum --check --strict
+          chmod 755 "$RUNNER_TEMP/core-history"
+
+      - name: Capture every eligible opt-in, validate, sanitize, deduplicate and stage
+        id: export
+        env:
+          BASELINE_SHA: ${{ steps.pins.outputs.corpus }}
+        run: |
+          node scripts/history-corpus/release.mjs run \
+            --baseline "$GITHUB_WORKSPACE/history-corpus/typescript" \
+            --baseline-ref "$BASELINE_SHA" \
+            --attestation build/history-corpus/release-runtime.json \
+            --comparator "$RUNNER_TEMP/core-history" \
+            --output build/history-corpus/release-export
+          node -e 'const u=require("./build/history-corpus/release-export/update/update.json"); console.log("cases="+u.cases.length)' >> "$GITHUB_OUTPUT"
+
+      - name: Archive only the validated publication update
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: typescript-history-corpus-update
+          path: /sdk-typescript/build/history-corpus/release-export/update
+          if-no-files-found: error
+
+      - name: Explain missing publisher configuration
+        if: vars.HISTORY_CORPUS_APP_ID == '' && steps.export.outputs.cases != '0'
+        run: echo "::warning::Validated update is archived. Automatic draft corpus PRs require HISTORY_CORPUS_APP_ID and a corpus-scoped HISTORY_CORPUS_APP_PRIVATE_KEY."
+
+  history-corpus-pr:
+    name: Open append-only corpus review
+    needs: history-corpus
+    if: vars.HISTORY_CORPUS_APP_ID != '' && needs.history-corpus.outputs.cases != '0'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency:
+      group: typescript-history-corpus-${{ needs.history-corpus.outputs.version }}
+      cancel-in-progress: false
+    steps:
+      # No dependency installation, SDK tests or workflow source runs beside this token.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: typescript-history-corpus-update
+          path: validated-update
+
+      - name: Create a corpus-scoped GitHub App token
+        id: app
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.HISTORY_CORPUS_APP_ID }}
+          private-key: ${{ secrets.HISTORY_CORPUS_APP_PRIVATE_KEY }}
+          owner: temporalio
+          repositories: sdk-history-corpus
+          permission-contents: write
+          permission-pull-requests: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: temporalio/sdk-history-corpus
+          ref: main
+          path: corpus-review
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
+
+      - name: Open or reuse the append-only draft PR
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: node scripts/history-corpus/publish.mjs validated-update corpus-review
+
   stage:
     name: Stage to npm
     needs: check

@@ -40,12 +40,14 @@ export {
 export const testTimeSkipping = RUN_TIME_SKIPPING_TESTS ? test : noopTest;
 
 /**
- * Package-specific bundler options that include local activity and mock-native-worker modules.
+ * Tests can be Workflow entrypoints; Node-only capture machinery must never enter their bundles.
  */
-export const bundlerOptions = createBaseBundlerOptions([
+export const testBundlerIgnoreModules = [
   require.resolve('./activities'),
   require.resolve('./mock-native-worker'),
-]);
+  require.resolve('./history-corpus/observer'),
+];
+export const bundlerOptions = createBaseBundlerOptions(testBundlerIgnoreModules);
 
 // Some of our tests expect "default custom search attributes" to exists, which used to be the case
 // in all deployment with support for advanced visibility. However, this might no longer be true in

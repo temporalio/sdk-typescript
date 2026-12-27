@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import os from 'node:os';
@@ -26,32 +26,76 @@ const knownManifestFields = new Set([
   'replay_factory',
   'worker_profile',
   'capture_origin',
+  'runtime_artifact',
+  'publication_transform',
 ]);
 
-export async function publicationPlan({ corpus, executable, evidence }) {
+export async function publicationPlan({ corpus, executable, evidence, baseline }) {
   assert(path.isAbsolute(executable), 'Supply an absolute prebuilt --core-history executable; no build is performed');
   const cases = [];
-  for (const file of (await files(corpus, 'manifest.json')).sort()) {
-    const bytes = await readFile(file);
-    const manifest = JSON.parse(bytes);
-    assert.equal(manifest.schema_version, 1, `Unsupported manifest schema: ${file}`);
-    assert.equal(manifest.workflow_environment, 'local', `Unsupported workflow environment: ${file}`);
-    assert(
-      typeof manifest.replay_factory?.module === 'string' && typeof manifest.replay_factory?.export === 'string',
-      `Missing named replay factory: ${file}`
+  const datasets = [{ root: corpus, reviewed: false }];
+  let baselineBlob;
+  if (baseline) {
+    assert.match(baseline.revision, /^[a-f0-9]{40}$/, 'Baseline requires the reviewed immutable corpus pin');
+    const git = (...args) => execFileSync('git', args, { cwd: baseline.corpus });
+    assert.equal(
+      git('rev-parse', 'HEAD').toString().trim(),
+      baseline.revision,
+      'Baseline checkout does not match reviewed pin'
     );
-    const history = path.resolve(path.dirname(file), 'history.json');
-    assert.equal(sha256(await readFile(history)), manifest.history_sha256, `History checksum mismatch: ${file}`);
-    assert.match(manifest.source_revision, /^[a-f0-9]{40}$/);
-    await verifiedStorageFiles(path.dirname(file), manifest.in_memory_storage);
-    cases.push({
-      case: path.relative(corpus, path.dirname(file)),
-      history,
-      manifest,
-      manifest_sha256: sha256(bytes),
-      history_sha256: manifest.history_sha256,
-    });
+    const prefix = git('rev-parse', '--show-prefix').toString().trim();
+    assert.equal(prefix, 'typescript/', 'Baseline must be the pinned repository TypeScript subtree');
+    baselineBlob = (file) =>
+      git('show', `${baseline.revision}:${prefix}${path.relative(baseline.corpus, file).split(path.sep).join('/')}`);
+    datasets.unshift({ root: baseline.corpus, reviewed: true });
   }
+  for (const dataset of datasets)
+    for (const file of (await files(dataset.root, 'manifest.json')).sort()) {
+      const bytes = await readFile(file);
+      const manifest = JSON.parse(bytes);
+      assert.equal(manifest.schema_version, 1, `Unsupported manifest schema: ${file}`);
+      assert.equal(manifest.workflow_environment, 'local', `Unsupported workflow environment: ${file}`);
+      assert(
+        typeof manifest.replay_factory?.module === 'string' && typeof manifest.replay_factory?.export === 'string',
+        `Missing named replay factory: ${file}`
+      );
+      const history = path.resolve(path.dirname(file), 'history.json');
+      assert.equal(sha256(await readFile(history)), manifest.history_sha256, `History checksum mismatch: ${file}`);
+      assert.match(manifest.source_revision, /^[a-f0-9]{40}$/);
+      const sidecars = await verifiedStorageFiles(path.dirname(file), manifest.in_memory_storage);
+      if (dataset.reviewed) {
+        assert.deepEqual(bytes, baselineBlob(file), 'Reviewed baseline manifest changed');
+        assert.deepEqual(await readFile(history), baselineBlob(history), 'Reviewed baseline history changed');
+        for (const item of sidecars)
+          assert.deepEqual(
+            item.bytes,
+            baselineBlob(path.join(path.dirname(file), item.file)),
+            'Reviewed baseline sidecar changed'
+          );
+      }
+      if (manifest.runtime_artifact) {
+        assert.equal(manifest.runtime_artifact.kind, 'release-tarballs');
+        assert.equal(manifest.runtime_artifact.version, manifest.producing_sdk_version);
+        assert(Array.isArray(manifest.runtime_artifact.packages) && manifest.runtime_artifact.packages.length);
+        for (const item of manifest.runtime_artifact.packages) {
+          assert.equal(item.version, manifest.producing_sdk_version);
+          assert.match(item.tarball_sha256, /^[a-f0-9]{64}$/);
+        }
+      }
+      if (manifest.publication_transform) {
+        assert.equal(manifest.publication_transform.kind, 'sdk-checkout-failure-stack-traces-v1');
+        assert.match(manifest.publication_transform.original_history_sha256, /^[a-f0-9]{64}$/);
+        assert.match(manifest.publication_transform.original_manifest_sha256, /^[a-f0-9]{64}$/);
+      }
+      cases.push({
+        case: (dataset.reviewed ? 'baseline/' : '') + path.relative(dataset.root, path.dirname(file)),
+        reviewed_baseline: dataset.reviewed,
+        history,
+        manifest,
+        manifest_sha256: sha256(bytes),
+        history_sha256: manifest.history_sha256,
+      });
+    }
   assert(cases.length, 'No cases to compare');
   const receipts = new Map();
   for (const file of evidence) {
@@ -71,7 +115,8 @@ export async function publicationPlan({ corpus, executable, evidence }) {
     await verifiedStorageFiles(path.dirname(item.history), item.manifest.in_memory_storage);
     item.evidence = receipts.get(evidenceKey(item)) ?? [];
     assert(
-      item.evidence.some((r) => r.role === 'producing' && r.runtime_version === item.manifest.producing_sdk_version),
+      item.reviewed_baseline ||
+        item.evidence.some((r) => r.role === 'producing' && r.runtime_version === item.manifest.producing_sdk_version),
       `Missing matching producing-SDK replay evidence: ${item.case}`
     );
     assert(
@@ -161,6 +206,8 @@ export async function publicationPlan({ corpus, executable, evidence }) {
       manifest.namespace,
       manifest.workflow_type,
       manifest.worker_profile,
+      manifest.runtime_artifact,
+      manifest.publication_transform?.kind,
     ]);
     exactGroups.add(JSON.stringify([sourceConfig, item.history_sha256]));
     const fingerprint = fingerprints.get(item.case);
@@ -194,6 +241,7 @@ export async function publicationPlan({ corpus, executable, evidence }) {
     if (eligibility && !representative) eligibleGroups.set(eligibility, item.case);
     decisions.push({
       case: item.case,
+      ...(item.reviewed_baseline ? { reviewed_baseline: true } : {}),
       decision: representative ? 'alias' : 'keep',
       representative,
       fingerprint,
@@ -213,6 +261,14 @@ export async function publicationPlan({ corpus, executable, evidence }) {
   const groups = [...historyGroups].map(([fingerprint, members]) => ({ fingerprint, cases: members }));
   return {
     schema_version: 2,
+    ...(baseline
+      ? {
+          reviewed_baseline: {
+            revision: baseline.revision,
+            cases: cases.filter((item) => item.reviewed_baseline).length,
+          },
+        }
+      : {}),
     comparator: { executable, sha256: executableSha256, command: 'fingerprint' },
     summary: {
       cases_before: cases.length,

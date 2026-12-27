@@ -407,6 +407,9 @@ async function collect(scope: Scope, env: Environment): Promise<void> {
     await rm(path.join(directory, `${executionId}.omitted.json`), { force: true });
     const manifest = {
       schema_version: 1,
+      ...(process.env.TEMPORAL_HISTORY_RUNTIME_ARTIFACT
+        ? { runtime_artifact: JSON.parse(process.env.TEMPORAL_HISTORY_RUNTIME_ARTIFACT) }
+        : {}),
       source_revision: process.env.TEMPORAL_HISTORY_SOURCE,
       producing_sdk_version: workerPackage.version,
       producing_sdk_revision: process.env.TEMPORAL_HISTORY_PRODUCING_REVISION,

@@ -35,6 +35,7 @@ import {
 } from '@temporalio/test-helpers';
 import type { HistoryTestFn } from './helpers-history-corpus';
 import { withHistoryCapture } from './helpers-history-corpus';
+import { testBundlerIgnoreModules } from './helpers';
 
 export { defaultSAKeys, createLocalTestEnvironment };
 
@@ -82,11 +83,7 @@ export async function createTestWorkflowBundle(
 ): ReturnType<typeof createTestWorkflowBundleBase> {
   return createTestWorkflowBundleBase({
     ...opts,
-    additionalIgnoreModules: [
-      require.resolve('./activities'),
-      require.resolve('./mock-native-worker'),
-      require.resolve('./history-corpus/observer'),
-    ],
+    additionalIgnoreModules: testBundlerIgnoreModules,
   });
 }
 

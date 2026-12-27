@@ -166,6 +166,8 @@ The pull-request `history-replay` job builds the SDK under test, checks out
 `packages/test/history-corpus-ref`, fetches the SDK refs documented by
 `typescript/sources.json`, and strictly replays only `history-corpus/typescript`.
 It starts no Temporal server, exports no histories, and supplies no skip policy.
+Publication path hygiene is checked read-only before replay. CI never sanitizes
+or repairs the pinned corpus in place.
 The source index names the fixed SDK repository, full source commit IDs, and
 durable branch/tag refs. A fetched ref resolving to another commit fails.
 
@@ -176,6 +178,81 @@ replace the placeholder with that central corpus commit in the SDK pin-update
 PR. Never use a moving branch or an artifact-local candidate SHA as the pin.
 Local validation can substitute a temporary local commit and local source remote
 without putting either stand-in into the downstream patch.
+
+### Release artifacts and reviewed corpus updates
+
+The existing `release-publish.yml` runs history validation alongside npm staging,
+after the release-tag check. It does not publish packages or update the SDK corpus
+pin. Before doing work it requires the reviewed corpus SHA and
+`packages/test/history-corpus-comparator.json`: a full reviewed SDK Core source
+revision, canonical shared `core-history` release-asset URL, and exact executable
+SHA-256. Required placeholders fail closed; moving refs, alternate providers and
+unverified binaries are not accepted.
+
+The job creates a deterministic `/sdk-typescript` checkout of the release commit
+and installs frozen dependencies there. This public path matters: stack-query
+tests return source paths as application payloads, which must not be edited after
+capture. The original test drivers are compiled without rebuilding native code.
+The release's own `.tgz` assets then replace generated runtime outputs, including
+the native bridge. Tracked SDK sources, entry points and lockfiles must remain
+identical. Missing packages, mismatched versions or source-build fallback fail;
+capture verifies an output-file attestation and records tarball identities.
+
+Every SDK test file containing explicit `.history` registrations runs with
+`TEMPORAL_HISTORY_ONLY=1`. This capture-only mode suppresses ordinary registrations
+while retaining original hooks, macros, runtime branches and parameter loops.
+No title sample, automatic exclusion or expected-failure policy is used. All
+selected files are attempted; any capture failure fails the release-history job.
+The flag has no effect in ordinary runs without a capture collector.
+
+Validation order is:
+
+1. Fetch the pinned corpus's documented sources and strictly replay its baseline
+   with the release artifact.
+2. Preserve fresh captures, then strictly replay them with both explicit evidence
+   roles. The release artifact is the SDK under test for this release job.
+3. Write a separate publication-safe copy, then replay those exact transformed
+   bytes in both roles before comparison.
+4. Compare the reviewed baseline and the new batch using the verified shared
+   comparator. Baseline cases require exact Git-pinned bytes and current-runtime
+   receipts; their producing validation belongs to the already-reviewed corpus.
+   Fresh cases still require matching producing/current receipts.
+5. Copy only new representatives, replay their exact staged bytes in both roles,
+   and replay the complete append-only result with the release artifact.
+
+All raw histories, failed attempts, plans and logs remain under ignored
+`build/history-corpus/`. Only validated publication files and a bounded update
+manifest are uploaded for the separate publisher job. An empty or fully
+deduplicated batch records a no-additions no-op.
+
+The publisher installs no dependencies and runs no SDK/workflow code. A GitHub App
+restricted to `temporalio/sdk-history-corpus` needs **Contents: write** and
+**Pull requests: write**, supplied through repository variable
+`HISTORY_CORPUS_APP_ID` and secret `HISTORY_CORPUS_APP_PRIVATE_KEY`. Without that
+configuration, the safe update artifact remains available for manual review.
+The publisher revalidates checksums, payload claims, both staged replay receipts,
+path hygiene and unchanged baseline cases, then appends cases, a source-index
+entry and batch provenance to latest corpus `main`. It verifies indexed bytes
+before a non-force push and opens a draft corpus PR. Retries reuse an existing PR
+or identical branch; divergent branches are never overwritten. It never merges,
+rewrites existing cases, or changes the SDK's reviewed pin.
+
+### Publication path hygiene
+
+`path-hygiene.mjs` replaces only exact known checkout prefixes in failure
+`stackTrace` strings, including nested causes, with `/sdk-typescript`. It writes
+new history/manifest identities with original-byte digests and preserves raw
+captures separately. SDK flags, event order, payloads, claims and storage
+representation are not rewritten. Unchanged histories retain their original
+bytes. Every transformed case must pass strict producing/current replay before
+it can be considered for publication.
+
+Unknown machine-local paths fail closed. Paths inside ordinary base64 Payload
+data and payload sidecars also fail rather than being silently edited. The
+actionable remediation is to recapture from the public checkout path, or review
+a narrowly specified additional transformation and replay its exact output;
+never skip a case or weaken replay to publish it. A pinned baseline that fails
+this check requires a separate reviewed corpus correction and manual pin update.
 
 ## Worker profiles and memory-backed payloads
 
@@ -247,6 +324,10 @@ pnpm history:dedup build/history-corpus/validated-cases build/history-corpus/ded
 
 The planner requires matching producing/current replay receipts for every case's
 unchanged bytes **before** executing the explicitly supplied prebuilt Core CLI.
+The release runner additionally supports a reviewed baseline: it verifies each
+baseline manifest/history/sidecar against the immutable Git pin and requires
+strict current-runtime evidence, rather than fabricating historical producing
+receipts. Baseline representatives take precedence over equivalent fresh cases.
 It calls `core-history fingerprint HISTORY.json ...` and consumes JSONL results.
 There is no automatic build, download, SDK-pin change, or alternate comparator.
 Comparator errors retain the affected cases and report why.

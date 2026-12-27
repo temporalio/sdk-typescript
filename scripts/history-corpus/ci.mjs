@@ -5,9 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { files } from './protocol.mjs';
 
-export function approvedRevision(text) {
+export function approvedRevision(text, label = 'corpus pin') {
   const revision = text.trim();
-  assert.match(revision, /^[a-f0-9]{40}$/, 'Replace the corpus pin with a reviewed full sdk-history-corpus commit SHA');
+  assert.match(revision, /^[a-f0-9]{40}$/, `Replace the ${label} with a reviewed full commit SHA`);
   return revision;
 }
 
