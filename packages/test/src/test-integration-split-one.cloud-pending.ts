@@ -1,3 +1,9 @@
+const maximalHistoryRecipe = {
+  profiles: {
+    plain: { module: 'packages/test/src/history-corpus/factories.ts', export: 'makeSplitOnePlainReplay' },
+    byteSkewer: { module: 'packages/test/src/history-corpus/factories.ts', export: 'makeSplitOneByteSkewerReplay' },
+  },
+};
 import { randomUUID } from 'crypto';
 import asyncRetry from 'async-retry';
 import dedent from 'dedent';
@@ -56,7 +62,7 @@ test.macro(configMacro);
 //        is ok in most environments, but has been causing flakyness in CI, especially on Windows.
 //        We can probably avoid this by using larger runners, and there is some opportunity for
 //        optimization here, but for now, let's just run these tests serially.
-test.serial('Workflow not found results in task retry', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'Workflow not found results in task retry', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { taskQueue } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -90,7 +96,7 @@ test.serial('Workflow not found results in task retry', configMacro, async (t, c
   t.pass();
 });
 
-test.serial('args-and-return', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'args-and-return', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { executeWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -109,7 +115,7 @@ export async function urlEcho(url: string): Promise<string> {
   return parsedURL.toString();
 }
 
-test.serial('url-whatwg', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'url-whatwg', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { executeWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -121,7 +127,7 @@ test.serial('url-whatwg', configMacro, async (t, config) => {
   t.is(res, 'http://foo.com/?counter=1');
 });
 
-test.serial('cancel-fake-progress', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'cancel-fake-progress', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { executeWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
 
@@ -144,7 +150,7 @@ export async function activityFailure(useApplicationFailure: boolean): Promise<v
   }
 }
 
-test.serial('activity-failure with Error', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'activity-failure with Error', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { executeWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t, { activities });
@@ -184,7 +190,7 @@ test.serial('activity-failure with Error', configMacro, async (t, config) => {
   );
 });
 
-test.serial('activity-failure with ApplicationFailure', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'activity-failure with ApplicationFailure', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { executeWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t, { activities });
@@ -238,7 +244,7 @@ export async function childWorkflowInvoke(): Promise<{
   return { workflowId: child.workflowId, runId: child.firstExecutionRunId, result: await child.result(), execResult };
 }
 
-test.serial('child-workflow-invoke', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'child-workflow-invoke', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -255,7 +261,7 @@ export async function childWorkflowFailure(): Promise<void> {
   await executeChild(workflows.throwAsync);
 }
 
-test.serial('child-workflow-failure', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'child-workflow-failure', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { executeWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -299,7 +305,7 @@ export async function childWorkflowTermination(): Promise<void> {
   await child.result();
 }
 
-test.serial('child-workflow-termination', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'child-workflow-termination', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -340,7 +346,7 @@ export async function childWorkflowTimeout(): Promise<void> {
   });
 }
 
-test.serial('child-workflow-timeout', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'child-workflow-timeout', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { executeWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -381,7 +387,7 @@ export async function childWorkflowStartFail(): Promise<void> {
   }
 }
 
-test.serial('child-workflow-start-fail', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'child-workflow-start-fail', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { executeWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -390,7 +396,7 @@ test.serial('child-workflow-start-fail', configMacro, async (t, config) => {
   t.pass();
 });
 
-test.serial('child-workflow-cancel', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'child-workflow-cancel', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { executeWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -399,7 +405,7 @@ test.serial('child-workflow-cancel', configMacro, async (t, config) => {
   t.pass();
 });
 
-test.serial('child-workflow-signals', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'child-workflow-signals', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { executeWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -408,7 +414,7 @@ test.serial('child-workflow-signals', configMacro, async (t, config) => {
   t.pass();
 });
 
-test.serial('query not found', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'query not found', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -424,7 +430,7 @@ test.serial('query not found', configMacro, async (t, config) => {
   });
 });
 
-test.serial('query and unblock', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'query and unblock', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -437,7 +443,7 @@ test.serial('query and unblock', configMacro, async (t, config) => {
   });
 });
 
-test.serial('interrupt-signal', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'interrupt-signal', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -454,7 +460,7 @@ test.serial('interrupt-signal', configMacro, async (t, config) => {
   });
 });
 
-test.serial('fail-signal', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'fail-signal', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -471,7 +477,7 @@ test.serial('fail-signal', configMacro, async (t, config) => {
   });
 });
 
-test.serial('async-fail-signal', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'async-fail-signal', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -488,7 +494,7 @@ test.serial('async-fail-signal', configMacro, async (t, config) => {
   });
 });
 
-test.serial('http', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'http', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { executeWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t, { activities });
@@ -496,7 +502,7 @@ test.serial('http', configMacro, async (t, config) => {
   t.deepEqual(res, await activities.httpGet('https://temporal.io'));
 });
 
-test.serial('sleep', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'sleep', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -511,7 +517,7 @@ test.serial('sleep', configMacro, async (t, config) => {
   t.is(timerEvents[1].timerFiredEventAttributes!.timerId, '1');
 });
 
-test.serial('cancel-timer-immediately', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'cancel-timer-immediately', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -539,7 +545,7 @@ export async function cancelTimerWithDelay(): Promise<void> {
   }
 }
 
-test.serial('cancel-timer-with-delay', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'cancel-timer-with-delay', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -557,7 +563,7 @@ test.serial('cancel-timer-with-delay', configMacro, async (t, config) => {
   t.is(timerEvents[3].timerCanceledEventAttributes!.timerId, '1');
 });
 
-test.serial('patched', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'patched', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -574,7 +580,7 @@ test.serial('patched', configMacro, async (t, config) => {
   t.is(hasChangeEvents[0].markerRecordedEventAttributes!.markerName, CHANGE_MARKER_NAME);
 });
 
-test.serial('deprecate-patch', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'deprecate-patch', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -589,7 +595,7 @@ test.serial('deprecate-patch', configMacro, async (t, config) => {
   t.is(hasChangeEvents[0].markerRecordedEventAttributes!.markerName, CHANGE_MARKER_NAME);
 });
 
-test.serial('Worker default ServerOptions are generated correctly', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'Worker default ServerOptions are generated correctly', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -641,7 +647,7 @@ function unusableUnsafeRandomIssue(source: string, unsafe: Partial<UnsafeWorkflo
   return `${source} exposes a callable unsafe.random after serialization`;
 }
 
-test.serial('Workflow can read WorkflowInfo', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'Workflow can read WorkflowInfo', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { startWorkflow, taskQueue } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -684,7 +690,7 @@ test.serial('Workflow can read WorkflowInfo', configMacro, async (t, config) => 
   t.is(res.suggestedContinueAsNewReasons, undefined);
 });
 
-test.serial('Serialized WorkflowInfo does not expose unusable unsafe random source', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'Serialized WorkflowInfo does not expose unusable unsafe random source', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);

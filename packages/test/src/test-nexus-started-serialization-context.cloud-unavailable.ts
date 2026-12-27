@@ -1,3 +1,7 @@
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe17',
+};
 /**
  * Serialization context coverage for executions started, and Updates sent, by a Nexus operation
  * handler.
@@ -246,7 +250,7 @@ function marker(payload: Payload | null | undefined): string | undefined {
 // Tests
 
 for (const outcome of ['result', 'failure', 'continueAsNew', 'retry'] as const) {
-  test(`Workflow started by a Nexus handler uses the Nexus context - ${outcome}`, async (t) => {
+  test.history(maximalHistoryRecipe, `Workflow started by a Nexus handler uses the Nexus context - ${outcome}`, async (t) => {
     const { client, worker, nexusClient, context } = await setup(t, 'startWorkflow');
     const workflowId = `nexus-started-workflow-${randomUUID()}`;
     const input: NexusStartedInput = { id: workflowId, value: 'nexus-value', outcome };
@@ -293,7 +297,7 @@ for (const outcome of ['result', 'failure', 'continueAsNew', 'retry'] as const) 
   });
 }
 
-test('standalone Activity started by a Nexus handler uses the Nexus context', async (t) => {
+test.history(maximalHistoryRecipe, 'standalone Activity started by a Nexus handler uses the Nexus context', async (t) => {
   const { client, worker, nexusClient, context } = await setup(t, 'startActivity');
   const activityId = `nexus-started-activity-${randomUUID()}`;
 
@@ -331,7 +335,7 @@ test('standalone Activity started by a Nexus handler uses the Nexus context', as
   });
 });
 
-test('standalone Activity started by a Nexus handler fails with the Nexus context', async (t) => {
+test.history(maximalHistoryRecipe, 'standalone Activity started by a Nexus handler fails with the Nexus context', async (t) => {
   const { client, worker, nexusClient } = await setup(t, 'startActivity');
   const activityId = `nexus-started-activity-${randomUUID()}`;
 
@@ -355,7 +359,7 @@ test('standalone Activity started by a Nexus handler fails with the Nexus contex
   });
 });
 
-test('standalone Activity started by a Nexus handler completes asynchronously with the Nexus context', async (t) => {
+test.history(maximalHistoryRecipe, 'standalone Activity started by a Nexus handler completes asynchronously with the Nexus context', async (t) => {
   const { client, worker, nexusClient, context } = await setup(t, 'startActivity');
   const activityId = `nexus-started-activity-${randomUUID()}`;
 
@@ -464,7 +468,7 @@ for (const value of ['result', 'failure', 'rejection'] as const) {
   });
 }
 
-test('concurrent Updates on one Client each decode with their own context', async (t) => {
+test.history(maximalHistoryRecipe, 'concurrent Updates on one Client each decode with their own context', async (t) => {
   const { client, worker, nexusClient, taskQueue } = await setup(t, 'updateWorkflow');
   const nexusUpdateId = randomUUID();
   const directUpdateId = randomUUID();

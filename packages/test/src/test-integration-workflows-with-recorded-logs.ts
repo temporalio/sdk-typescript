@@ -1,3 +1,12 @@
+import type { ReplayFactoryReference } from './helpers-history-corpus';
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe23',
+};
+const replay: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeRecordedLogsReplay',
+};
 import type { ExecutionContext } from 'ava';
 import * as workflow from '@temporalio/workflow';
 import { ApplicationFailureCategory, HandlerUnfinishedPolicy } from '@temporalio/common';
@@ -8,7 +17,6 @@ import { helpers, makeTestFunction } from './helpers-integration';
 import { waitUntil } from './helpers';
 
 const recordedLogs: { [workflowId: string]: LogEntry[] } = {};
-const stableHistory = { module: 'packages/test/src/history-corpus/stable-factories.ts', export: 'makeStableReplay3' };
 const test = makeTestFunction({
   workflowsPath: __filename,
   recordedLogs,
@@ -66,11 +74,11 @@ export async function unfinishedHandlersWorkflow(waitAllHandlersFinished: boolea
 
 // These tests confirms that the unfinished-handler warning is issued, and respects the policy, and
 // can be avoided by waiting for the `allHandlersFinished` condition.
-test('unfinished update handler', async (t) => {
+test.history(replay, 'unfinished update handler', async (t) => {
   await new UnfinishedHandlersTest(t, 'update').testWaitAllHandlersFinishedAndUnfinishedHandlersWarning();
 });
 
-test('unfinished signal handler', async (t) => {
+test.history(replay, 'unfinished signal handler', async (t) => {
   await new UnfinishedHandlersTest(t, 'signal').testWaitAllHandlersFinishedAndUnfinishedHandlersWarning();
 });
 
@@ -251,11 +259,11 @@ export async function runUnfinishedHandlersWorkflowTerminationTypeWorkflow(
 // We issue the warning if the workflow exited due to workflow return and there were unfinished
 // handlers. Reason: the workflow author could/should have avoided this.
 
-test('unfinished update handler with workflow return', async (t) => {
+test.history(maximalHistoryRecipe, 'unfinished update handler with workflow return', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(t, 'update', 'return').testWarningIsIssued(true);
 });
 
-test('unfinished update handler with workflow return waiting for all handlers to finish', async (t) => {
+test.history(maximalHistoryRecipe, 'unfinished update handler with workflow return waiting for all handlers to finish', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(
     t,
     'update',
@@ -264,11 +272,11 @@ test('unfinished update handler with workflow return waiting for all handlers to
   ).testWarningIsIssued(false);
 });
 
-test('unfinished signal handler with workflow return', async (t) => {
+test.history(maximalHistoryRecipe, 'unfinished signal handler with workflow return', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(t, 'signal', 'return').testWarningIsIssued(true);
 });
 
-test('unfinished signal handler with workflow return waiting for all handlers to finish', async (t) => {
+test.history(maximalHistoryRecipe, 'unfinished signal handler with workflow return waiting for all handlers to finish', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(
     t,
     'signal',
@@ -281,15 +289,15 @@ test('unfinished signal handler with workflow return waiting for all handlers to
 // unfinished handlers. Reason: workflow cancellation causes handler cancellation, so a workflow
 // author is able to write a workflow that handles cancellation without leaving unfinished handlers.
 
-test('workflow cancellation does not cause unfinished update handler warnings because handler is cancelled', async (t) => {
+test.history(maximalHistoryRecipe, 'workflow cancellation does not cause unfinished update handler warnings because handler is cancelled', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(t, 'update', 'cancellation').testWarningIsIssued(false);
 });
 
-test('workflow cancellation does not cause unfinished signal handler warnings because handler is cancelled', async (t) => {
+test.history(maximalHistoryRecipe, 'workflow cancellation does not cause unfinished signal handler warnings because handler is cancelled', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(t, 'signal', 'cancellation').testWarningIsIssued(false);
 });
 
-test('workflow cancellation causes unfinished update handler warnings when handler is not cancelled', async (t) => {
+test.history(maximalHistoryRecipe, 'workflow cancellation causes unfinished update handler warnings when handler is not cancelled', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(
     t,
     'update',
@@ -297,7 +305,7 @@ test('workflow cancellation causes unfinished update handler warnings when handl
   ).testWarningIsIssued(true);
 });
 
-test('workflow cancellation causes unfinished signal handler warnings when handler is not cancelled', async (t) => {
+test.history(maximalHistoryRecipe, 'workflow cancellation causes unfinished signal handler warnings when handler is not cancelled', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(
     t,
     'signal',
@@ -310,11 +318,11 @@ test('workflow cancellation causes unfinished signal handler warnings when handl
 // and in this case the workflow is probably acting as some sort of task processor that must not
 // drop work.
 
-test('unfinished update handler with continue-as-new', async (t) => {
+test.history(replay, 'unfinished update handler with continue-as-new', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(t, 'update', 'continue-as-new').testWarningIsIssued(true);
 });
 
-test.history(stableHistory, 'unfinished update handler with continue-as-new waiting for all handlers to finish', async (t) => {
+test.history(replay, 'unfinished update handler with continue-as-new waiting for all handlers to finish', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(
     t,
     'update',
@@ -323,11 +331,11 @@ test.history(stableHistory, 'unfinished update handler with continue-as-new wait
   ).testWarningIsIssued(false);
 });
 
-test('unfinished signal handler with continue-as-new', async (t) => {
+test.history(replay, 'unfinished signal handler with continue-as-new', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(t, 'signal', 'continue-as-new').testWarningIsIssued(true);
 });
 
-test.history(stableHistory, 'unfinished signal handler with continue-as-new waiting for all handlers to finish', async (t) => {
+test.history(replay, 'unfinished signal handler with continue-as-new waiting for all handlers to finish', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(
     t,
     'signal',
@@ -340,11 +348,11 @@ test.history(stableHistory, 'unfinished signal handler with continue-as-new wait
 // handlers. Reason: the workflow author cannot guarantee to avoid workflow failure: e.g. it might
 // happen by an error thrown from executeActivity.
 
-test('unfinished update handler with workflow failure', async (t) => {
+test.history(maximalHistoryRecipe, 'unfinished update handler with workflow failure', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(t, 'update', 'failure').testWarningIsIssued(false);
 });
 
-test('unfinished signal handler with workflow failure', async (t) => {
+test.history(maximalHistoryRecipe, 'unfinished signal handler with workflow failure', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(t, 'signal', 'failure').testWarningIsIssued(false);
 });
 
@@ -478,7 +486,7 @@ export async function raiseErrorWorkflow(useBenign: boolean): Promise<void> {
     .throwApplicationFailureActivity(useBenign);
 }
 
-test('Application failure category controls log level', async (t) => {
+test.history(maximalHistoryRecipe, 'Application failure category controls log level', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker({
     activities: {

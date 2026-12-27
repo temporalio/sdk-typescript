@@ -1,3 +1,4 @@
+const additionalHistory = { module: 'packages/test/src/history-corpus/factories-more.ts', export: 'makeMetricsReplay' };
 import type { ExecutionContext } from 'ava';
 import type { ActivityInboundCallsInterceptor, ActivityOutboundCallsInterceptor } from '@temporalio/worker';
 import { Runtime } from '@temporalio/worker';
@@ -53,7 +54,7 @@ async function assertMetricReported(t: ExecutionContext<Context>, regexp: RegExp
 /**
  * Asserts custom metrics works properly at the bridge level.
  */
-test('Custom Metrics - Bridge supports works properly (no tags)', async (t) => {
+test.history(additionalHistory, 'Custom Metrics - Bridge supports works properly (no tags)', async (t) => {
   const meter = Runtime.instance().metricMeter;
 
   // Counter
@@ -98,7 +99,7 @@ test('Custom Metrics - Bridge supports works properly (no tags)', async (t) => {
 /**
  * Asserts custom metrics tags composition works properly
  */
-test('Custom Metrics - Tags composition works properly', async (t) => {
+test.history(additionalHistory, 'Custom Metrics - Tags composition works properly', async (t) => {
   const meter = Runtime.instance().metricMeter;
 
   // Counter
@@ -187,7 +188,7 @@ export async function metricWorksWorkflow(): Promise<void> {
   myFloatGaugeMetric.set(0.3);
 }
 
-test('Metric in Workflow works and are not replayed', async (t) => {
+test.history(additionalHistory, 'Metric in Workflow works and are not replayed', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker({
     // Avoid delay when transitioning to the second worker
@@ -267,7 +268,7 @@ export async function MetricTagsWorkflow(): Promise<void> {
     .set(2, { labelD: 'value-d' });
 }
 
-test('Metric tags in Workflow works', async (t) => {
+test.history(additionalHistory, 'Metric tags in Workflow works', async (t) => {
   const { createWorker, executeWorkflow, taskQueue } = helpers(t);
   const namespace = t.context.env.client.options.namespace;
   const tags = `labelA="value-a",labelB="value-b2",labelC="value-c",labelD="value-d",labelX="value-x",labelY="value-y",namespace="${namespace}",taskQueue="${taskQueue}",workflowType="MetricTagsWorkflow"`;
@@ -350,7 +351,7 @@ export async function metricsInterceptorWorkflow(): Promise<void> {
 }
 
 // Test for workflow metrics interceptor
-test('Workflow and Activity Context metrics interceptors add tags', async (t) => {
+test.history(additionalHistory, 'Workflow and Activity Context metrics interceptors add tags', async (t) => {
   const { createWorker, executeWorkflow, taskQueue } = helpers(t);
 
   const worker = await createWorker({

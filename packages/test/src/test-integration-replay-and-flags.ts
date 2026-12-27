@@ -1,3 +1,8 @@
+import type { ReplayFactoryReference } from './helpers-history-corpus';
+const replay: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeFlagsReplay',
+};
 import asyncRetry from 'async-retry';
 import { tsToMs } from '@temporalio/common/time';
 import { TestWorkflowEnvironment } from '@temporalio/testing';
@@ -18,14 +23,14 @@ const test = makeTestFunction({
   workflowInterceptorModules: [__filename],
 });
 
-test('Condition 0 patch sets a timer', async (t) => {
+test.history(replay, 'Condition 0 patch sets a timer', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
   const worker = await createWorker();
   t.false(await worker.runUntil(executeWorkflow(conditionTimeout0)));
 });
 
 // Validate that issue #1423 is fixed in 1.10.3+
-test('issue-1423 - 1.10.3+', async (t) => {
+test.history(replay, 'issue-1423 - 1.10.3+', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
   const worker = await createWorker({});
   const conditionResult = await worker.runUntil(async () => {
@@ -35,7 +40,7 @@ test('issue-1423 - 1.10.3+', async (t) => {
 });
 
 // Validate that issue #1423 behavior is maintained in 1.10.2 in replay mode
-test('issue-1423 - legacy', async (t) => {
+test.history(replay, 'issue-1423 - legacy', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
   const worker = await createWorker();
   const conditionResult = await worker.runUntil(async () => {
@@ -44,7 +49,7 @@ test('issue-1423 - legacy', async (t) => {
   t.is('threw', conditionResult);
 });
 
-test("Lang's SDK flags replay correctly", async (t) => {
+test.history(replay, "Lang's SDK flags replay correctly", async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker({
     activities: {

@@ -1,3 +1,12 @@
+import type { ReplayFactoryReference } from './helpers-history-corpus';
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe20',
+};
+const replay: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeUpdatesReplay',
+};
 import { randomUUID } from 'crypto';
 import { status as grpcStatus } from '@grpc/grpc-js';
 import {
@@ -30,7 +39,6 @@ const UPDATE_ADMITTED_WAIT_MS = 60_000;
 
 const recordedLogs: { [workflowId: string]: LogEntry[] } = {};
 
-const stableHistory = { module: 'packages/test/src/history-corpus/stable-factories.ts', export: 'makeStableReplay4' };
 const test = makeTestFunction({
   workflowsPath: __filename,
   workflowEnvironmentOpts: {
@@ -67,7 +75,7 @@ export async function workflowWithUpdates(): Promise<string[]> {
   return state;
 }
 
-test.history(stableHistory, 'updateWithStart happy path', async (t) => {
+test.history(replay, 'updateWithStart happy path', async (t) => {
   const { createWorker, taskQueue } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -111,7 +119,7 @@ export async function workflowWithArgAndUpdateArg(wfArg: string): Promise<void> 
   await wf.condition(() => false);
 }
 
-test('updateWithStart can send workflow arg and update arg', async (t) => {
+test.history(replay, 'updateWithStart can send workflow arg and update arg', async (t) => {
   const { createWorker, taskQueue } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -130,7 +138,7 @@ test('updateWithStart can send workflow arg and update arg', async (t) => {
   });
 });
 
-test('updateWithStart handles can be obtained concurrently', async (t) => {
+test.history(maximalHistoryRecipe, 'updateWithStart handles can be obtained concurrently', async (t) => {
   const { createWorker, taskQueue } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -154,7 +162,7 @@ test('updateWithStart handles can be obtained concurrently', async (t) => {
   });
 });
 
-test('updateWithStart failure: invalid argument', async (t) => {
+test.history(maximalHistoryRecipe, 'updateWithStart failure: invalid argument', async (t) => {
   const startOp = new WithStartWorkflowOperation(workflowWithUpdates, {
     workflowId: randomUUID().repeat(77),
     taskQueue: 'does-not-exist',
@@ -209,7 +217,7 @@ test('executeUpdateWithStart: no unhandledRejection when caller ignores workflow
   }
 });
 
-test('updateWithStart failure: workflow already exists', async (t) => {
+test.history(maximalHistoryRecipe, 'updateWithStart failure: workflow already exists', async (t) => {
   const { createWorker, taskQueue } = helpers(t);
   const workflowId = randomUUID();
   const worker = await createWorker();
@@ -306,7 +314,7 @@ test('updateWithStart failure: update fails early due to limit on number of upda
   });
 });
 
-test.history(stableHistory, 'Update can be executed via executeUpdate()', async (t) => {
+test.history(replay, 'Update can be executed via executeUpdate()', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -323,7 +331,7 @@ test.history(stableHistory, 'Update can be executed via executeUpdate()', async 
   });
 });
 
-test('Update can be executed via startUpdate() and handle.result()', async (t) => {
+test.history(maximalHistoryRecipe, 'Update can be executed via startUpdate() and handle.result()', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -347,7 +355,7 @@ test('Update can be executed via startUpdate() and handle.result()', async (t) =
   });
 });
 
-test('Update handle can be created from identifiers and used to obtain result', async (t) => {
+test.history(maximalHistoryRecipe, 'Update handle can be created from identifiers and used to obtain result', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -404,7 +412,7 @@ export async function workflowWithMultiTaskUpdate(): Promise<void> {
   await wf.condition(() => false);
 }
 
-test.history(stableHistory, 'Update handler can execute activity', async (t) => {
+test.history(replay, 'Update handler can execute activity', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker({ activities });
   await worker.runUntil(async () => {
@@ -429,7 +437,7 @@ export async function workflowWithUpdateValidator(): Promise<void> {
   await wf.condition(() => false);
 }
 
-test.history(stableHistory, 'Update validator can reject when using executeUpdate()', async (t) => {
+test.history(replay, 'Update validator can reject when using executeUpdate()', async (t) => {
   const { createWorker, startWorkflow, assertWorkflowUpdateFailed } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -444,7 +452,7 @@ test.history(stableHistory, 'Update validator can reject when using executeUpdat
   });
 });
 
-test('Update validator can reject when using handle.result() but handle can be obtained without error', async (t) => {
+test.history(maximalHistoryRecipe, 'Update validator can reject when using handle.result() but handle can be obtained without error', async (t) => {
   const { createWorker, startWorkflow, assertWorkflowUpdateFailed } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -488,7 +496,7 @@ export async function workflowCountingConditionEvaluations(): Promise<void> {
   });
 }
 
-test('Rejected update does not evaluate conditions', async (t) => {
+test.history(maximalHistoryRecipe, 'Rejected update does not evaluate conditions', async (t) => {
   const { createWorker, startWorkflow, assertWorkflowUpdateFailed } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -525,7 +533,7 @@ export async function handlerRaisesException(): Promise<void> {
   await wf.condition(() => false);
 }
 
-test.history(stableHistory, 'Update: ApplicationFailure in handler rejects the update', async (t) => {
+test.history(replay, 'Update: ApplicationFailure in handler rejects the update', async (t) => {
   const { createWorker, startWorkflow, assertWorkflowUpdateFailed } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -555,7 +563,7 @@ test('Update is rejected if there is no handler', async (t) => {
   });
 });
 
-test('Update sent after workflow completed', async (t) => {
+test.history(maximalHistoryRecipe, 'Update sent after workflow completed', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -571,7 +579,7 @@ test('Update sent after workflow completed', async (t) => {
   });
 });
 
-test('Update id can be assigned and is present on returned handle', async (t) => {
+test.history(maximalHistoryRecipe, 'Update id can be assigned and is present on returned handle', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -597,7 +605,7 @@ export async function workflowWithMutatingValidator(): Promise<void> {
   await wf.condition(() => false);
 }
 
-test('Update handler does not see mutations to arguments made by validator', async (t) => {
+test.history(maximalHistoryRecipe, 'Update handler does not see mutations to arguments made by validator', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -633,7 +641,7 @@ export async function setUpdateHandlerAndExit(): Promise<string> {
   return state;
 }
 
-test('Update is always delivered', async (t) => {
+test.history(maximalHistoryRecipe, 'Update is always delivered', async (t) => {
   const { createWorker, startWorkflow, updateHasBeenAdmitted } = helpers(t);
   const wfHandle = await startWorkflow(setUpdateHandlerAndExit, { startDelay: '10000 days' });
 
@@ -651,7 +659,7 @@ test('Update is always delivered', async (t) => {
   });
 });
 
-test('Two Updates in first WFT', async (t) => {
+test.history(maximalHistoryRecipe, 'Two Updates in first WFT', async (t) => {
   const { createWorker, startWorkflow, updateHasBeenAdmitted } = helpers(t);
   const wfHandle = await startWorkflow(workflowWithUpdates, { startDelay: '10000 days' });
 
@@ -698,7 +706,7 @@ export async function updateReplayTestWorkflow(): Promise<boolean> {
   return handlerWasExecutedEarly;
 }
 
-test('Update handler is called at same point during first execution and replay', async (t) => {
+test.history(maximalHistoryRecipe, 'Update handler is called at same point during first execution and replay', async (t) => {
   const { createWorker, startWorkflow, updateHasBeenAdmitted } = helpers(t);
 
   // Start a Workflow and an Update of that Workflow.
@@ -754,7 +762,7 @@ export async function counterWorkflow(initialValue: number): Promise<void> {
 // @@@SNIPEND
 
 /* Example from WorkflowHandle docstring */
-test('Update/Signal/Query example in WorkflowHandle docstrings works', async (t) => {
+test.history(maximalHistoryRecipe, 'Update/Signal/Query example in WorkflowHandle docstrings works', async (t) => {
   const { createWorker, startWorkflow, assertWorkflowFailedError } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -775,7 +783,7 @@ test('Update/Signal/Query example in WorkflowHandle docstrings works', async (t)
   });
 });
 
-test('startUpdate does not return handle before update has reached requested stage', async (t) => {
+test.history(maximalHistoryRecipe, 'startUpdate does not return handle before update has reached requested stage', async (t) => {
   const { startWorkflow } = helpers(t);
   const wfHandle = await startWorkflow(workflowWithUpdates);
   const updatePromise = wfHandle
@@ -794,7 +802,7 @@ test('startUpdate does not return handle before update has reached requested sta
   );
 });
 
-test('Interruption of update by server long-poll timeout is invisible to client', async (t) => {
+test.history(maximalHistoryRecipe, 'Interruption of update by server long-poll timeout is invisible to client', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -861,7 +869,7 @@ export async function workflowWithCurrentUpdateInfo(): Promise<string[]> {
   return await Promise.all(state);
 }
 
-test('currentUpdateInfo returns the update id', async (t) => {
+test.history(maximalHistoryRecipe, 'currentUpdateInfo returns the update id', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -899,7 +907,7 @@ test('startUpdate throws WorkflowUpdateRPCTimeoutOrCancelledError with no worker
   });
 });
 
-test('update result poll throws WorkflowUpdateRPCTimeoutOrCancelledError', async (t) => {
+test.history(maximalHistoryRecipe, 'update result poll throws WorkflowUpdateRPCTimeoutOrCancelledError', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -928,7 +936,7 @@ export async function workflowThatWillBeCancelled(): Promise<void> {
   await wf.condition(() => false);
 }
 
-test('update caller gets update failed error on workflow cancellation', async (t) => {
+test.history(maximalHistoryRecipe, 'update caller gets update failed error on workflow cancellation', async (t) => {
   const { createWorker, startWorkflow, assertWorkflowUpdateFailed } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -944,7 +952,7 @@ test('update caller gets update failed error on workflow cancellation', async (t
 export { signalUpdateOrderingWorkflow };
 
 // Validate that issue #1474 is fixed in 1.11.0+
-test("Pending promises can't unblock between signals and updates", async (t) => {
+test.history(maximalHistoryRecipe, "Pending promises can't unblock between signals and updates", async (t) => {
   const { createWorker, startWorkflow, updateHasBeenAdmitted } = helpers(t);
 
   const handle = await startWorkflow(signalUpdateOrderingWorkflow);
@@ -1049,7 +1057,7 @@ export async function canCompleteUpdateAfterWorkflowReturns(fail: boolean = fals
   if (fail) throw wf.ApplicationFailure.nonRetryable('Intentional failure');
 }
 
-test('Can complete update after workflow returns', async (t) => {
+test.history(maximalHistoryRecipe, 'Can complete update after workflow returns', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
 
   const worker = await createWorker();
@@ -1062,7 +1070,7 @@ test('Can complete update after workflow returns', async (t) => {
   });
 });
 
-test('Can complete update after Workflow fails', async (t) => {
+test.history(maximalHistoryRecipe, 'Can complete update after Workflow fails', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
 
   const worker = await createWorker();
@@ -1145,7 +1153,7 @@ export async function workflowWithLogInUpdate(): Promise<void> {
   await wf.condition(() => false);
 }
 
-test('Workflow Worker logs update info when logging within update handler', async (t) => {
+test.history(maximalHistoryRecipe, 'Workflow Worker logs update info when logging within update handler', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {

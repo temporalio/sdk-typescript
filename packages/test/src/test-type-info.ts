@@ -1,3 +1,7 @@
+const additionalHistory = {
+  module: 'packages/test/src/history-corpus/factories-more.ts',
+  export: 'makeTypeInfoReplay',
+};
 import { randomUUID } from 'crypto';
 import type { ExecutionContext } from 'ava';
 import { firstValueFrom, ReplaySubject } from 'rxjs';
@@ -72,7 +76,7 @@ function makeClient(env: TestWorkflowEnvironment): Client {
 
 // Workflow executions
 
-test('Workflow execute round-trips input and result using definition TypeInfo', async (t) => {
+test.history(additionalHistory, 'Workflow execute round-trips input and result using definition TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -88,7 +92,7 @@ test('Workflow execute round-trips input and result using definition TypeInfo', 
   });
 });
 
-test('Workflow start and result round-trip input and result using definition TypeInfo', async (t) => {
+test.history(additionalHistory, 'Workflow start and result round-trip input and result using definition TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -104,7 +108,7 @@ test('Workflow start and result round-trip input and result using definition Typ
   });
 });
 
-test('Workflow execute uses string call-site input and output TypeInfo', async (t) => {
+test.history(additionalHistory, 'Workflow execute uses string call-site input and output TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -121,7 +125,7 @@ test('Workflow execute uses string call-site input and output TypeInfo', async (
   });
 });
 
-test('Workflow start and result use string call-site input and output TypeInfo', async (t) => {
+test.history(additionalHistory, 'Workflow start and result use string call-site input and output TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -138,7 +142,7 @@ test('Workflow start and result use string call-site input and output TypeInfo',
   });
 });
 
-test('Detached Workflow handles decode results using explicit and definition TypeInfo', async (t) => {
+test.history(additionalHistory, 'Detached Workflow handles decode results using explicit and definition TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -161,7 +165,7 @@ test('Detached Workflow handles decode results using explicit and definition Typ
   });
 });
 
-test('Workflow execute rejects call-site TypeInfo for a Workflow definition at runtime', async (t) => {
+test.history(additionalHistory, 'Workflow execute rejects call-site TypeInfo for a Workflow definition at runtime', async (t) => {
   const client = makeClient(t.context.env);
 
   await t.throwsAsync(
@@ -180,7 +184,7 @@ test('Workflow execute rejects call-site TypeInfo for a Workflow definition at r
 
 // Activities
 
-test('Activity round-trips rich input and result using proxy and definition TypeInfo', async (t) => {
+test.history(additionalHistory, 'Activity round-trips rich input and result using proxy and definition TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker({ activities: { convertOrder } });
@@ -195,7 +199,7 @@ test('Activity round-trips rich input and result using proxy and definition Type
   });
 });
 
-test('Local Activity round-trips rich input and result using proxy and definition TypeInfo', async (t) => {
+test.history(additionalHistory, 'Local Activity round-trips rich input and result using proxy and definition TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker({ activities: { convertOrder } });
@@ -210,7 +214,7 @@ test('Local Activity round-trips rich input and result using proxy and definitio
   });
 });
 
-test('Activity uses TypeInfo supplied by an outbound interceptor', async (t) => {
+test.history(additionalHistory, 'Activity uses TypeInfo supplied by an outbound interceptor', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker({ activities: { convertOrder } });
@@ -225,7 +229,7 @@ test('Activity uses TypeInfo supplied by an outbound interceptor', async (t) => 
   });
 });
 
-test('Local Activity uses TypeInfo supplied by an outbound interceptor', async (t) => {
+test.history(additionalHistory, 'Local Activity uses TypeInfo supplied by an outbound interceptor', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker({ activities: { convertOrder } });
@@ -240,7 +244,7 @@ test('Local Activity uses TypeInfo supplied by an outbound interceptor', async (
   });
 });
 
-test('Async Activity completion by task token preserves a rich result', async (t) => {
+test.history(additionalHistory, 'Async Activity completion by task token preserves a rich result', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const activityStarted = new ReplaySubject<Info>(1);
@@ -262,7 +266,7 @@ test('Async Activity completion by task token preserves a rich result', async (t
 
 // Workflow transitions
 
-test('Continue-as-new reuses definition TypeInfo for the same Workflow', async (t) => {
+test.history(additionalHistory, 'Continue-as-new reuses definition TypeInfo for the same Workflow', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -278,7 +282,7 @@ test('Continue-as-new reuses definition TypeInfo for the same Workflow', async (
   });
 });
 
-test('Continue-as-new uses explicit input TypeInfo for a different Workflow', async (t) => {
+test.history(additionalHistory, 'Continue-as-new uses explicit input TypeInfo for a different Workflow', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -294,7 +298,7 @@ test('Continue-as-new uses explicit input TypeInfo for a different Workflow', as
   });
 });
 
-test('Continue-as-new uses input TypeInfo modified by an interceptor', async (t) => {
+test.history(additionalHistory, 'Continue-as-new uses input TypeInfo modified by an interceptor', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -310,7 +314,7 @@ test('Continue-as-new uses input TypeInfo modified by an interceptor', async (t)
   });
 });
 
-test('Child Workflow round-trips input and result using definition TypeInfo', async (t) => {
+test.history(additionalHistory, 'Child Workflow round-trips input and result using definition TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -326,7 +330,7 @@ test('Child Workflow round-trips input and result using definition TypeInfo', as
   });
 });
 
-test('Child Workflow uses string call-site input and output TypeInfo', async (t) => {
+test.history(additionalHistory, 'Child Workflow uses string call-site input and output TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -342,7 +346,7 @@ test('Child Workflow uses string call-site input and output TypeInfo', async (t)
   });
 });
 
-test('Child Workflow rejects call-site TypeInfo for a Workflow definition at runtime', async (t) => {
+test.history(additionalHistory, 'Child Workflow rejects call-site TypeInfo for a Workflow definition at runtime', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -363,7 +367,7 @@ test('Child Workflow rejects call-site TypeInfo for a Workflow definition at run
 
 // Workflows started with messages
 
-test('Signal-with-Start carries Workflow input and output TypeInfo from the definition', async (t) => {
+test.history(additionalHistory, 'Signal-with-Start carries Workflow input and output TypeInfo from the definition', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -381,7 +385,7 @@ test('Signal-with-Start carries Workflow input and output TypeInfo from the defi
   });
 });
 
-test('Update-with-Start carries Workflow input and output TypeInfo from the definition', async (t) => {
+test.history(additionalHistory, 'Update-with-Start carries Workflow input and output TypeInfo from the definition', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -403,7 +407,7 @@ test('Update-with-Start carries Workflow input and output TypeInfo from the defi
 
 // Queries
 
-test('Client Workflow handle converts Query input and result using definition TypeInfo', async (t) => {
+test.history(additionalHistory, 'Client Workflow handle converts Query input and result using definition TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -419,7 +423,7 @@ test('Client Workflow handle converts Query input and result using definition Ty
   });
 });
 
-test('Client Workflow handle converts string Query input and result using call-site TypeInfo', async (t) => {
+test.history(additionalHistory, 'Client Workflow handle converts string Query input and result using call-site TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -441,7 +445,7 @@ test('Client Workflow handle converts string Query input and result using call-s
   });
 });
 
-test('Client Query interceptor can provide TypeInfo for a string Query', async (t) => {
+test.history(additionalHistory, 'Client Query interceptor can provide TypeInfo for a string Query', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = new Client({
     connection: t.context.env.client.connection,
@@ -474,7 +478,7 @@ test('Client Query interceptor can provide TypeInfo for a string Query', async (
   });
 });
 
-test('Workflow Query interceptor uses output TypeInfo from the retargeted handler', async (t) => {
+test.history(additionalHistory, 'Workflow Query interceptor uses output TypeInfo from the retargeted handler', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -498,7 +502,7 @@ test('Workflow Query interceptor uses output TypeInfo from the retargeted handle
 
 // Updates
 
-test('Update definition converts input and result', async (t) => {
+test.history(additionalHistory, 'Update definition converts input and result', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -517,7 +521,7 @@ test('Update definition converts input and result', async (t) => {
   });
 });
 
-test('String Update uses call-site TypeInfo for start and execute', async (t) => {
+test.history(additionalHistory, 'String Update uses call-site TypeInfo for start and execute', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -550,7 +554,7 @@ test('String Update uses call-site TypeInfo for start and execute', async (t) =>
   });
 });
 
-test('Update-with-Start uses definition and string TypeInfo', async (t) => {
+test.history(additionalHistory, 'Update-with-Start uses definition and string TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -586,7 +590,7 @@ test('Update-with-Start uses definition and string TypeInfo', async (t) => {
   });
 });
 
-test('Detached Update handle decodes with call-site output TypeInfo', async (t) => {
+test.history(additionalHistory, 'Detached Update handle decodes with call-site output TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -610,7 +614,7 @@ test('Detached Update handle decodes with call-site output TypeInfo', async (t) 
   });
 });
 
-test('Update handle uses TypeInfo resolved by an interceptor', async (t) => {
+test.history(additionalHistory, 'Update handle uses TypeInfo resolved by an interceptor', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const interceptor: WorkflowClientInterceptor = {
     async startUpdate(input, next) {
@@ -634,7 +638,7 @@ test('Update handle uses TypeInfo resolved by an interceptor', async (t) => {
   });
 });
 
-test('Update definition rejects call-site TypeInfo at runtime', async (t) => {
+test.history(additionalHistory, 'Update definition rejects call-site TypeInfo at runtime', async (t) => {
   const client = makeClient(t.context.env);
   const options = {
     args: [new Order('order-1', 12345n)],
@@ -650,7 +654,7 @@ test('Update definition rejects call-site TypeInfo at runtime', async (t) => {
 
 // Signals
 
-test('Client Workflow handle converts Signal input using definition TypeInfo', async (t) => {
+test.history(additionalHistory, 'Client Workflow handle converts Signal input using definition TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -665,7 +669,7 @@ test('Client Workflow handle converts Signal input using definition TypeInfo', a
   });
 });
 
-test('Client Workflow handle converts a string Signal using call-site TypeInfo', async (t) => {
+test.history(additionalHistory, 'Client Workflow handle converts a string Signal using call-site TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -683,7 +687,7 @@ test('Client Workflow handle converts a string Signal using call-site TypeInfo',
   });
 });
 
-test('Signal-with-Start converts Signal input using definition TypeInfo', async (t) => {
+test.history(additionalHistory, 'Signal-with-Start converts Signal input using definition TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -699,7 +703,7 @@ test('Signal-with-Start converts Signal input using definition TypeInfo', async 
   });
 });
 
-test('Signal-with-Start converts a string Signal using call-site TypeInfo', async (t) => {
+test.history(additionalHistory, 'Signal-with-Start converts a string Signal using call-site TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -716,7 +720,7 @@ test('Signal-with-Start converts a string Signal using call-site TypeInfo', asyn
   });
 });
 
-test('Signal-with-Start rejects call-site TypeInfo for a Signal definition at runtime', async (t) => {
+test.history(additionalHistory, 'Signal-with-Start rejects call-site TypeInfo for a Signal definition at runtime', async (t) => {
   const client = makeClient(t.context.env);
   const options = {
     workflowId: `wf-${randomUUID()}`,
@@ -732,7 +736,7 @@ test('Signal-with-Start rejects call-site TypeInfo for a Signal definition at ru
   });
 });
 
-test('External Workflow handle converts Signal input using definition TypeInfo', async (t) => {
+test.history(additionalHistory, 'External Workflow handle converts Signal input using definition TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -749,7 +753,7 @@ test('External Workflow handle converts Signal input using definition TypeInfo',
   });
 });
 
-test('External Workflow handle converts a string Signal using call-site TypeInfo', async (t) => {
+test.history(additionalHistory, 'External Workflow handle converts a string Signal using call-site TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -766,7 +770,7 @@ test('External Workflow handle converts a string Signal using call-site TypeInfo
   });
 });
 
-test('Child Workflow handle converts Signal input using definition TypeInfo', async (t) => {
+test.history(additionalHistory, 'Child Workflow handle converts Signal input using definition TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -782,7 +786,7 @@ test('Child Workflow handle converts Signal input using definition TypeInfo', as
   });
 });
 
-test('Child Workflow handle converts a string Signal using call-site TypeInfo', async (t) => {
+test.history(additionalHistory, 'Child Workflow handle converts a string Signal using call-site TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();

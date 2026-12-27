@@ -1,3 +1,7 @@
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe13',
+};
 /**
  * Verifies that signals sent from a Temporal Nexus Operation handler carry the operation's request
  * ID, so that the server dedupes them when a Nexus task is redelivered, and that only one such
@@ -74,7 +78,7 @@ function doubleSignalServiceHandler(taskQueue: string) {
   return nexus.serviceHandler(doubleSignalService, handlers);
 }
 
-test('a second signal in one Nexus operation invocation is rejected', async (t) => {
+test.history(maximalHistoryRecipe, 'a second signal in one Nexus operation invocation is rejected', async (t) => {
   const { createWorker, startWorkflow, registerNexusEndpoint, taskQueue } = helpers(t);
   const { client } = t.context.env;
   const { endpointName } = await registerNexusEndpoint();
@@ -146,7 +150,7 @@ function retrySignalServiceHandler(taskQueue: string, requestIds: string[]) {
   return nexus.serviceHandler(retrySignalService, handlers);
 }
 
-test('a signal from a Nexus operation is deduped across handler retries', async (t) => {
+test.history(maximalHistoryRecipe, 'a signal from a Nexus operation is deduped across handler retries', async (t) => {
   const { createWorker, startWorkflow, registerNexusEndpoint, taskQueue } = helpers(t);
   const { client } = t.context.env;
   const { endpointName } = await registerNexusEndpoint();

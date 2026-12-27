@@ -1,3 +1,7 @@
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe11',
+};
 import { randomUUID } from 'crypto';
 import type { ExecutionContext } from 'ava';
 import type { ScheduleOptionsAction, WorkflowExecutionDescription } from '@temporalio/client';
@@ -132,7 +136,7 @@ if (test?.serial?.before) {
   });
 }
 
-test('does not allow non-integer values for integer search attributes', async (t) => {
+test.history(maximalHistoryRecipe, 'does not allow non-integer values for integer search attributes', async (t) => {
   try {
     const { taskQueue } = helpers(t);
     const client = t.context.env.client;
@@ -231,7 +235,7 @@ const inputTestCases: TestInputSearchAttributes[] = [
   },
 ];
 
-test('creating schedules with various input search attributes', async (t) => {
+test.history(maximalHistoryRecipe, 'creating schedules with various input search attributes', async (t) => {
   await Promise.all(
     inputTestCases.map(async ({ input, expected, name }) => {
       const { taskQueue } = helpers(t);
@@ -275,7 +279,7 @@ export async function changeSearchAttributes(): Promise<void> {
   await condition(() => isComplete);
 }
 
-test('upsert works with various search attribute mutations', async (t) => {
+test.history(maximalHistoryRecipe, 'upsert works with various search attribute mutations', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker({ namespace: t.context.env.namespace });
   await worker.runUntil(async () => {

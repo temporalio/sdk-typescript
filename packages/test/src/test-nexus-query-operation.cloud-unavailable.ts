@@ -1,3 +1,7 @@
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe12',
+};
 /**
  * Integration tests for Query-backed Nexus operations
  * ({@link temporalnexus.TemporalNexusClient.getWorkflowHandle} + `handle.query`).
@@ -109,7 +113,7 @@ function assertQueryResponseLink(
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Tests
 
-test('query Nexus operation returns the queried result', async (t) => {
+test.history(maximalHistoryRecipe, 'query Nexus operation returns the queried result', async (t) => {
   const { createWorker, executeWorkflow, registerNexusEndpoint } = helpers(t);
   const { client } = t.context.env;
   const { endpointName } = await registerNexusEndpoint();
@@ -133,7 +137,7 @@ test('query Nexus operation returns the queried result', async (t) => {
   });
 });
 
-test("query Nexus operation attaches the response link to the caller's NexusOperationCompleted event", async (t) => {
+test.history(maximalHistoryRecipe, "query Nexus operation attaches the response link to the caller's NexusOperationCompleted event", async (t) => {
   // End-to-end response link check: the server attaches a link to QueryWorkflowResponse, the client
   // hands it to the Nexus operation context, and the SDK puts it on the caller's
   // NexusOperationCompleted event.

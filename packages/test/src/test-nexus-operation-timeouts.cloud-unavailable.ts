@@ -1,3 +1,7 @@
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe15',
+};
 import * as nexus from 'nexus-rpc';
 import { NexusOperationFailure, TimeoutFailure, TimeoutType } from '@temporalio/common';
 import { WorkflowFailedError } from '@temporalio/client';
@@ -31,7 +35,7 @@ export async function scheduleToStartTimeoutCallerWorkflow(endpoint: string): Pr
   });
 }
 
-test('scheduleToStartTimeout fires when Nexus operation never starts', async (t) => {
+test.history(maximalHistoryRecipe, 'scheduleToStartTimeout fires when Nexus operation never starts', async (t) => {
   const { createWorker, executeWorkflow, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
 
@@ -83,7 +87,7 @@ export async function startToCloseTimeoutCallerWorkflow(endpoint: string): Promi
   return await handle.result();
 }
 
-test('startToCloseTimeout fires when async Nexus operation never completes', async (t) => {
+test.history(maximalHistoryRecipe, 'startToCloseTimeout fires when async Nexus operation never completes', async (t) => {
   const { createWorker, executeWorkflow, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
 

@@ -1,3 +1,8 @@
+import { defaultHistoryReplay, type ReplayFactoryReference } from './helpers-history-corpus';
+const protobufReplay: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeProtobufReplay',
+};
 import { randomUUID } from 'crypto';
 import type { ExecutionContext } from 'ava';
 import test from 'ava';
@@ -30,7 +35,7 @@ function compareCompletion(
 
 const integrationTest = makeTestFunction({ workflowsPath: require.resolve('./workflows') });
 
-integrationTest('Client and Worker work with provided dataConverter', async (t) => {
+integrationTest.history(protobufReplay, 'Client and Worker work with provided dataConverter', async (t) => {
   const { createWorker, taskQueue } = helpers(t);
   const dataConverter = { payloadConverterPath: require.resolve('./payload-converters/proto-payload-converter') };
   const workflowBundle = await createTestWorkflowBundle({
@@ -54,7 +59,7 @@ integrationTest('Client and Worker work with provided dataConverter', async (t) 
   });
 });
 
-integrationTest('fromPayload throws on Client when receiving result from client.execute()', async (t) => {
+integrationTest.history(defaultHistoryReplay, 'fromPayload throws on Client when receiving result from client.execute()', async (t) => {
   const { createWorker, taskQueue } = helpers(t);
   const worker = await createWorker();
 

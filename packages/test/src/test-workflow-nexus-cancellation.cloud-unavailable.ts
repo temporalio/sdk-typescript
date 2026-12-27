@@ -1,3 +1,7 @@
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe18',
+};
 import assert from 'assert';
 import { randomUUID } from 'crypto';
 import type { ExecutionContext } from 'ava';
@@ -148,7 +152,7 @@ async function testWorkflowNexusCancellation(
   return { targetHandle, callerHistory };
 }
 
-test('Workflow calling Nexus operation with cancellation type WAIT_CANCELLATION_COMPLETED properly cancels', async (t) => {
+test.history(maximalHistoryRecipe, 'Workflow calling Nexus operation with cancellation type WAIT_CANCELLATION_COMPLETED properly cancels', async (t) => {
   const { targetHandle, callerHistory } = await testWorkflowNexusCancellation(t, {
     cancellationType: 'WAIT_CANCELLATION_COMPLETED',
     operationName: 'startWorkflow',
@@ -164,7 +168,7 @@ test('Workflow calling Nexus operation with cancellation type WAIT_CANCELLATION_
   t.is((await targetHandle.fetchHistory()).events?.filter((e) => e.timerFiredEventAttributes).length, 1);
 });
 
-test("Workflow calling Nexus operation with cancellation type WAIT_CANCELLATION_REQUESTED doesn't wait for completion", async (t) => {
+test.history(maximalHistoryRecipe, "Workflow calling Nexus operation with cancellation type WAIT_CANCELLATION_REQUESTED doesn't wait for completion", async (t) => {
   const { targetHandle, callerHistory } = await testWorkflowNexusCancellation(t, {
     cancellationType: 'WAIT_CANCELLATION_REQUESTED',
     operationName: 'startWorkflow',
@@ -181,7 +185,7 @@ test("Workflow calling Nexus operation with cancellation type WAIT_CANCELLATION_
   t.true(targetDesc.raw.workflowExtendedInfo?.cancelRequested);
 });
 
-test('Workflow calling Nexus operation with cancellation type WAIT_CANCELLATION_REQUESTED properly fails', async (t) => {
+test.history(maximalHistoryRecipe, 'Workflow calling Nexus operation with cancellation type WAIT_CANCELLATION_REQUESTED properly fails', async (t) => {
   const err = await t.throwsAsync(() =>
     testWorkflowNexusCancellation(t, {
       cancellationType: 'WAIT_CANCELLATION_REQUESTED',
@@ -198,7 +202,7 @@ test('Workflow calling Nexus operation with cancellation type WAIT_CANCELLATION_
   t.regex(innerHandler.message, /Intentional failure/);
 });
 
-test('Workflow calling Nexus operation with cancellation type TRY_CANCEL properly cancels', async (t) => {
+test.history(maximalHistoryRecipe, 'Workflow calling Nexus operation with cancellation type TRY_CANCEL properly cancels', async (t) => {
   const { targetHandle, callerHistory } = await testWorkflowNexusCancellation(t, {
     cancellationType: 'TRY_CANCEL',
     operationName: 'startWorkflowFailCancel',
@@ -214,7 +218,7 @@ test('Workflow calling Nexus operation with cancellation type TRY_CANCEL properl
   t.false((await targetHandle.describe()).raw.workflowExtendedInfo?.cancelRequested);
 });
 
-test('Workflow calling Nexus operation with cancellation type ABANDON properly cancels', async (t) => {
+test.history(maximalHistoryRecipe, 'Workflow calling Nexus operation with cancellation type ABANDON properly cancels', async (t) => {
   const { targetHandle, callerHistory } = await testWorkflowNexusCancellation(t, {
     cancellationType: 'ABANDON',
     operationName: 'startWorkflow', // Shouldn't reach this point

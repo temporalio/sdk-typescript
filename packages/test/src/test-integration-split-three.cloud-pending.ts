@@ -1,3 +1,9 @@
+const maximalHistoryRecipe = {
+  profiles: {
+    plain: { module: 'packages/test/src/history-corpus/factories.ts', export: 'makeSplitThreePlainReplay' },
+    byteSkewer: { module: 'packages/test/src/history-corpus/factories.ts', export: 'makeSplitThreeByteSkewerReplay' },
+  },
+};
 import path from 'node:path';
 import v8 from 'node:v8';
 import { readFileSync } from 'node:fs';
@@ -15,7 +21,7 @@ import * as workflows from './workflows';
 const test = makeTestFn(() => bundleWorkflowCode({ workflowsPath: require.resolve('./workflows') }));
 test.macro(configMacro);
 
-test('cancel-http-request', configMacro, async (t, config) => {
+test.history(maximalHistoryRecipe, 'cancel-http-request', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { executeWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t, { activities });
@@ -32,7 +38,7 @@ test('cancel-http-request', configMacro, async (t, config) => {
 
 if ('promiseHooks' in v8 && !isBun) {
   // Skip in old node versions
-  test('Stack trace query returns stack that makes sense', configMacro, async (t, config) => {
+  test.history(maximalHistoryRecipe, 'Stack trace query returns stack that makes sense', configMacro, async (t, config) => {
     const { env, createWorkerWithDefaults } = config;
     const { executeWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
     const worker = await createWorkerWithDefaults(t, { activities });
@@ -74,7 +80,7 @@ if ('promiseHooks' in v8 && !isBun) {
     );
   });
 
-  test('Enhanced stack trace returns trace that makes sense', configMacro, async (t, config) => {
+  test.history(maximalHistoryRecipe, 'Enhanced stack trace returns trace that makes sense', configMacro, async (t, config) => {
     const { env, createWorkerWithDefaults } = config;
 
     const { executeWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
@@ -147,7 +153,7 @@ if ('promiseHooks' in v8 && !isBun) {
     t.deepEqual(Object.entries(enhancedStack.sources), expectedSources);
   });
 } else {
-  test('Stack trace query throws when not enabled', configMacro, async (t, config) => {
+  test.history(maximalHistoryRecipe, 'Stack trace query throws when not enabled', configMacro, async (t, config) => {
     const { env, createWorkerWithDefaults } = config;
     const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
     const worker = await createWorkerWithDefaults(t);
@@ -163,7 +169,7 @@ if ('promiseHooks' in v8 && !isBun) {
   });
 }
 
-test(
+test.history(maximalHistoryRecipe, 
   'priorities can be specified and propagated across child workflows and activities',
   configMacro,
   async (t, config) => {
@@ -209,7 +215,7 @@ test(
   }
 );
 
-test('workflow start without priorities sees undefined for the key', configMacro, async (t, config) => {
+test.history(maximalHistoryRecipe, 'workflow start without priorities sees undefined for the key', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t, { activities });

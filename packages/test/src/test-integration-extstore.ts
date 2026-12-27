@@ -1,3 +1,12 @@
+import type { ReplayFactoryReference } from './helpers-history-corpus';
+const memoryHistory: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeDefaultMemoryStorageReplay',
+};
+const inlineMemoryHistory: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeInlineMemoryStorageReplay',
+};
 /**
  * Integration tests for the external storage feature.
  */
@@ -66,7 +75,7 @@ async function assertStorageFailureCounted(
   });
 }
 
-test('large activity result is offloaded to external storage and retrieved once', async (t) => {
+test.history(memoryHistory, 'large activity result is offloaded to external storage and retrieved once', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
 
   const driver = makeFakeDriver();
@@ -98,7 +107,7 @@ test('large activity result is offloaded to external storage and retrieved once'
   t.true(decoded.sizeBytes > payloadSizeThreshold);
 });
 
-test('large activity input argument is offloaded and retrieved', async (t) => {
+test.history(memoryHistory, 'large activity input argument is offloaded and retrieved', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
 
   const driver = makeFakeDriver();
@@ -122,7 +131,7 @@ test('large activity input argument is offloaded and retrieved', async (t) => {
   t.true(isReferencePayload(inputPayload), 'activity input in history should be a reference payload');
 });
 
-test('payloads at or below the threshold stay inline', async (t) => {
+test.history(inlineMemoryHistory, 'payloads at or below the threshold stay inline', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
 
   const driver = makeFakeDriver();
@@ -188,7 +197,7 @@ test('driverSelector routes offloaded payloads to the chosen driver', async (t) 
   t.is(decodeReferencePayload(resultPayload).driverName, 'b');
 });
 
-test('offloaded payload round-trips byte-for-byte', async (t) => {
+test.history(memoryHistory, 'offloaded payload round-trips byte-for-byte', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
 
   const driver = makeFakeDriver();
@@ -204,7 +213,7 @@ test('offloaded payload round-trips byte-for-byte', async (t) => {
   t.is(driver.retrieveCalls.length, 1);
 });
 
-test('large heartbeat details are offloaded and recovered on retry', async (t) => {
+test.history(memoryHistory, 'large heartbeat details are offloaded and recovered on retry', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
 
   const driver = makeFakeDriver();
@@ -225,7 +234,7 @@ test('large heartbeat details are offloaded and recovered on retry', async (t) =
   t.is(target?.type, 'externalStorageHeartbeatDetailsOffload');
 });
 
-test('child workflow input and result are offloaded in both directions', async (t) => {
+test.history(memoryHistory, 'child workflow input and result are offloaded in both directions', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
 
   const driver = makeFakeDriver();

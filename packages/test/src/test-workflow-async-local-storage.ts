@@ -1,3 +1,7 @@
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe7',
+};
 import type { AsyncLocalStorage } from 'async_hooks';
 import * as workflow from '@temporalio/workflow';
 import { helpers, makeTestFunction } from './helpers-integration';
@@ -25,7 +29,7 @@ export async function asyncLocalStorageWorkflow(explicitlyDisable: boolean): Pro
   }
 }
 
-test("AsyncLocalStorage in workflow context doesn't throw when disabled", async (t) => {
+test.history(maximalHistoryRecipe, "AsyncLocalStorage in workflow context doesn't throw when disabled", async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
 
   const worker = await createWorker({

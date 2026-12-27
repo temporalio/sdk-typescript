@@ -1,10 +1,14 @@
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe5',
+};
 import { defaultOptions } from './mock-native-worker';
 import { helpers, makeTestFunction } from './helpers-integration';
 import { runActivityInDifferentTaskQueue } from './workflows';
 
 const test = makeTestFunction({ workflowsPath: require.resolve('./workflows') });
 
-test('Worker functions when asked not to run Workflows', async (t) => {
+test.history(maximalHistoryRecipe, 'Worker functions when asked not to run Workflows', async (t) => {
   const { createWorker, executeWorkflow, taskQueue } = helpers(t);
   const activitiesTaskQueue = `${taskQueue}-activities`;
   const { activities } = defaultOptions;

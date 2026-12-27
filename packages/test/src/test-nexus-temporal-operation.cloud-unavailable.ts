@@ -1,3 +1,12 @@
+import type { ReplayFactoryReference } from './helpers-history-corpus';
+const replay: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeNexusTemporalReplay',
+};
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe19',
+};
 import assert from 'assert';
 import { randomUUID } from 'crypto';
 import * as nexus from 'nexus-rpc';
@@ -196,7 +205,7 @@ function createCancellationActivities(markActivityStarted: () => void) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Tests
 
-test('TemporalOperationHandler cancel delegates to provided cancelWorkflowRun handler', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler cancel delegates to provided cancelWorkflowRun handler', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const workflowId = randomUUID();
@@ -250,7 +259,7 @@ test('TemporalOperationHandler cancel delegates to provided cancelWorkflowRun ha
   });
 });
 
-test('TemporalOperationHandler async and sync happy paths - caller workflow', async (t) => {
+test.history(replay, 'TemporalOperationHandler async and sync happy paths - caller workflow', async (t) => {
   const { createWorker, executeWorkflow, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
 
@@ -317,7 +326,7 @@ const multipleAsyncStartCases: { name: string; first: StartAction; second: Start
 ];
 
 for (const { name, first, second } of multipleAsyncStartCases) {
-  test(`TemporalOperationHandler rejects multiple async starts (${name})`, async (t) => {
+  test.history(maximalHistoryRecipe, `TemporalOperationHandler rejects multiple async starts (${name})`, async (t) => {
     const { createWorker, executeWorkflow, registerNexusEndpoint } = helpers(t);
     const { endpointName } = await registerNexusEndpoint();
 
@@ -355,7 +364,7 @@ for (const { name, first, second } of multipleAsyncStartCases) {
   });
 }
 
-test('TemporalOperationHandler allows retry after failed async start', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler allows retry after failed async start', async (t) => {
   const { createWorker, executeWorkflow, startWorkflow, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const conflictWorkflowId = randomUUID();
@@ -403,7 +412,7 @@ test('TemporalOperationHandler allows retry after failed async start', async (t)
   });
 });
 
-test('TemporalOperationHandler workflow REJECT_DUPLICATE failure is non-retryable', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler workflow REJECT_DUPLICATE failure is non-retryable', async (t) => {
   const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const conflictWorkflowId = randomUUID();
@@ -446,7 +455,7 @@ test('TemporalOperationHandler workflow REJECT_DUPLICATE failure is non-retryabl
   });
 });
 
-test('TemporalOperationHandler workflow conflict failure is non-retryable', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler workflow conflict failure is non-retryable', async (t) => {
   const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const conflictWorkflowId = randomUUID();
@@ -490,7 +499,7 @@ test('TemporalOperationHandler workflow conflict failure is non-retryable', asyn
   });
 });
 
-test('TemporalOperationHandler activity REJECT_DUPLICATE failure is non-retryable', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler activity REJECT_DUPLICATE failure is non-retryable', async (t) => {
   const { createWorker, startWorkflow, registerNexusEndpoint, taskQueue } = helpers(t);
   const { client } = t.context.env;
   const { endpointName } = await registerNexusEndpoint();
@@ -538,7 +547,7 @@ test('TemporalOperationHandler activity REJECT_DUPLICATE failure is non-retryabl
   });
 });
 
-test.serial('TemporalOperationHandler activity conflict failure is non-retryable', async (t) => {
+test.serial.history(maximalHistoryRecipe, 'TemporalOperationHandler activity conflict failure is non-retryable', async (t) => {
   const { createWorker, startWorkflow, registerNexusEndpoint, taskQueue } = helpers(t);
   const { client } = t.context.env;
   const { endpointName } = await registerNexusEndpoint();
@@ -592,7 +601,7 @@ test.serial('TemporalOperationHandler activity conflict failure is non-retryable
   });
 });
 
-test('TemporalOperationHandler default cancelWorkflowRun cancels backing workflow', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler default cancelWorkflowRun cancels backing workflow', async (t) => {
   const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const targetWorkflowId = randomUUID();
@@ -631,7 +640,7 @@ test('TemporalOperationHandler default cancelWorkflowRun cancels backing workflo
   });
 });
 
-test('TemporalOperationHandler workflow run has Nexus-Operation-Token Header', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler workflow run has Nexus-Operation-Token Header', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { client } = t.context.env;
   const { endpointName } = await registerNexusEndpoint();
@@ -669,7 +678,7 @@ test('TemporalOperationHandler workflow run has Nexus-Operation-Token Header', a
   });
 });
 
-test('TemporalOperationHandler activity has Nexus-Operation-Token Header', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler activity has Nexus-Operation-Token Header', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { client } = t.context.env;
   const { endpointName } = await registerNexusEndpoint();
@@ -714,7 +723,7 @@ test('TemporalOperationHandler activity has Nexus-Operation-Token Header', async
   });
 });
 
-test('TemporalOperationHandler links a Workflow-invoked Nexus operation and its backing activity', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler links a Workflow-invoked Nexus operation and its backing activity', async (t) => {
   const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
   const { client } = t.context.env;
   const { endpointName } = await registerNexusEndpoint();
@@ -762,7 +771,7 @@ test('TemporalOperationHandler links a Workflow-invoked Nexus operation and its 
   });
 });
 
-test('TemporalOperationHandler links a standalone Nexus operation and its backing activity', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler links a standalone Nexus operation and its backing activity', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { client } = t.context.env;
   const { endpointName } = await registerNexusEndpoint();
@@ -813,7 +822,7 @@ test('TemporalOperationHandler links a standalone Nexus operation and its backin
   });
 });
 
-test('TemporalOperationHandler links Activities started through a raw ActivityClient - standalone caller', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler links Activities started through a raw ActivityClient - standalone caller', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { client } = t.context.env;
   const { endpointName } = await registerNexusEndpoint();
@@ -879,7 +888,7 @@ test('TemporalOperationHandler links Activities started through a raw ActivityCl
   });
 });
 
-test('TemporalOperationHandler links Activities started through getClient() directly', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler links Activities started through getClient() directly', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { client } = t.context.env;
   const { endpointName } = await registerNexusEndpoint();
@@ -1065,7 +1074,7 @@ test('TemporalOperationHandler preserves user-configured Activity interceptors o
   t.truthy(activity.rawInfo.links?.find((link) => link.nexusOperation != null));
 });
 
-test('TemporalOperationHandler links Activities started through a raw ActivityClient - Workflow caller', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler links Activities started through a raw ActivityClient - Workflow caller', async (t) => {
   const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
   const { client } = t.context.env;
   const { endpointName } = await registerNexusEndpoint();
@@ -1123,7 +1132,7 @@ test('TemporalOperationHandler links Activities started through a raw ActivityCl
   });
 });
 
-test('TemporalOperationHandler Activity started through a raw ActivityClient is redelivery-safe', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler Activity started through a raw ActivityClient is redelivery-safe', async (t) => {
   const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
 
@@ -1169,7 +1178,7 @@ test('TemporalOperationHandler Activity started through a raw ActivityClient is 
   });
 });
 
-test('TemporalOperationHandler Activity started through getClient() is redelivery-safe', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler Activity started through getClient() is redelivery-safe', async (t) => {
   const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
 
@@ -1215,7 +1224,7 @@ test('TemporalOperationHandler Activity started through getClient() is redeliver
   });
 });
 
-test('TemporalOperationHandler activity links are not duplicated', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler activity links are not duplicated', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { client } = t.context.env;
   const { endpointName } = await registerNexusEndpoint();
@@ -1255,7 +1264,7 @@ test('TemporalOperationHandler activity links are not duplicated', async (t) => 
   });
 });
 
-test('TemporalOperationHandler start typed standalone activity', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler start typed standalone activity', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const { client } = t.context.env;
@@ -1286,7 +1295,7 @@ test('TemporalOperationHandler start typed standalone activity', async (t) => {
   });
 });
 
-test('TemporalOperationHandler start untyped standalone activity', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler start untyped standalone activity', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const { client } = t.context.env;
@@ -1317,7 +1326,7 @@ test('TemporalOperationHandler start untyped standalone activity', async (t) => 
   });
 });
 
-test('TemporalOperationHandler propagates backing activity failure', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler propagates backing activity failure', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const { client } = t.context.env;
@@ -1360,7 +1369,7 @@ test('TemporalOperationHandler propagates backing activity failure', async (t) =
   });
 });
 
-test.serial('TemporalOperationHandler cancels backing activity', async (t) => {
+test.serial.history(maximalHistoryRecipe, 'TemporalOperationHandler cancels backing activity', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const { client } = t.context.env;
@@ -1416,7 +1425,7 @@ test.serial('TemporalOperationHandler cancels backing activity', async (t) => {
   });
 });
 
-test.serial('TemporalOperationHandler invokes custom cancelActivity', async (t) => {
+test.serial.history(maximalHistoryRecipe, 'TemporalOperationHandler invokes custom cancelActivity', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const { client } = t.context.env;

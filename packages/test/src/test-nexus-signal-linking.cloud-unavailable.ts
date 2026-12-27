@@ -1,3 +1,7 @@
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe14',
+};
 /**
  * Verifies bidirectional history-event link propagation when a Nexus Operation handler interacts
  * with a Workflow via signal and signalWithStart.
@@ -149,7 +153,7 @@ function twoSyncServiceHandler(taskQueue: string) {
   return nexus.serviceHandler(twoSyncService, handlers);
 }
 
-test('signal and signalWithStart from a Nexus handler forward links and propagate response links', async (t) => {
+test.history(maximalHistoryRecipe, 'signal and signalWithStart from a Nexus handler forward links and propagate response links', async (t) => {
   const { createWorker, startWorkflow, registerNexusEndpoint, taskQueue } = helpers(t);
   const { client } = t.context.env;
   const { endpointName } = await registerNexusEndpoint();
@@ -216,7 +220,7 @@ function asyncSignalServiceHandler(taskQueue: string) {
   return nexus.serviceHandler(asyncSignalService, handlers);
 }
 
-test('async Nexus operation that signals propagates the response link onto NexusOperationStarted', async (t) => {
+test.history(maximalHistoryRecipe, 'async Nexus operation that signals propagates the response link onto NexusOperationStarted', async (t) => {
   const { createWorker, startWorkflow, registerNexusEndpoint, taskQueue } = helpers(t);
   const { client } = t.context.env;
   const { endpointName } = await registerNexusEndpoint();

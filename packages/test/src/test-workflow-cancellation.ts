@@ -1,3 +1,8 @@
+import type { ReplayFactoryReference } from './helpers-history-corpus';
+const replay: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeWorkflowCancellationReplay',
+};
 import type { Macro, ErrorConstructor } from 'ava';
 import { CancellationScope, sleep } from '@temporalio/workflow';
 import { WorkflowFailedError } from '@temporalio/client';
@@ -67,9 +72,9 @@ const testWorkflowCancellation: Macro<
   title: (_providedTitle = '', outcome, timing) => `workflow cancellation scenario ${outcome} ${timing}`,
 };
 
-test(testWorkflowCancellation, 'complete', 'immediately', undefined);
-test(testWorkflowCancellation, 'complete', 'after-cleanup', undefined);
-test(testWorkflowCancellation, 'cancel', 'immediately', CancelledFailure);
-test(testWorkflowCancellation, 'cancel', 'after-cleanup', CancelledFailure);
-test(testWorkflowCancellation, 'fail', 'immediately', ApplicationFailure);
-test(testWorkflowCancellation, 'fail', 'after-cleanup', ApplicationFailure);
+test.history(replay, 'workflow cancellation', testWorkflowCancellation, 'complete', 'immediately', undefined);
+test.history(replay, 'workflow cancellation', testWorkflowCancellation, 'complete', 'after-cleanup', undefined);
+test.history(replay, 'workflow cancellation', testWorkflowCancellation, 'cancel', 'immediately', CancelledFailure);
+test.history(replay, 'workflow cancellation', testWorkflowCancellation, 'cancel', 'after-cleanup', CancelledFailure);
+test.history(replay, 'workflow cancellation', testWorkflowCancellation, 'fail', 'immediately', ApplicationFailure);
+test.history(replay, 'workflow cancellation', testWorkflowCancellation, 'fail', 'after-cleanup', ApplicationFailure);

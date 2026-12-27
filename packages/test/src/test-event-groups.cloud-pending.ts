@@ -1,3 +1,17 @@
+import { withHistoryCapture } from './helpers-history-corpus';
+import { withHistoryCapture, type ReplayFactoryReference } from './helpers-history-corpus';
+const eventHistory: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeEventGroupsReplay',
+};
+const eventManglingHistory: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeEventGroupsManglingReplay',
+};
+const eventByteSkewerHistory: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeEventGroupsByteSkewerReplay',
+};
 import { randomUUID } from 'crypto';
 import type { ExecutionContext } from 'ava';
 import * as nexus from 'nexus-rpc';
@@ -29,13 +43,13 @@ import {
 
 // IMPORTANT: Tests in this file require a dev server with Event Groups support.
 // Run with e.g. `TESTS_CLI_VERSION=v1.7.4-standalone-nexus-operations`.
-const test = makeSharedWorkerForEventGroupsTest();
+const test = withHistoryCapture(makeSharedWorkerForEventGroupsTest());
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // 1. Explicit Event Groups Marker Label IDs (`EG-LABEL-ID`)
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Event Group IDs are used verbatim', async (t) => {
+test.history(eventHistory, 'Event Group IDs are used verbatim', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(userProvidedLocalIdsWorkflow);
@@ -82,7 +96,7 @@ export async function userProvidedLocalIdsWorkflow(): Promise<void> {
 // 2. Explicit Event Groups Marker Label Payload (`EG-LABEL-PAYLOAD`)
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Event Group Labels convert to Payloads as JSON strings using Default Payload Converter', async (t) => {
+test.history(eventManglingHistory, 'Event Group Labels convert to Payloads as JSON strings using Default Payload Converter', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
 
   // Setup a Worker with a custom Payload Converter
@@ -128,7 +142,7 @@ test('Event Group Labels convert to Payloads as JSON strings using Default Paylo
   t.is(activityA.markers[0]?.labelPayload, undefined);
 });
 
-test('Event Group Label Payloads are codec-encoded, but IDs are not', async (t) => {
+test.history(eventByteSkewerHistory, 'Event Group Label Payloads are codec-encoded, but IDs are not', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
 
   // Setup a Worker with a custom Payload Codec
@@ -175,7 +189,7 @@ export async function labelPayloadWorkflow(): Promise<void> {
 // 3. Explicit Event Group Scopes (`EG-SCOPE`)
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Commands in an Event Group scope carry its marker', async (t) => {
+test.history(eventHistory, 'Commands in an Event Group scope carry its marker', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(scopeBaselineWorkflow);
@@ -204,7 +218,7 @@ export async function scopeBaselineWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Nesting Event Group scopes composes correctly', async (t) => {
+test.history(eventHistory, 'Nesting Event Group scopes composes correctly', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(nestedScopesWorkflow);
@@ -241,7 +255,7 @@ export async function nestedScopesWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Re-entering an Event Group instance nests correctly', async (t) => {
+test.history(eventHistory, 'Re-entering an Event Group instance nests correctly', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(reenteredScopeWorkflow);
@@ -276,7 +290,7 @@ export async function reenteredScopeWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('An Event Group instance can be scoped concurrently from two branches', async (t) => {
+test.history(eventHistory, 'An Event Group instance can be scoped concurrently from two branches', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(concurrentScopesWorkflow);
@@ -336,7 +350,7 @@ export async function concurrentScopesWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('A task started inside a scope keeps it after the scope exits', async (t) => {
+test.history(eventHistory, 'A task started inside a scope keeps it after the scope exits', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(detachedTaskScopeWorkflow);
@@ -373,7 +387,7 @@ export async function detachedTaskScopeWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('A task created outside a scope does not inherit it when resumed inside', async (t) => {
+test.history(eventHistory, 'A task created outside a scope does not inherit it when resumed inside', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(outsiderTaskScopeWorkflow);
@@ -411,7 +425,7 @@ export async function outsiderTaskScopeWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('An Event Group scope unwinds cleanly when its body throws', async (t) => {
+test.history(eventHistory, 'An Event Group scope unwinds cleanly when its body throws', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(throwingScopeWorkflow);
@@ -451,7 +465,7 @@ export async function throwingScopeWorkflow(): Promise<void> {
 // TypeScript has no statically declared handlers, so EG-IMPLICIT-00, 01, 50, and 51 do not apply.
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Implicit scope on runtime-registered signal handler exists and composes appropriately', async (t) => {
+test.history(eventHistory, 'Implicit scope on runtime-registered signal handler exists and composes appropriately', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(runtimeRegisteredSignalWorkflow);
@@ -503,7 +517,7 @@ export async function runtimeRegisteredSignalWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('A signal buffered before runtime registration keeps its original implicit marker', async (t) => {
+test.history(eventHistory, 'A signal buffered before runtime registration keeps its original implicit marker', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(bufferedSignalWorkflow);
@@ -543,7 +557,7 @@ export async function bufferedSignalWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Implicit scope on runtime-registered update handler exists and composes appropriately', async (t) => {
+test.history(eventHistory, 'Implicit scope on runtime-registered update handler exists and composes appropriately', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const givenUpdateId = 'fire-update-1';
@@ -598,7 +612,7 @@ export async function runtimeRegisteredUpdateWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Default signal/update handlers receive the same implicit Event Group as regular handlers', async (t) => {
+test.history(eventHistory, 'Default signal/update handlers receive the same implicit Event Group as regular handlers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(defaultHandlersWorkflow);
@@ -642,7 +656,7 @@ export async function defaultHandlersWorkflow(): Promise<void> {
 // 5. Event Group Marker Aggregation (`EG-AGGREGATION`)
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Markers dedupe by ID, whether scoped or directly attached', async (t) => {
+test.history(eventHistory, 'Markers dedupe by ID, whether scoped or directly attached', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(markerAggregationWorkflow);
@@ -721,7 +735,7 @@ export async function markerAggregationWorkflow(): Promise<void> {
 // - EG-COMMANDS-23 and EG-COMMANDS-24 do not apply: TS has no `version` or `sideEffect` APIs.
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Timer commands carry markers', async (t) => {
+test.history(eventHistory, 'Timer commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(timerCommandsWorkflow);
@@ -746,7 +760,7 @@ export async function timerCommandsWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test("Timer Cancellation commands carry Timer's markers", async (t) => {
+test.history(eventHistory, "Timer Cancellation commands carry Timer's markers", async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(timerCancellationWorkflow);
@@ -784,7 +798,7 @@ export async function timerCancellationWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('JS setTimeout/clearTimeout carry ambient markers', async (t) => {
+test.history(eventHistory, 'JS setTimeout/clearTimeout carry ambient markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(jsTimeoutCancellationWorkflow);
@@ -818,7 +832,7 @@ export async function jsTimeoutCancellationWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Wait conditions with timeouts carry markers to their timers', async (t) => {
+test.history(eventHistory, 'Wait conditions with timeouts carry markers to their timers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(waitConditionTimerWorkflow);
@@ -843,7 +857,7 @@ export async function waitConditionTimerWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Activity commands carry markers', async (t) => {
+test.history(eventHistory, 'Activity commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(activityCommandsWorkflow);
@@ -870,7 +884,7 @@ export async function activityCommandsWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test("Activity Cancellation commands carry Activity's markers", async (t) => {
+test.history(eventHistory, "Activity Cancellation commands carry Activity's markers", async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(activityCancellationWorkflow);
@@ -903,7 +917,7 @@ export async function activityCancellationWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Local activity commands carry markers', async (t) => {
+test.history(eventHistory, 'Local activity commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(localActivityCommandsWorkflow);
@@ -929,7 +943,7 @@ export async function localActivityCommandsWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test("Local activity cancellation commands carry the LA's markers", async (t) => {
+test.history(eventHistory, "Local activity cancellation commands carry the LA's markers", async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(localActivityCancellationWorkflow);
@@ -978,7 +992,7 @@ export async function localActivityCancellationWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test("Local activity retry backoff timer carries the LA's markers", async (t) => {
+test.history(eventHistory, "Local activity retry backoff timer carries the LA's markers", async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(localActivityBackoffWorkflow);
@@ -1017,7 +1031,7 @@ export async function localActivityBackoffWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Child workflow commands carry markers', async (t) => {
+test.history(eventHistory, 'Child workflow commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(childWorkflowCommandsWorkflow);
@@ -1042,7 +1056,7 @@ export async function childWorkflowCommandsWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test("Child workflow cancellation commands carry the child workflow's markers", async (t) => {
+test.history(eventHistory, "Child workflow cancellation commands carry the child workflow's markers", async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(childWorkflowCancellationWorkflow);
@@ -1076,7 +1090,7 @@ export async function childWorkflowCancellationWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Nexus operation commands carry markers', async (t) => {
+test.history(eventHistory, 'Nexus operation commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(nexusOperationCommandsWorkflow, { args: [t.context.nexusEndpointName] });
@@ -1102,7 +1116,7 @@ export async function nexusOperationCommandsWorkflow(nexusEndpoint: string): Pro
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test("Nexus operation cancellation commands carry the Nexus operation's markers", async (t) => {
+test.history(eventHistory, "Nexus operation cancellation commands carry the Nexus operation's markers", async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(nexusOperationCancellationWorkflow, { args: [t.context.nexusEndpointName] });
@@ -1136,7 +1150,7 @@ export async function nexusOperationCancellationWorkflow(nexusEndpoint: string):
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Signal external workflow commands carry markers', async (t) => {
+test.history(eventHistory, 'Signal external workflow commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(signalExternalWorkflowCommandsWorkflow);
@@ -1170,7 +1184,7 @@ export async function signalExternalWorkflowCommandsWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Child workflow signal commands carry markers', async (t) => {
+test.history(eventHistory, 'Child workflow signal commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(childWorkflowSignalCommandsWorkflow);
@@ -1202,7 +1216,7 @@ export async function childWorkflowSignalCommandsWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Cancel external workflow commands carry markers', async (t) => {
+test.history(eventHistory, 'Cancel external workflow commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(cancelExternalWorkflowCommandsWorkflow);
@@ -1231,7 +1245,7 @@ export async function cancelExternalWorkflowCommandsWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Modify Workflow Properties commands carry markers', async (t) => {
+test.history(eventHistory, 'Modify Workflow Properties commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(modifyWorkflowPropertiesWorkflow);
@@ -1256,7 +1270,7 @@ export async function modifyWorkflowPropertiesWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Upsert search attribute commands carry markers', async (t) => {
+test.history(eventHistory, 'Upsert search attribute commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(upsertSearchAttributesWorkflow);
@@ -1285,7 +1299,7 @@ export async function upsertSearchAttributesWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Patch commands carry markers', async (t) => {
+test.history(eventHistory, 'Patch commands carry markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
 
   const handle = await startWorkflow(patchCommandsWorkflow);
@@ -1319,7 +1333,7 @@ export async function patchCommandsWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('continueAsNew carries both directly attached and ambient markers', async (t) => {
+test.history(eventHistory, 'continueAsNew carries both directly attached and ambient markers', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
   const { client } = t.context.env;
 
@@ -1350,7 +1364,7 @@ export async function continueAsNewMarkersWorkflow(): Promise<void> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('short-form continueAsNew carries ambient markers only', async (t) => {
+test.history(eventHistory, 'short-form continueAsNew carries ambient markers only', async (t) => {
   const { startWorkflow } = sharedWorkerHelpers(t);
   const { client } = t.context.env;
 

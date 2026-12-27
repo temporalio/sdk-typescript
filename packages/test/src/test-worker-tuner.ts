@@ -1,3 +1,7 @@
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe9',
+};
 import { randomUUID } from 'crypto';
 import type { ExecutionContext } from 'ava';
 import type {
@@ -34,7 +38,7 @@ export async function doesActivity(): Promise<string> {
   return 'success';
 }
 
-test('Worker can run with resource based tuner', async (t) => {
+test.history(maximalHistoryRecipe, 'Worker can run with resource based tuner', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
   const resourceBasedTunerOptions: ResourceBasedTunerOptions = {
     targetCpuUsage: 0.6,
@@ -54,7 +58,7 @@ test('Worker can run with resource based tuner', async (t) => {
   t.is(result, 'success');
 });
 
-test('Workers can share a resource based controller', async (t) => {
+test.history(maximalHistoryRecipe, 'Workers can share a resource based controller', async (t) => {
   const { createWorker, taskQueue } = helpers(t);
   const firstTaskQueue = `${taskQueue}-first`;
   const secondTaskQueue = `${taskQueue}-second`;
@@ -109,7 +113,7 @@ test('Workers can share a resource based controller', async (t) => {
   t.deepEqual(results, ['success', 'success']);
 });
 
-test('Worker can run with mixed slot suppliers in tuner', async (t) => {
+test.history(maximalHistoryRecipe, 'Worker can run with mixed slot suppliers in tuner', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
   const resourceBasedTunerOptions: ResourceBasedTunerOptions = {
     targetCpuUsage: 0.5,
@@ -142,7 +146,7 @@ test('Worker can run with mixed slot suppliers in tuner', async (t) => {
   t.is(result, 'success');
 });
 
-test('Can assume defaults for resource based options', async (t) => {
+test.history(maximalHistoryRecipe, 'Can assume defaults for resource based options', async (t) => {
   const { createWorker } = helpers(t);
   const resourceBasedTunerOptions: ResourceBasedTunerOptions = {
     targetCpuUsage: 0.6,
@@ -195,7 +199,7 @@ test('Can assume defaults for resource based options', async (t) => {
   t.pass();
 });
 
-test('Cannot construct worker tuner with multiple different resource based configurations', async (t) => {
+test.history(maximalHistoryRecipe, 'Cannot construct worker tuner with multiple different resource based configurations', async (t) => {
   const { createWorker } = helpers(t);
   const tunerOptions1: ResourceBasedTunerOptions = {
     targetCpuUsage: 0.5,
@@ -230,7 +234,7 @@ test('Cannot construct worker tuner with multiple different resource based confi
   t.is(error?.message, 'Cannot construct worker tuner with multiple different resource-based tuner configurations');
 });
 
-test('Cannot construct worker tuner with multiple different resource based controllers', async (t) => {
+test.history(maximalHistoryRecipe, 'Cannot construct worker tuner with multiple different resource based controllers', async (t) => {
   const { createWorker } = helpers(t);
   const firstController = ResourceBasedController.create({
     targetCpuUsage: 0.5,
@@ -320,7 +324,7 @@ class MySS<SI extends SlotInfo> implements CustomSlotSupplier<SI> {
 }
 
 // FIXME: This test is flaky. To be reviewed at a later time.
-test('Custom slot supplier works', async (t) => {
+test.history(maximalHistoryRecipe, 'Custom slot supplier works', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
   const slotSupplier = new MySS(t);
 
@@ -374,7 +378,7 @@ class BlockingSlotSupplier<SI extends SlotInfo> implements CustomSlotSupplier<SI
   releaseSlot(_: SlotReleaseContext<SI>): void {}
 }
 
-test('Custom slot supplier sees aborts', async (t) => {
+test.history(maximalHistoryRecipe, 'Custom slot supplier sees aborts', async (t) => {
   const { createWorker } = helpers(t);
   const slotSupplier = new BlockingSlotSupplier();
 
@@ -421,7 +425,7 @@ class ThrowingSlotSupplier<SI extends SlotInfo> implements CustomSlotSupplier<SI
   }
 }
 
-test('Throwing slot supplier avoids blowing everything up', async (t) => {
+test.history(maximalHistoryRecipe, 'Throwing slot supplier avoids blowing everything up', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
   const slotSupplier = new ThrowingSlotSupplier();
 
@@ -455,7 +459,7 @@ class UndefinedSlotSupplier<SI extends SlotInfo> implements CustomSlotSupplier<S
   releaseSlot(_: SlotReleaseContext<SI>): void {}
 }
 
-test('Undefined slot supplier avoids blowing everything up', async (t) => {
+test.history(maximalHistoryRecipe, 'Undefined slot supplier avoids blowing everything up', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
   const slotSupplier = new UndefinedSlotSupplier();
 
