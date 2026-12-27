@@ -11,12 +11,13 @@ import { helpers, makeTestFunction } from './helpers-integration';
 
 export * from './integration-workflows-common';
 
+const stableHistory = { module: 'packages/test/src/history-corpus/stable-factories.ts', export: 'makeStableReplay1' };
 const test = makeTestFunction({
   workflowsPath: __filename,
   workflowInterceptorModules: [__filename],
 });
 
-test('Propagation of cancellation from non-cancellable scopes - before vs after', async (t) => {
+test.history(stableHistory, 'Propagation of cancellation from non-cancellable scopes - before vs after', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
   const worker = await createWorker();
   const [childScope1Cancelled, childScope2Cancelled] = await worker.runUntil(
@@ -26,7 +27,7 @@ test('Propagation of cancellation from non-cancellable scopes - before vs after'
   t.false(childScope2Cancelled);
 });
 
-test('CancellableScopes extensive checks - cancelleable/cancellable - 1.10.3+', async (t) => {
+test.history(stableHistory, 'CancellableScopes extensive checks - cancelleable/cancellable - 1.10.3+', async (t) => {
   await cancellableScopesExtensiveChecksHelper(t, true, true, false, {
     parentScope_cancelRequestedCancelled: true,
     parentScope_timerCancelled: true,
@@ -44,7 +45,7 @@ test('CancellableScopes extensive checks - cancelleable/cancellable - 1.10.3+', 
   });
 });
 
-test('CancellableScopes extensive checks - cancelleable/cancellable - legacy', async (t) => {
+test.history(stableHistory, 'CancellableScopes extensive checks - cancelleable/cancellable - legacy', async (t) => {
   await cancellableScopesExtensiveChecksHelper(t, true, true, true, {
     parentScope_cancelRequestedCancelled: true,
     parentScope_timerCancelled: true,
@@ -170,7 +171,7 @@ test('CancellableScopes extensive checks - non-cancelleable/non-cancellable - le
   });
 });
 
-test('CancellationScope.withTimeout() - timer gets cancelled', async (t) => {
+test.history(stableHistory, 'CancellationScope.withTimeout() - timer gets cancelled', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker({
     activities: {
@@ -193,7 +194,7 @@ test('CancellationScope.withTimeout() - timer gets cancelled', async (t) => {
   t.is(tsToMs(timerStartedEvent?.timerStartedEventAttributes?.startToFireTimeout), msToNumber('12s'));
 });
 
-test('CancellationScope.withTimeout() - scope gets cancelled on timeout', async (t) => {
+test.history(stableHistory, 'CancellationScope.withTimeout() - scope gets cancelled on timeout', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker({
     activities: {
@@ -212,7 +213,7 @@ test('CancellationScope.withTimeout() - scope gets cancelled on timeout', async 
   t.is(activityCancelledEvents?.length, 2);
 });
 
-test('Abandon activity cancel before started works', async (t) => {
+test.history(stableHistory, 'Abandon activity cancel before started works', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker({
     activities: {

@@ -15,12 +15,13 @@ import { helpers, makeTestFunction } from './helpers-integration';
 
 export * from './integration-workflows-common';
 
+const stableHistory = { module: 'packages/test/src/history-corpus/stable-factories.ts', export: 'makeStableReplay2' };
 const test = makeTestFunction({
   workflowsPath: __filename,
   workflowInterceptorModules: [__filename],
 });
 
-test('Workflow fails if it tries to start a child with an existing workflow ID', async (t) => {
+test.history(stableHistory, 'Workflow fails if it tries to start a child with an existing workflow ID', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -47,7 +48,7 @@ test('Start of workflow is delayed', async (t) => {
   t.is(tsToMs(startDelay), 5678000);
 });
 
-test('Start of workflow respects workflow id conflict policy', async (t) => {
+test.history(stableHistory, 'Start of workflow respects workflow id conflict policy', async (t) => {
   const { createWorker, taskQueue } = helpers(t);
   const wfid = `${taskQueue}-` + randomUUID();
   const client = t.context.env.client;
@@ -120,7 +121,7 @@ test('Start of workflow respects workflow id conflict policy', async (t) => {
 
 // FIXME: This test is passing, but spitting out "signalTarget not exported by
 //        the workflow bundle" errors. To be revisited at a later time.
-test('Start of workflow with signal respects conflict id policy', async (t) => {
+test.history(stableHistory, 'Start of workflow with signal respects conflict id policy', async (t) => {
   const { createWorker, taskQueue } = helpers(t);
   const wfid = `${taskQueue}-` + randomUUID();
   const client = t.context.env.client;

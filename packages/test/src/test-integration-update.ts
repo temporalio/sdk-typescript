@@ -30,6 +30,7 @@ const UPDATE_ADMITTED_WAIT_MS = 60_000;
 
 const recordedLogs: { [workflowId: string]: LogEntry[] } = {};
 
+const stableHistory = { module: 'packages/test/src/history-corpus/stable-factories.ts', export: 'makeStableReplay4' };
 const test = makeTestFunction({
   workflowsPath: __filename,
   workflowEnvironmentOpts: {
@@ -66,7 +67,7 @@ export async function workflowWithUpdates(): Promise<string[]> {
   return state;
 }
 
-test('updateWithStart happy path', async (t) => {
+test.history(stableHistory, 'updateWithStart happy path', async (t) => {
   const { createWorker, taskQueue } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -305,7 +306,7 @@ test('updateWithStart failure: update fails early due to limit on number of upda
   });
 });
 
-test('Update can be executed via executeUpdate()', async (t) => {
+test.history(stableHistory, 'Update can be executed via executeUpdate()', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -403,7 +404,7 @@ export async function workflowWithMultiTaskUpdate(): Promise<void> {
   await wf.condition(() => false);
 }
 
-test('Update handler can execute activity', async (t) => {
+test.history(stableHistory, 'Update handler can execute activity', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker({ activities });
   await worker.runUntil(async () => {
@@ -428,7 +429,7 @@ export async function workflowWithUpdateValidator(): Promise<void> {
   await wf.condition(() => false);
 }
 
-test('Update validator can reject when using executeUpdate()', async (t) => {
+test.history(stableHistory, 'Update validator can reject when using executeUpdate()', async (t) => {
   const { createWorker, startWorkflow, assertWorkflowUpdateFailed } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -524,7 +525,7 @@ export async function handlerRaisesException(): Promise<void> {
   await wf.condition(() => false);
 }
 
-test('Update: ApplicationFailure in handler rejects the update', async (t) => {
+test.history(stableHistory, 'Update: ApplicationFailure in handler rejects the update', async (t) => {
   const { createWorker, startWorkflow, assertWorkflowUpdateFailed } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {

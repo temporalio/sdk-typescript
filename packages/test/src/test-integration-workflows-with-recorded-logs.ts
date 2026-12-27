@@ -8,6 +8,7 @@ import { helpers, makeTestFunction } from './helpers-integration';
 import { waitUntil } from './helpers';
 
 const recordedLogs: { [workflowId: string]: LogEntry[] } = {};
+const stableHistory = { module: 'packages/test/src/history-corpus/stable-factories.ts', export: 'makeStableReplay3' };
 const test = makeTestFunction({
   workflowsPath: __filename,
   recordedLogs,
@@ -313,7 +314,7 @@ test('unfinished update handler with continue-as-new', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(t, 'update', 'continue-as-new').testWarningIsIssued(true);
 });
 
-test('unfinished update handler with continue-as-new waiting for all handlers to finish', async (t) => {
+test.history(stableHistory, 'unfinished update handler with continue-as-new waiting for all handlers to finish', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(
     t,
     'update',
@@ -326,7 +327,7 @@ test('unfinished signal handler with continue-as-new', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(t, 'signal', 'continue-as-new').testWarningIsIssued(true);
 });
 
-test('unfinished signal handler with continue-as-new waiting for all handlers to finish', async (t) => {
+test.history(stableHistory, 'unfinished signal handler with continue-as-new waiting for all handlers to finish', async (t) => {
   await new UnfinishedHandlersWorkflowTerminationTypeTest(
     t,
     'signal',

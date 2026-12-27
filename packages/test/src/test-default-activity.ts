@@ -2,10 +2,11 @@ import { defaultActivity, definedActivity } from './activities/default-and-defin
 import { helpers, makeTestFunction } from './helpers-integration';
 import { workflowWithMaybeDefinedActivity } from './workflows/default-activity-wf';
 
+const stableHistory = { module: 'packages/test/src/history-corpus/stable-factories.ts', export: 'makeStableReplay0' };
 const test = makeTestFunction({ workflowsPath: require.resolve('./workflows/default-activity-wf') });
 const activities = { default: defaultActivity, definedActivity };
 
-test('Uses default activity if no matching activity exists', async (t) => {
+test.history(stableHistory, 'Uses default activity if no matching activity exists', async (t) => {
   const { executeWorkflow, createWorker } = helpers(t);
   const worker = await createWorker({
     activities,
@@ -20,7 +21,7 @@ test('Uses default activity if no matching activity exists', async (t) => {
   });
 });
 
-test('Does not use default activity if matching activity exists', async (t) => {
+test.history(stableHistory, 'Does not use default activity if matching activity exists', async (t) => {
   const { executeWorkflow, createWorker } = helpers(t);
   const worker = await createWorker({
     activities,
