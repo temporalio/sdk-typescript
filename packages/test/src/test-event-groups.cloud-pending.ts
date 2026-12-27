@@ -1,4 +1,3 @@
-import { withHistoryCapture } from './helpers-history-corpus';
 import { withHistoryCapture, type ReplayFactoryReference } from './helpers-history-corpus';
 const eventHistory: ReplayFactoryReference = {
   module: 'packages/test/src/history-corpus/factories.ts',
