@@ -258,6 +258,61 @@ jobs:
           name: integration-tests-${{ matrix.platform }}-${{ matrix.node }}-${{ matrix.reuse-v8-context && 'reuse' || 'noreuse' }}-devserver-logs
           path: ${{ steps.tmp-dir.outputs.dir }}/devserver.log
 
+  history-replay:
+    name: Replay Approved TypeScript History Corpus
+    if: github.event_name == 'pull_request'
+    needs:
+      - compile-native-binaries-debug
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    env:
+      # Recorded factories need no credentials or live Temporal server.
+      GITHUB_TOKEN: ''
+      GH_TOKEN: ''
+    steps:
+      - name: Checkout SDK under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Download current SDK native library
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: corebridge-native-debug-linux-x64
+          path: ./packages/core-bridge/releases
+
+      - name: Setup Node and install pinned dependencies
+        uses: ./.github/actions/setup-node-deps
+        with:
+          node-version: '24'
+          platform: linux-x64
+
+      - name: Compile current SDK and replay runner
+        run: pnpm --recursive --stream --filter '!@temporalio/core-bridge' --filter '!typescript-sdk' run build
+
+      - name: Read reviewed corpus pin
+        id: history-ref
+        run: node scripts/history-corpus/ci.mjs ref --github-output "$GITHUB_OUTPUT"
+
+      - name: Checkout trusted pinned corpus
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: temporalio/sdk-history-corpus
+          ref: ${{ steps.history-ref.outputs.sha }}
+          path: history-corpus
+          persist-credentials: false
+
+      - name: Fetch recorded TypeScript source refs
+        run: node scripts/history-corpus/ci.mjs fetch-sources history-corpus/typescript
+
+      - name: Strictly replay approved TypeScript cases
+        run: pnpm history:replay history-corpus/typescript --role current
+        timeout-minutes: 10
+
   cloud-integration-tests:
     name: Cloud Integration Tests
     if: ${{ github.event_name == 'pull_request' && vars.IS_TEMPORALIO_SDK_TYPESCRIPT_REPO == 'true' && github.actor != 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository }}
@@ -562,6 +617,7 @@ jobs:
       - build-packages
       - end-to-end-tests
       - integration-tests
+      - history-replay
       - cloud-integration-tests
       - typescript-compatibility
       - conventions
@@ -583,6 +639,7 @@ jobs:
       - build-packages
       - end-to-end-tests
       - integration-tests
+      - history-replay
       - cloud-integration-tests
       - typescript-compatibility
       - conventions

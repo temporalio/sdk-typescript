@@ -159,6 +159,24 @@ the original per-case checksums. Single-source corpora retain one AVA process an
 the existing top-level plan/log paths. Runtime selection and replay role apply
 unchanged to every group.
 
+### Pinned downstream CI
+
+The pull-request `history-replay` job builds the SDK under test, checks out
+`temporalio/sdk-history-corpus` at the full reviewed commit in
+`packages/test/history-corpus-ref`, fetches the SDK refs documented by
+`typescript/sources.json`, and strictly replays only `history-corpus/typescript`.
+It starts no Temporal server, exports no histories, and supplies no skip policy.
+The source index names the fixed SDK repository, full source commit IDs, and
+durable branch/tag refs. A fetched ref resolving to another commit fails.
+
+The initial downstream CI patch is intentionally **not landable** while the pin
+is `REQUIRED_REVIEWED_CORPUS_SHA`. Publish the exact reviewed SDK source refs
+first, verify their accessibility, import/review the separate corpus PR, then
+replace the placeholder with that central corpus commit in the SDK pin-update
+PR. Never use a moving branch or an artifact-local candidate SHA as the pin.
+Local validation can substitute a temporary local commit and local source remote
+without putting either stand-in into the downstream patch.
+
 ## Worker profiles and memory-backed payloads
 
 A test with multiple replay configurations can register

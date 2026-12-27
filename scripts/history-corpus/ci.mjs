@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { appendFile, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { files } from './protocol.mjs';
+
+export function approvedRevision(text) {
+  const revision = text.trim();
+  assert.match(revision, /^[a-f0-9]{40}$/, 'Replace the corpus pin with a reviewed full sdk-history-corpus commit SHA');
+  return revision;
+}
+
+export async function fetchSources(corpus, { repository = process.cwd(), remote = 'origin' } = {}) {
+  const index = JSON.parse(await readFile(path.join(corpus, 'sources.json'), 'utf8'));
+  assert.equal(index.schema_version, 1);
+  assert.equal(
+    index.repository,
+    'temporalio/sdk-typescript',
+    'Only the trusted TypeScript SDK source repository is supported'
+  );
+  const sources = new Map();
+  for (const source of index.sources) {
+    approvedRevision(source.revision);
+    assert.match(source.ref, /^refs\/(?:heads|tags)\/[A-Za-z0-9_./-]+$/);
+    assert(!source.ref.includes('..'), 'Invalid source ref');
+    assert(!sources.has(source.revision), `Ambiguous source ref ${source.revision}`);
+    sources.set(source.revision, source.ref);
+  }
+  const required = new Set();
+  for (const file of await files(corpus, 'manifest.json')) {
+    const manifest = JSON.parse(await readFile(file, 'utf8'));
+    required.add(approvedRevision(manifest.source_revision));
+  }
+  assert(required.size, 'Approved TypeScript corpus contains no cases');
+  const git = (args) =>
+    execFileSync('git', args, { cwd: repository, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const resolved = [];
+  for (const revision of required) {
+    const ref = sources.get(revision);
+    assert(ref, `No documented SDK source ref for ${revision}`);
+    let present = false;
+    try {
+      git(['cat-file', '-e', `${revision}^{commit}`]);
+      present = true;
+    } catch {}
+    if (!present) {
+      git(['fetch', '--no-tags', remote, ref]);
+      assert.equal(
+        git(['rev-parse', 'FETCH_HEAD^{commit}']),
+        revision,
+        `Source ref ${ref} does not resolve to ${revision}`
+      );
+      git(['cat-file', '-e', `${revision}^{commit}`]);
+    }
+    resolved.push({ revision, ref, fetched: !present });
+  }
+  return resolved;
+}
+
+async function main() {
+  const [command, argument, ...options] = process.argv.slice(2);
+  if (command === 'ref') {
+    const pin = argument && argument !== '--github-output' ? argument : 'packages/test/history-corpus-ref';
+    const args = argument === '--github-output' ? [argument, ...options] : options;
+    const revision = approvedRevision(await readFile(pin, 'utf8'));
+    if (args.length) {
+      assert.equal(args[0], '--github-output');
+      assert.equal(args.length, 2);
+      await appendFile(args[1], `sha=${revision}\n`);
+    }
+    console.log(revision);
+  } else if (command === 'fetch-sources') {
+    assert(argument, 'Usage: node scripts/history-corpus/ci.mjs fetch-sources CORPUS [--remote NAME]');
+    assert(!options.length || (options.length === 2 && options[0] === '--remote'));
+    console.log(JSON.stringify(await fetchSources(argument, { remote: options[1] ?? 'origin' }), null, 2));
+  } else {
+    throw new Error(
+      'Usage: node scripts/history-corpus/ci.mjs ref [PIN] [--github-output FILE] | fetch-sources CORPUS [--remote NAME]'
+    );
+  }
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
