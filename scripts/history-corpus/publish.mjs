@@ -166,6 +166,12 @@ async function main() {
   assert.match(metadata.version, /^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/);
   const branch = `histories/typescript-v${metadata.version}-${approvedRevision(metadata.source_revision).slice(0, 12)}`;
   const repository = 'temporalio/sdk-history-corpus';
+  const remoteURL = execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: checkout, encoding: 'utf8' }).trim();
+  assert.match(
+    remoteURL,
+    /^(?:https:\/\/github\.com\/|git@github\.com:)temporalio\/sdk-history-corpus(?:\.git)?$/,
+    'Publisher can push only to the canonical corpus repository'
+  );
   assert.equal(
     execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: checkout }).toString(),
     '',

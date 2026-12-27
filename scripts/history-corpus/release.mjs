@@ -164,6 +164,7 @@ export async function runRelease({
     await replay('complete-reviewed-update-current', combined, 'current');
   }
   await verifyRuntime(root, runtime);
+  git('diff', '--exit-code', '--', 'packages', 'contrib', 'pnpm-lock.yaml');
   const receipts = [];
   for (const file of stagedEvidence) {
     const report = JSON.parse(await readFile(file));

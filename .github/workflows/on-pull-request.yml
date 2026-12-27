@@ -294,6 +294,9 @@ jobs:
       - name: Compile current SDK and replay runner
         run: pnpm --recursive --stream --filter '!@temporalio/core-bridge' --filter '!typescript-sdk' run build
 
+      - name: Test capture, publication and replay invariants without a server
+        run: pnpm history:test
+
       - name: Read reviewed corpus pin
         id: history-ref
         run: node scripts/history-corpus/ci.mjs ref --github-output "$GITHUB_OUTPUT"
