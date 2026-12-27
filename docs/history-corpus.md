@@ -145,19 +145,19 @@ Only an entirely successful replay emits validated-case receipts. A protobuf
 factory can prepare its test-schema assets using the committed snapshot's original
 `build:protos` command; no current schema or workflow implementation is substituted.
 
-The launcher groups cases by producing `source_revision` and runs each group in
-a separate ordinary AVA process. This keeps historical factories' process-global
-state, including `protobufjs.roots`, isolated without changing their schemas or
-module caches. Every loadable case runs exactly once; a failed source group does
-not skip later groups. Any group failure or case-load error fails the command and
-withholds aggregate validation receipts.
+The launcher groups cases by producing `source_revision`, then divides each
+revision into batches of at most 100 cases in separate ordinary AVA processes.
+This isolates historical factories' process-global state, including
+`protobufjs.roots`, and bounds retained source-map WASM memory without changing
+pinned dependencies or module caches. Every loadable case runs exactly once; a
+failed batch does not skip later batches. Any batch failure or case-load error
+fails the command and withholds aggregate validation receipts.
 
-`plan.json` lists the complete invocation. For a mixed-source corpus, each
-`groups/<source_revision>/` directory contains its exact plan and AVA log;
-`ava.log` combines group diagnostics and `report.json` records group outcomes and
-the original per-case checksums. Single-source corpora retain one AVA process and
-the existing top-level plan/log paths. Runtime selection and replay role apply
-unchanged to every group.
+`plan.json` lists the complete invocation. When multiple batches are needed,
+each `groups/<source_revision>-<batch>/` directory contains its exact plan and
+AVA log; `ava.log` combines diagnostics and `report.json` records outcomes and
+the original per-case checksums. A single batch retains the top-level plan/log
+paths. Runtime selection and replay role apply unchanged to every batch.
 
 ### Pinned downstream CI
 

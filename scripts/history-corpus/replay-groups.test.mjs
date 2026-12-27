@@ -151,6 +151,41 @@ test('single-source replay keeps one ordinary AVA invocation and existing artifa
   assert.deepEqual(JSON.parse(await readFile(result.groups[0].plan)), items);
 });
 
+test('bounded same-source batches preserve every case and ordinary AVA results exactly once', async () => {
+  const { plan, options, invocations } = await fixture();
+  const items = Array.from({ length: 5 }, (_, index) => ({ ...plan[0], case: `bounded/${index}` }));
+  const result = await replayGroups(items, { ...options, batchSize: 2 });
+  assert.equal(result.status, 0);
+  assert.equal(invocations.length, 3);
+  assert.deepEqual(
+    result.groups.map((group) => group.attempted),
+    [2, 2, 1]
+  );
+  const actual = [];
+  for (const group of result.groups) actual.push(...JSON.parse(await readFile(group.plan)));
+  assert.deepEqual(actual, items);
+  await assert.rejects(replayGroups(items, { ...options, batchSize: 0 }), /positive integer/);
+});
+
+test('a failed batch remains a hard failure and does not skip later batches', async () => {
+  const { plan, options } = await fixture();
+  let invoked = 0;
+  const items = Array.from({ length: 5 }, (_, index) => ({ ...plan[0], case: `failure/${index}` }));
+  const result = await replayGroups(items, {
+    ...options,
+    batchSize: 2,
+    spawn() {
+      return { status: ++invoked === 2 ? 1 : 0, stdout: '', stderr: '' };
+    },
+  });
+  assert.equal(result.status, 1);
+  assert.equal(invoked, 3);
+  assert.deepEqual(
+    result.groups.map((group) => group.ava_exit_code),
+    [0, 1, 0]
+  );
+});
+
 test('failed source factory preserves case diagnostics and still attempts later source groups', async () => {
   const { plan, options, invocations, run } = await fixture();
   const failedFactory = path.join(run, 'failed.cjs');

@@ -16,8 +16,10 @@ export async function replayGroups(
     spawn = spawnSync,
     stdout = (text) => process.stdout.write(text),
     stderr = (text) => process.stderr.write(text),
+    batchSize = 100,
   }
 ) {
+  assert(Number.isSafeInteger(batchSize) && batchSize > 0, 'Replay batch size must be a positive integer');
   const revisions = new Map();
   const cases = new Set();
   for (const item of plan) {
@@ -30,14 +32,24 @@ export async function replayGroups(
     revisions.set(item.source_revision, group);
   }
   await writeFile(path.join(run, 'plan.json'), JSON.stringify(plan, null, 2));
+  // Historical source-map WASM allocators retain memory across workers. Bound
+  // process lifetime without changing pinned dependencies or dropping cases.
+  const batches = [...revisions].flatMap(([revision, items]) => {
+    const result = [];
+    for (let offset = 0; offset < items.length; offset += batchSize) {
+      result.push({ revision, batch: result.length, items: items.slice(offset, offset + batchSize) });
+    }
+    return result;
+  });
   const groups = [];
   const logs = [];
-  for (const [revision, items] of revisions) {
-    const directory = revisions.size === 1 ? run : path.join(run, 'groups', revision);
+  for (const { revision, batch, items } of batches) {
+    const directory = batches.length === 1 ? run : path.join(run, 'groups', `${revision}-${batch}`);
     await mkdir(directory, { recursive: true });
     const planPath = path.join(directory, 'plan.json');
-    if (revisions.size !== 1) await writeFile(planPath, JSON.stringify(items, null, 2));
-    const heading = revisions.size === 1 ? '' : `\n# Replay source ${revision} (${items.length} cases)\n`;
+    if (batches.length !== 1) await writeFile(planPath, JSON.stringify(items, null, 2));
+    const heading =
+      batches.length === 1 ? '' : `\n# Replay source ${revision} batch ${batch} (${items.length} cases)\n`;
     if (heading) stdout(heading);
     let result;
     try {
@@ -61,6 +73,7 @@ export async function replayGroups(
     logs.push(heading + log);
     groups.push({
       source_revision: revision,
+      batch,
       attempted: items.length,
       ava_exit_code: result.status,
       signal: result.signal ?? undefined,
@@ -69,7 +82,7 @@ export async function replayGroups(
       log: logPath,
     });
   }
-  if (revisions.size !== 1) await writeFile(path.join(run, 'ava.log'), logs.join(''));
+  if (batches.length !== 1) await writeFile(path.join(run, 'ava.log'), logs.join(''));
   assert.equal(
     groups.reduce((count, group) => count + group.attempted, 0),
     plan.length
