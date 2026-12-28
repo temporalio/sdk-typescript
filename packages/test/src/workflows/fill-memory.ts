@@ -20,6 +20,7 @@ export async function fillMemory(): Promise<number> {
   // whole process rather than just the Worker Thread. Hence, we wrap the code in an `eval` block.
 
   const accumulator = [];
+  // oxlint-disable-next-line no-eval -- Delay V8 optimization for this memory exhaustion fixture.
   eval(`
     for (let i = 0; i < 2048; i++) {
       accumulator.push(new Array(1024 * 1024 * 2).fill(i));

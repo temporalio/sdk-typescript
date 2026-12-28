@@ -218,7 +218,7 @@
   "rules": {
     "array-callback-return": "error",
     "no-constructor-return": "error",
-    "no-eval": "off",
+    "no-extend-native": "error",
     "no-import-assign": "off",
     "no-loop-func": "error",
     "no-new-wrappers": "error",

@@ -211,6 +211,7 @@ test('ProtobufJSONPayloadConverter converts binary', (t) => {
 test(`SearchAttributePayloadConverter doesn't fail if Array.prototype contains enumerable properties`, (t) => {
   try {
     const converter = new SearchAttributePayloadConverter();
+    // oxlint-disable-next-line no-extend-native -- Exercise the converter with an enumerable prototype property.
     Object.defineProperty(Array.prototype, 'foo', {
       configurable: true,
       value: 123,
