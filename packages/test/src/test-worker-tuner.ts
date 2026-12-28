@@ -19,9 +19,16 @@ const activities = {
   async hiActivity(): Promise<string> {
     return 'hi';
   },
+  async hiLocalActivity(): Promise<string> {
+    return 'hi local';
+  },
 };
 
 const proxyActivities = wf.proxyActivities<typeof activities>({
+  startToCloseTimeout: '5s',
+});
+
+const proxyLocalActivities = wf.proxyLocalActivities<typeof activities>({
   startToCloseTimeout: '5s',
 });
 
@@ -31,6 +38,7 @@ export async function successString(): Promise<string> {
 
 export async function doesActivity(): Promise<string> {
   await proxyActivities.hiActivity();
+  await proxyLocalActivities.hiLocalActivity();
   return 'success';
 }
 
@@ -273,6 +281,9 @@ class MySS<SI extends SlotInfo> implements CustomSlotSupplier<SI> {
   releasedWithInfo = 0;
   seenStickyFlags = new Set<boolean>();
   seenSlotTypes = new Set<string>();
+  markedUsedInfos: SlotInfo[] = [];
+  releasedInfos: SlotInfo[] = [];
+  permitSlotInfos = new Map<SlotPermit, SlotInfo>();
   t: ExecutionContext;
 
   constructor(testCtx: ExecutionContext) {
@@ -294,16 +305,56 @@ class MySS<SI extends SlotInfo> implements CustomSlotSupplier<SI> {
     this.t.truthy(ctx.slotInfo);
     this.t.truthy(ctx.permit);
     this.t.true((ctx.permit as any).isTry !== undefined);
+    this.t.false(this.permitSlotInfos.has(ctx.permit));
+    this.assertValidSlotInfo(ctx.slotInfo);
+    this.markedUsedInfos.push(ctx.slotInfo);
+    this.permitSlotInfos.set(ctx.permit, ctx.slotInfo);
     this.markedUsed++;
   }
 
   releaseSlot(ctx: SlotReleaseContext<SI>): void {
     this.t.truthy(ctx.permit);
+    const markedInfo = this.permitSlotInfos.get(ctx.permit);
     // Info may not be present for un-used slots
     if (ctx.slotInfo !== undefined) {
+      this.assertValidSlotInfo(ctx.slotInfo);
+      this.t.truthy(markedInfo);
+      this.t.deepEqual(ctx.slotInfo, markedInfo);
+      this.releasedInfos.push(ctx.slotInfo);
       this.releasedWithInfo++;
+    } else {
+      this.t.is(markedInfo, undefined);
     }
+    this.permitSlotInfos.delete(ctx.permit);
     this.released++;
+  }
+
+  private assertValidSlotInfo(info: SlotInfo) {
+    switch (info.type) {
+      case 'workflow':
+        this.t.is(typeof info.workflowType, 'string');
+        this.t.true(info.workflowType.length > 0);
+        this.t.is(typeof info.isSticky, 'boolean');
+        break;
+      case 'activity':
+        this.t.is(typeof info.activityType, 'string');
+        this.t.true(info.activityType.length > 0);
+        break;
+      case 'local-activity':
+        this.t.is(typeof info.activityType, 'string');
+        this.t.true(info.activityType.length > 0);
+        break;
+      case 'nexus':
+        this.t.is(typeof info.service, 'string');
+        this.t.true(info.service.length > 0);
+        this.t.is(typeof info.operation, 'string');
+        this.t.true(info.operation.length > 0);
+        break;
+      default: {
+        const exhaustive: never = info;
+        this.t.fail(`Unexpected slot info type: ${JSON.stringify(exhaustive)}`);
+      }
+    }
   }
 
   private reserveAsserts(ctx: SlotReserveContext) {
@@ -343,9 +394,16 @@ test('Custom slot supplier works', async (t) => {
   t.true(slotSupplier.reserved === slotSupplier.released || slotSupplier.reserved === slotSupplier.released + 1);
 
   t.is(slotSupplier.markedUsed, slotSupplier.releasedWithInfo);
+  t.is(slotSupplier.permitSlotInfos.size, 0);
   // TODO: See if it makes sense to change core to lazily do LA reservation
   t.like([...slotSupplier.seenSlotTypes].sort(), ['local-activity', 'activity', 'workflow'].sort());
   t.like([...slotSupplier.seenStickyFlags].sort(), [false, true].sort());
+
+  for (const infos of [slotSupplier.markedUsedInfos, slotSupplier.releasedInfos]) {
+    t.true(infos.some((info) => info.type === 'workflow' && info.workflowType === 'doesActivity' && !info.isSticky));
+    t.true(infos.some((info) => info.type === 'activity' && info.activityType === 'hiActivity'));
+    t.true(infos.some((info) => info.type === 'local-activity' && info.activityType === 'hiLocalActivity'));
+  }
 });
 
 class BlockingSlotSupplier<SI extends SlotInfo> implements CustomSlotSupplier<SI> {
