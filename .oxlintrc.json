@@ -228,6 +228,7 @@
     "typescript/no-base-to-string": "off",
     "typescript/no-confusing-non-null-assertion": "error",
     "typescript/no-duplicate-type-constituents": "off",
+    "typescript/no-misused-promises": ["error", { "checksVoidReturn": false }],
     "typescript/no-mixed-enums": "error",
     "typescript/no-misused-spread": "off",
     "typescript/no-non-null-asserted-nullish-coalescing": "error",

@@ -301,7 +301,7 @@ export class GlobalHandlers {
     // This also is set globally for the isolate (worker thread), which is insignificant unless the worker is run in debug mode
     try {
       this.stopPromiseHook = v8.promiseHooks.createHook({
-        init: (promise: Promise<unknown>, parent: Promise<unknown>) => {
+        init: (promise: Promise<unknown>, parent?: Promise<unknown>) => {
           // Only run in workflow context
           const activator = getActivator(promise);
           if (!activator) return;
@@ -349,7 +349,7 @@ export class GlobalHandlers {
             callsite?.getFileName() === null &&
             /^(Function|Promise)\.(race|all|allSettled|any)$/.test(formatCallsiteName(callsite) ?? '');
           if (
-            currentAggregation &&
+            currentAggregation !== undefined &&
             first?.getFileName() === null &&
             formatCallsiteName(first) === 'Promise.then' &&
             isAggregation(second)
@@ -370,7 +370,7 @@ export class GlobalHandlers {
           store.promiseToStack.set(promise, stackTrace);
           // In case of Promise.race and friends we might have multiple "parents"
           const parents = store.childToParent.get(promise) ?? new Set();
-          if (parent) {
+          if (parent !== undefined) {
             parents.add(parent);
           }
           store.childToParent.set(promise, parents);
