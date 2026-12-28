@@ -215,6 +215,9 @@ export function coerceToHandlerError(err: unknown): nexus.HandlerError {
           return new nexus.HandlerError('NOT_IMPLEMENTED', undefined, { cause: err });
         case status.DEADLINE_EXCEEDED:
           return new nexus.HandlerError('UPSTREAM_TIMEOUT', undefined, { cause: err });
+        case status.OK:
+          // A ServiceError carrying OK still uses the fallback error below.
+          break;
       }
     }
   }

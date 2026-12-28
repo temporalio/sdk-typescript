@@ -159,7 +159,11 @@ export function rethrowKnownErrorTypes(err: GrpcServiceError): void {
           err.stack = err.stack?.replace(/^.*$/m, `${err.name}: ${err.code} ${grpcStatus[err.code]}: ${err.message}`);
           throw err;
         }
+        break;
       }
+      default:
+        // Leave other details to the caller's original gRPC error handling.
+        break;
     }
   }
 }

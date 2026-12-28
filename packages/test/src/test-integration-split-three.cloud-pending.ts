@@ -204,6 +204,9 @@ test(
           // For some insane reason when proto reads this event it mangles the number to 4.19999999 something. Thanks Javascript.
           t.assert(approximatelyEqual(event.activityTaskScheduledEventAttributes?.priority?.fairnessWeight, 4.2));
           break;
+        default:
+          // This test inspects only the events with priority settings.
+          break;
       }
     }
   }

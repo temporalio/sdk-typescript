@@ -243,6 +243,8 @@ export class DefaultFailureConverter implements FailureConverter {
         case 'NON_RETRYABLE':
           retryableOverride = false;
           break;
+        case undefined:
+          break;
       }
 
       const rawErrorType = failure.nexusHandlerFailureInfo.type || '';
@@ -402,6 +404,8 @@ export class DefaultFailureConverter implements FailureConverter {
               break;
             case false:
               retryBehavior = encodeNexusHandlerErrorRetryBehavior('NON_RETRYABLE');
+              break;
+            case undefined:
               break;
           }
 
