@@ -235,6 +235,7 @@
     "typescript/no-useless-empty-export": "off",
     "typescript/require-array-sort-compare": "off",
     "typescript/restrict-template-expressions": "off",
+    "typescript/switch-exhaustiveness-check": ["error", { "considerDefaultExhaustiveForUnions": true }],
     "typescript/unbound-method": "off",
     "no-unused-vars": "off",
     "typescript/no-floating-promises": "off"

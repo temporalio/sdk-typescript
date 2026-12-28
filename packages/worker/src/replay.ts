@@ -45,10 +45,11 @@ export function evictionReasonToReplayError(
       );
     case EvictionReason.LANG_FAIL:
       return new ReplayError(`Replay failed due workflow task failure. Details: ${evictJob.message}`);
-    // Both of these reasons are not considered errors.
+    // These reasons are not considered errors.
     // LANG_REQUESTED is used internally by Core to support duplicate runIds during replay.
     case EvictionReason.LANG_REQUESTED:
     case EvictionReason.CACHE_FULL:
+    case EvictionReason.WORKFLOW_EXECUTION_ENDING:
       return undefined;
     case undefined:
     case null:
