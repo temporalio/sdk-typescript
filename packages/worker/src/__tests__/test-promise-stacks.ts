@@ -273,13 +273,14 @@ testWithPromiseHooks('promise hooks do not accumulate generated scripts under V8
       );
       await new Promise((r) => setImmediate(r));
       const vmAnon = (await session.post('Profiler.takePreciseCoverage')).result.filter((s) => s.url === '').length;
+      const vmTracked = ctx.__TEMPORAL_ACTIVATOR__.promiseStackStore.promiseToStack.size;
 
       globalHandlers.uninstall();
       await session.post('Profiler.stopPreciseCoverage');
       await session.post('Profiler.disable');
       session.disconnect();
 
-      process.stdout.write(JSON.stringify({ hostAnon, vmAnon }));
+      process.stdout.write(JSON.stringify({ hostAnon, vmAnon, vmTracked }));
     })().catch((err) => {
       console.error(err);
       process.exit(1);
@@ -288,9 +289,15 @@ testWithPromiseHooks('promise hooks do not accumulate generated scripts under V8
 
   const stdout = execFileSync(process.execPath, ['--no-compilation-cache', '-e', probe], {
     encoding: 'utf8',
+    timeout: 30_000,
   });
-  const { hostAnon, vmAnon } = JSON.parse(stdout) as { hostAnon: number; vmAnon: number };
+  const { hostAnon, vmAnon, vmTracked } = JSON.parse(stdout) as {
+    hostAnon: number;
+    vmAnon: number;
+    vmTracked: number;
+  };
 
+  t.true(vmTracked > 0, `Expected VM promise hook to track promises, got ${vmTracked}`);
   t.true(hostAnon <= 2, `Expected at most 2 anonymous scripts for 100 host promises, got ${hostAnon}`);
   t.true(vmAnon <= 2, `Expected at most 2 anonymous scripts for 100 VM promises, got ${vmAnon}`);
 });
