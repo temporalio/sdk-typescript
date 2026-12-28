@@ -82,11 +82,22 @@ function cutoffStructuredStackTrace(stackTrace: StackTraceFileLocation[]): void 
   }
 }
 
-function getActivator(promise: Promise<any>): Activator | undefined {
+const realmGlobalsByFunctionCtor = new WeakMap<FunctionConstructor, typeof globalThis>();
+
+function getRealmGlobal(promise: Promise<any>): typeof globalThis {
   // Access the global scope associated with the promise (unique per workflow - vm.context)
   // See for reference https://github.com/patriksimek/vm2/issues/32
-  const ctor = promise.constructor.constructor;
-  return ctor('return globalThis.__TEMPORAL_ACTIVATOR__')();
+  const ctor = promise.constructor.constructor as FunctionConstructor;
+  let realmGlobal = realmGlobalsByFunctionCtor.get(ctor);
+  if (realmGlobal === undefined) {
+    realmGlobal = ctor('return globalThis')() as typeof globalThis;
+    realmGlobalsByFunctionCtor.set(ctor, realmGlobal);
+  }
+  return realmGlobal;
+}
+
+function getActivator(promise: Promise<any>): Activator | undefined {
+  return getRealmGlobal(promise).__TEMPORAL_ACTIVATOR__;
 }
 
 /**
@@ -303,14 +314,13 @@ export class GlobalHandlers {
       this.stopPromiseHook = v8.promiseHooks.createHook({
         init: (promise: Promise<unknown>, parent: Promise<unknown>) => {
           // Only run in workflow context
-          const activator = getActivator(promise);
+          const realmGlobal = getRealmGlobal(promise);
+          const activator = realmGlobal.__TEMPORAL_ACTIVATOR__;
           if (!activator) return;
           const store = activator.promiseStackStore;
           // TODO: hide this somehow: defineProperty + symbol
           (promise as any).runId = activator.info.runId;
-          const fn = promise.constructor.constructor;
-          const errorLookup = fn('return globalThis.Error') as () => ErrorConstructor;
-          const captured = new (errorLookup())() as UnformattedStackTraceError;
+          const captured = new realmGlobal.Error() as UnformattedStackTraceError;
           captured[unformattedStackTraceSymbol] = true;
           const raw = captured.stack as unknown as NodeJS.CallSite[];
           if (!Array.isArray(raw)) return;
