@@ -582,6 +582,12 @@ export interface WorkerOptions {
    * guarantees, please consider using local activities instead. For use cases that require
    * _exactly-once_ or _at-most-once_ execution guarantees, please consider using regular activities.
    *
+   * Sink function arguments are copied out of the Workflow isolate using the structured clone
+   * algorithm (via `structuredClone` when available, and `postMessage`), which drops class
+   * prototypes and custom properties on `Error` subclasses (such as `ApplicationFailure`'s `type`,
+   * `details`, and `nonRetryable`). Extract any custom fields into a plain object before passing
+   * them to a sink. See {@link SinkFunction} for details.
+   *
    * Sink names starting with `__temporal_` are reserved for use by the SDK itself. Do not register
    * or use such sink. Registering a sink named `defaultWorkerLogger` to redirect workflow logs to a
    * custom logger is deprecated. Register a custom logger through {@link Runtime.logger} instead.
