@@ -159,12 +159,7 @@ for(const p of process.argv.slice(3)) console.log(JSON.stringify({path:p,
     output,
     execute,
     commands,
-    config: {
-      repository: 'temporalio/sdk-rust',
-      source_revision: 'c'.repeat(40),
-      sha256: sha256(await readFile(executable)),
-      asset_url: 'https://github.com/temporalio/sdk-rust/releases/download/v1/core-history',
-    },
+    comparatorRevision: 'c'.repeat(40),
   };
 }
 
@@ -174,6 +169,10 @@ test('release orchestration exercises baseline/raw/sanitized/staged/combined rep
   assert.equal(result.cases, 1);
   assert.equal(input.commands.filter((args) => args[0] === 'history:replay').length, 8);
   const update = JSON.parse(await readFile(path.join(result.update, 'update.json')));
+  assert.deepEqual(update.comparator, {
+    source_revision: input.comparatorRevision,
+    sha256: sha256(await readFile(input.executable)),
+  });
   assert.equal(update.replay.length, 2);
   assert.equal(update.noop, false);
   assert.equal((await files(path.join(result.update, 'typescript'), 'manifest.json')).length, 1);

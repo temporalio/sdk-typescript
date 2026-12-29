@@ -57,10 +57,10 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
-      - name: Require reviewed immutable corpus and comparator pins
+      - name: Require a reviewed immutable corpus pin
         id: pins
         working-directory: ${{ github.workspace }}
-        run: node scripts/history-corpus/release-config.mjs >> "$GITHUB_OUTPUT"
+        run: node scripts/history-corpus/ci.mjs ref --github-output "$GITHUB_OUTPUT"
 
       - name: Create a deterministic public capture checkout
         working-directory: ${{ github.workspace }}
@@ -110,29 +110,31 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: temporalio/sdk-history-corpus
-          ref: ${{ steps.pins.outputs.corpus }}
+          ref: ${{ steps.pins.outputs.sha }}
           path: history-corpus
           persist-credentials: false
 
-      - name: Download and verify the reviewed shared comparator
-        env:
-          COMPARATOR_URL: ${{ steps.pins.outputs.url }}
-          COMPARATOR_SHA256: ${{ steps.pins.outputs.sha256 }}
+      - name: Build the comparator from this SDK's Core submodule
+        working-directory: /sdk-typescript/packages/core-bridge/sdk-core
         run: |
-          curl --fail --location --proto '=https' "$COMPARATOR_URL" --output "$RUNNER_TEMP/core-history"
-          printf '%s  %s\n' "$COMPARATOR_SHA256" "$RUNNER_TEMP/core-history" | sha256sum --check --strict
-          chmod 755 "$RUNNER_TEMP/core-history"
+          if [[ ! -f crates/core-history/Cargo.toml ]]; then
+            echo "::error::Update the SDK Core submodule to a revision that includes core-history."
+            exit 1
+          fi
+          cargo build --release --locked -p core-history --bin core-history
 
       - name: Capture every eligible opt-in, validate, sanitize, deduplicate and stage
         id: export
         env:
-          BASELINE_SHA: ${{ steps.pins.outputs.corpus }}
+          BASELINE_SHA: ${{ steps.pins.outputs.sha }}
         run: |
+          comparator_source="$PWD/packages/core-bridge/sdk-core"
           node scripts/history-corpus/release.mjs run \
             --baseline "$GITHUB_WORKSPACE/history-corpus/typescript" \
             --baseline-ref "$BASELINE_SHA" \
             --attestation build/history-corpus/release-runtime.json \
-            --comparator "$RUNNER_TEMP/core-history" \
+            --comparator "$comparator_source/target/release/core-history" \
+            --comparator-revision "$(git -C "$comparator_source" rev-parse HEAD)" \
             --output build/history-corpus/release-export
           node -e 'const u=require("./build/history-corpus/release-export/update/update.json"); console.log("cases="+u.cases.length)' >> "$GITHUB_OUTPUT"
 

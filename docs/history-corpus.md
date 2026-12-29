@@ -196,11 +196,9 @@ without putting either stand-in into the downstream patch.
 
 The existing `release-publish.yml` runs history validation alongside npm staging,
 after the release-tag check. It does not publish packages or update the SDK corpus
-pin. Before doing work it requires the reviewed corpus SHA and
-`packages/test/history-corpus-comparator.json`: a full reviewed SDK Core source
-revision, canonical shared `core-history` release-asset URL, and exact executable
-SHA-256. Required placeholders fail closed; moving refs, alternate providers and
-unverified binaries are not accepted.
+pin. It requires the reviewed corpus SHA and an SDK Core submodule revision that
+includes `core-history`. It builds the comparator from that checkout using
+Cargo's lockfile; no binary release or extra source pin is required.
 
 The job creates a deterministic `/sdk-typescript` checkout of the release commit
 and installs frozen dependencies there. This public path matters: stack-query
@@ -295,7 +293,7 @@ baseline manifest/history/sidecar against the immutable Git pin and requires
 strict current-runtime evidence, rather than fabricating historical producing
 receipts. Baseline representatives take precedence over equivalent fresh cases.
 It calls `core-history fingerprint HISTORY.json ...` and consumes JSONL results.
-The workflow supplies the checksum-verified comparator; the planner never builds
+The workflow builds the comparator from the SDK's Core submodule; the planner never builds
 or downloads a substitute, changes the SDK pin, or uses an alternate comparator.
 Comparator errors retain the affected cases and report why.
 

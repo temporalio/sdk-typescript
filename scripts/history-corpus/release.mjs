@@ -11,7 +11,6 @@ import { assertCorpusPaths, sanitizeCorpus } from './path-hygiene.mjs';
 import { fullSelection } from './selection.mjs';
 import { installRuntime, verifyRuntime, publicRuntimeIdentity } from './release-runtime.mjs';
 import { publicationPlan } from './publication.mjs';
-import { comparatorConfig } from './release-config.mjs';
 
 export async function runRelease({
   root,
@@ -19,8 +18,8 @@ export async function runRelease({
   baselineRef,
   attestationFile,
   executable,
+  comparatorRevision,
   output,
-  config,
   execute = spawnSync,
 }) {
   assert(
@@ -36,8 +35,7 @@ export async function runRelease({
     tag = `v${version}`;
   assert.equal(git('rev-parse', `${tag}^{commit}`), source, 'Capture must run the release tag, not main');
   approvedRevision(baselineRef);
-  comparatorConfig(config);
-  assert.equal(sha256(await readFile(executable)), config.sha256, 'Comparator binary does not match reviewed checksum');
+  approvedRevision(comparatorRevision, 'Core comparator source revision');
   for (const key of [
     'TEMPORAL_ADDRESS',
     'TEMPORAL_NAMESPACE',
@@ -182,7 +180,7 @@ export async function runRelease({
     noop: !additions.length,
     replay: receipts,
     runtime: publicRuntimeIdentity(runtime),
-    comparator: { source_revision: config.source_revision, sha256: config.sha256 },
+    comparator: { source_revision: comparatorRevision, sha256: plan.comparator.sha256 },
     comparison: plan.summary,
   };
   await writeFile(path.join(update, 'update.json'), JSON.stringify(report, null, 2));
@@ -201,14 +199,12 @@ async function main() {
     await mkdir(path.dirname(args[1]), { recursive: true });
     await writeFile(args[1], JSON.stringify(attestation, null, 2));
   } else if (command === 'run') {
+    const keys = ['baseline', 'baseline-ref', 'attestation', 'comparator', 'comparator-revision', 'output'];
     const { values } = parseArgs({
       args,
-      options: Object.fromEntries(
-        ['baseline', 'baseline-ref', 'attestation', 'comparator', 'output'].map((key) => [key, { type: 'string' }])
-      ),
+      options: Object.fromEntries(keys.map((key) => [key, { type: 'string' }])),
     });
-    for (const key of ['baseline', 'baseline-ref', 'attestation', 'comparator', 'output'])
-      assert(values[key], `Missing --${key}`);
+    for (const key of keys) assert(values[key], `Missing --${key}`);
     console.log(
       JSON.stringify(
         await runRelease({
@@ -217,8 +213,8 @@ async function main() {
           baselineRef: values['baseline-ref'],
           attestationFile: path.resolve(values.attestation),
           executable: path.resolve(values.comparator),
+          comparatorRevision: values['comparator-revision'],
           output: path.resolve(values.output),
-          config: JSON.parse(await readFile('packages/test/history-corpus-comparator.json')),
         }),
         null,
         2

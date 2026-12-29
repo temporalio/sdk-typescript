@@ -1,6 +1,0 @@
-{
-  "repository": "temporalio/sdk-rust",
-  "source_revision": "REQUIRED_REVIEWED_COMPARATOR_SHA",
-  "asset_url": "REQUIRED_REVIEWED_CORE_HISTORY_ASSET_URL",
-  "sha256": "REQUIRED_REVIEWED_CORE_HISTORY_SHA256"
-}
