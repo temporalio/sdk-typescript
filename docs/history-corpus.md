@@ -159,6 +159,16 @@ paths. Runtime selection and replay role apply unchanged to every batch.
 
 ### Pinned downstream CI
 
+One existing integration lane (Linux x64 / Node 22) also captures opted-in SDK
+tests during its normal suite run. It does not run the suite a second time or
+enable capture-only selection: ordinary tests still execute. After the complete
+SDK test invocation passes, including teardown, `ci.mjs test` finalizes candidates,
+checks their PR source/SDK/environment identities and storage checksums, and
+strictly replays every fresh case with the PR's SDK. Failed test invocations
+finalize no cases; explicit no-completed-task omissions are reported. Fresh
+artifacts remain under `build/history-corpus/pr`, are uploaded for 14 days for
+diagnosis, and never update the pinned corpus or run publication/deduplication.
+
 The pull-request `history-replay` job builds the SDK under test, checks out
 `temporalio/sdk-history-corpus` at the full reviewed commit in
 `packages/test/history-corpus-ref`, fetches the SDK refs documented by

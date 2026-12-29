@@ -201,7 +201,11 @@ jobs:
       - name: Run Tests (Node)
         if: matrix.node != 'bun'
         run: |
-          pnpm --filter @temporalio/test run test &
+          if [ "$CAPTURE_PR_HISTORIES" = true ]; then
+            node scripts/history-corpus/ci.mjs test &
+          else
+            pnpm --filter @temporalio/test run test &
+          fi
           core_pid=$!
           pnpm --recursive --parallel --workspace-concurrency=1 --stream --filter '!@temporalio/test' run test &
           rest_pid=$!
@@ -212,6 +216,7 @@ jobs:
         env:
           RUN_INTEGRATION_TESTS: true
           REUSE_V8_CONTEXT: ${{ matrix.reuse-v8-context }}
+          CAPTURE_PR_HISTORIES: ${{ matrix.platform == 'linux-x64' && matrix.node == 22 }}
 
       - name: Run Tests (Bun)
         if: matrix.node == 'bun'
@@ -231,6 +236,15 @@ jobs:
 
       # (Per-package results are printed by the wrapper into the "Run Tests" log
       # above, and aggregated across all jobs by the `ci-summary` job below.)
+
+      - name: Upload fresh PR histories
+        if: always() && matrix.platform == 'linux-x64' && matrix.node == 22
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: typescript-pr-histories-${{ github.run_attempt }}
+          path: build/history-corpus/pr
+          retention-days: 14
+          if-no-files-found: ignore
 
       - name: Upload test logs
         id: upload-test-logs

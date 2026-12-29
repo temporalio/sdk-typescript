@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as grpc from '@grpc/grpc-js';
 import { temporal } from '@temporalio/proto';
 import { TestWorkflowEnvironment } from '@temporalio/testing';
@@ -27,6 +28,7 @@ interface Scope {
   id: string;
   title: string;
   registrationTitle?: string;
+  testFile?: string;
   factory?: ReplayFactoryReference;
   profiles?: Record<string, ReplayFactoryReference>;
   roots: Map<string, Execution>;
@@ -329,7 +331,8 @@ export async function observeTest(
   selection: ReplayFactorySelection,
   title: string,
   body: () => unknown,
-  registrationTitle: string = title
+  registrationTitle: string = title,
+  testFile?: string
 ): Promise<void> {
   const profiles = 'profiles' in selection ? selection.profiles : undefined;
   for (const factory of profiles ? Object.values(profiles) : [selection as ReplayFactoryReference]) {
@@ -341,6 +344,7 @@ export async function observeTest(
   else scope.factory = selection as ReplayFactoryReference;
   scope.title = title;
   scope.registrationTitle = registrationTitle;
+  if (testFile) scope.testFile = 'lib/' + path.relative(path.resolve(__dirname, '..'), fileURLToPath(testFile));
   scopes.add(scope);
   await context.run(scope, async () => {
     const result = body();
@@ -417,7 +421,7 @@ async function collect(scope: Scope, env: Environment): Promise<void> {
       workflow_environment: 'local',
       test: scope.title,
       registration_title: scope.registrationTitle,
-      test_file: process.env.TEMPORAL_HISTORY_TEST_FILE,
+      test_file: scope.testFile ?? process.env.TEMPORAL_HISTORY_TEST_FILE,
       replay_factory: recipe.factory,
       worker_profile: recipe.profile,
       capture_origin: execution.origin,

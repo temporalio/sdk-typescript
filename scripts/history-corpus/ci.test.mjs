@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { approvedRevision, fetchSources } from './ci.mjs';
+import { approvedRevision, fetchSources, testWithHistories } from './ci.mjs';
+import { files, sha256 } from './protocol.mjs';
 
 test('approved corpus pins require reviewed full SHAs, never branches or an unreviewed placeholder', () => {
   assert.equal(approvedRevision('a'.repeat(40) + '\n'), 'a'.repeat(40));
@@ -62,4 +64,96 @@ test('trusted corpus sources fetch exact documented refs and reject missing, wro
   await assert.rejects(fetchSources(corpus, { repository: target }), /does not resolve/);
   await writeIndex([{ revision: 'b'.repeat(40), ref: 'refs/heads/missing' }]);
   await assert.rejects(fetchSources(corpus, { repository: target }), /Command failed/);
+});
+
+async function prFixture({ testExit = 0, replayExit = 0, wrongSource = false } = {}) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ts-pr-histories-'));
+  await mkdir(path.join(root, 'packages/worker'), { recursive: true });
+  await writeFile(path.join(root, 'packages/worker/package.json'), '{"version":"1.0.0"}');
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  execFileSync('git', ['add', '.'], { cwd: root });
+  execFileSync(
+    'git',
+    [
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.invalid',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '-qm',
+      'source',
+    ],
+    { cwd: root }
+  );
+  const calls = [];
+  const execute = (command, args, options) => {
+    assert.equal(command, 'pnpm');
+    calls.push(args);
+    if (calls.length === 1) {
+      assert.deepEqual(args, ['--filter', '@temporalio/test', 'run', 'test']);
+      assert.equal(options.env.TEMPORAL_HISTORY_ONLY, undefined, 'The normal suite must not become capture-only');
+      const history = Buffer.from('{"events":[]}');
+      const payload = Buffer.from('original storage bytes');
+      const stage = options.env.TEMPORAL_HISTORY_STAGE;
+      mkdirSync(stage + '/execution.storage/payloads', { recursive: true });
+      writeFileSync(stage + '/execution.history.json', history);
+      writeFileSync(stage + `/execution.storage/payloads/${sha256(payload)}.payload`, payload);
+      writeFileSync(
+        stage + '/execution.manifest.json',
+        JSON.stringify({
+          schema_version: 1,
+          source_revision: wrongSource ? 'b'.repeat(40) : options.env.TEMPORAL_HISTORY_SOURCE,
+          producing_sdk_revision: options.env.TEMPORAL_HISTORY_PRODUCING_REVISION,
+          producing_sdk_version: '1.0.0',
+          workflow_environment: 'local',
+          test_file: 'lib/test-fixture.js',
+          workflow_id: 'workflow',
+          run_id: 'concrete-run',
+          replay_factory: { module: 'packages/test/src/replay-fixture.ts', export: 'makeReplay' },
+          history_sha256: sha256(history),
+          in_memory_storage: {
+            schema_version: 1,
+            drivers: [
+              {
+                name: 'mem',
+                entries: [
+                  { claim: { id: 'mem-0' }, file: `payloads/${sha256(payload)}.payload`, sha256: sha256(payload) },
+                ],
+              },
+            ],
+          },
+        })
+      );
+      return { status: testExit };
+    }
+    assert.equal(args[0], 'history:replay');
+    assert.deepEqual(args.slice(2), ['--role', 'current']);
+    assert(!options.env.TEMPORAL_HISTORY_STAGE, 'Replay must not recapture tests');
+    return { status: replayExit };
+  };
+  return { root, execute, calls };
+}
+
+test('PR lane runs the ordinary suite exactly once, then validates and strictly replays fresh histories', async () => {
+  const input = await prFixture();
+  const report = await testWithHistories(input);
+  assert.equal(report.finalized, true);
+  assert.equal(report.retained, 1);
+  assert.equal(input.calls.length, 2);
+  const manifests = await files(path.join(input.root, 'build/history-corpus/pr/cases'), 'manifest.json');
+  assert.equal(manifests.length, 1);
+});
+
+test('PR test failures withhold candidates; wrong identities and replay failures remain hard failures', async () => {
+  const failed = await prFixture({ testExit: 1 });
+  await assert.rejects(testWithHistories(failed), /integration tests failed/);
+  assert.equal(failed.calls.length, 1);
+  const report = JSON.parse(await readFile(path.join(failed.root, 'build/history-corpus/pr/capture-report.json')));
+  assert.equal(report.finalized, false);
+  const wrong = await prFixture({ wrongSource: true });
+  await assert.rejects(testWithHistories(wrong), /Wrong PR source/);
+  assert.equal(wrong.calls.length, 1);
+  await assert.rejects(testWithHistories(await prFixture({ replayExit: 1 })), /failed strict replay/);
 });

@@ -90,6 +90,7 @@ async function harness(histories) {
     'node:crypto': crypto,
     'node:fs/promises': fs,
     'node:path': path,
+    'node:url': require('node:url'),
     '@grpc/grpc-js': { Client },
     '@temporalio/proto': { temporal: { api: { workflowservice: { v1: service } } } },
     '@temporalio/testing': { TestWorkflowEnvironment: Environment },
@@ -109,6 +110,7 @@ async function harness(histories) {
   vm.runInNewContext(js, {
     module,
     exports: module.exports,
+    __dirname: path.join(stage, 'lib/history-corpus'),
     Buffer,
     process: {
       pid: process.pid,
@@ -175,12 +177,26 @@ test('service observer tracks concurrent tests, setup, multiple roots, children 
   observer.beginScope(second);
   await observer.runInScope(first, () => start('setup'));
   await Promise.all([
-    observer.observeTest(first, factory, 'first [parameter=1]', async () => {
-      await start('root');
-      await start('unprocessed');
-      await assert.rejects(start('failed', true), /RPC failed/);
-    }),
-    observer.observeTest(second, factory, 'second', () => start('other', false, 'SignalWithStartWorkflowExecution')),
+    observer.observeTest(
+      first,
+      factory,
+      'first [parameter=1]',
+      async () => {
+        await start('root');
+        await start('unprocessed');
+        await assert.rejects(start('failed', true), /RPC failed/);
+      },
+      'first',
+      require('node:url').pathToFileURL(path.join(stage, 'lib/test-first.js')).href
+    ),
+    observer.observeTest(
+      second,
+      factory,
+      'second',
+      () => start('other', false, 'SignalWithStartWorkflowExecution'),
+      'second',
+      require('node:url').pathToFileURL(path.join(stage, 'lib/test-second.js')).href
+    ),
   ]);
   await environment.teardown();
   const manifests = await Promise.all(
@@ -196,6 +212,7 @@ test('service observer tracks concurrent tests, setup, multiple roots, children 
   );
   assert.equal(manifests.find((item) => item.run_id === 'other').test, 'second');
   for (const manifest of manifests) {
+    assert.equal(manifest.test_file, manifest.test.startsWith('first') ? 'lib/test-first.js' : 'lib/test-second.js');
     assert.equal(manifest.source_revision, 'a'.repeat(40));
     assert.equal(
       manifest.history_sha256,
