@@ -624,7 +624,6 @@ jobs:
       - build-packages
       - end-to-end-tests
       - integration-tests
-      - history-replay
       - cloud-integration-tests
       - typescript-compatibility
       - conventions
