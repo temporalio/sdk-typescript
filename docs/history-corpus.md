@@ -162,12 +162,17 @@ paths. Runtime selection and replay role apply unchanged to every batch.
 One existing integration lane (Linux x64 / Node 22) also captures opted-in SDK
 tests during its normal suite run. It does not run the suite a second time or
 enable capture-only selection: ordinary tests still execute. After the complete
-SDK test invocation passes, including teardown, `ci.mjs test` finalizes candidates,
-checks their PR source/SDK/environment identities and storage checksums, and
+SDK test invocation passes, including teardown, the same `captureTests` path used
+by release capture finalizes candidates and checks source/SDK/environment
+identities and storage checksums. Then `ci.mjs test`
 strictly replays every fresh case with the PR's SDK. Failed test invocations
 finalize no cases; explicit no-completed-task omissions are reported. Fresh
-artifacts remain under `build/history-corpus/pr`, are uploaded for 14 days for
-diagnosis, and never update the pinned corpus or run publication/deduplication.
+artifacts remain under ignored `build/history-corpus/pr`. Raw histories are not
+uploaded or published, and this gate never changes the pinned corpus or runs
+deduplication. The complete PR lane must produce at least one replayable history.
+Capture skips no enrolled tests beyond AVA's existing runtime conditions; it does
+not infer which conditional registrations should run or introduce per-test
+non-producer declarations.
 
 The pull-request `history-replay` job builds the SDK under test, checks out
 `temporalio/sdk-history-corpus` at the full reviewed commit in

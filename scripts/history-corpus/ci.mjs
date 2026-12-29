@@ -1,77 +1,22 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { files, finalize, sha256, verifiedStorageFiles } from './protocol.mjs';
+import { files } from './protocol.mjs';
 
-export async function testWithHistories({ root = process.cwd(), execute = spawnSync } = {}) {
+export async function testWithHistories({ root = process.cwd(), execute } = {}) {
   const output = path.join(root, 'build/history-corpus/pr');
-  await mkdir(path.dirname(output), { recursive: true });
-  await mkdir(output, { recursive: false });
-  const stage = path.join(output, 'stage'),
-    corpus = path.join(output, 'cases');
-  await mkdir(stage);
-  const source = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
-  assert.equal(
-    execFileSync(
-      'git',
-      [
-        'status',
-        '--porcelain',
-        '--untracked-files=all',
-        '--',
-        'packages',
-        'contrib',
-        'scripts/history-corpus',
-        'package.json',
-        'pnpm-lock.yaml',
-      ],
-      { cwd: root, encoding: 'utf8' }
-    ),
-    '',
-    'Fresh histories must use the committed PR sources'
-  );
-  const version = JSON.parse(await readFile(path.join(root, 'packages/worker/package.json'))).version;
-  const result = execute('pnpm', ['--filter', '@temporalio/test', 'run', 'test'], {
+  const { captureTests } = await import('./capture.mjs');
+  const report = await captureTests({ root, directory: output, corpus: path.join(output, 'cases'), execute });
+  assert.equal(report.ava_exit_code, 0, 'SDK integration tests failed; fresh candidates were not finalized');
+  assert(report.retained + report.exact_repeats > 0, 'The full PR lane produced no replayable histories');
+  const replay = (execute ?? spawnSync)('pnpm', ['history:replay', report.corpus, '--role', 'current'], {
     cwd: root,
     stdio: 'inherit',
-    env: {
-      ...process.env,
-      TEMPORAL_HISTORY_STAGE: stage,
-      TEMPORAL_HISTORY_SOURCE: source,
-      TEMPORAL_HISTORY_SDK: version,
-      TEMPORAL_HISTORY_PRODUCING_REVISION: source,
-      TEMPORAL_HISTORY_PRODUCING_TAG: '',
-    },
+    env: process.env,
   });
-  const exitCode = result.error || result.signal ? 1 : (result.status ?? 1);
-  const report = await finalize(stage, corpus, exitCode);
-  await writeFile(path.join(output, 'capture-report.json'), JSON.stringify(report, null, 2));
-  assert.equal(exitCode, 0, 'SDK integration tests failed; fresh candidates were not finalized');
-  assert(report.finalized);
-  const manifests = await files(corpus, 'manifest.json').catch((error) => {
-    if (error.code !== 'ENOENT') throw error;
-    return [];
-  });
-  for (const file of manifests) {
-    const manifest = JSON.parse(await readFile(file));
-    assert.equal(manifest.source_revision, source, `Wrong PR source: ${file}`);
-    assert.equal(manifest.producing_sdk_revision, source, `Wrong producing revision: ${file}`);
-    assert.equal(manifest.producing_sdk_version, version);
-    assert.equal(manifest.workflow_environment, 'local');
-    assert.match(manifest.test_file, /^lib\/test-[\w.-]+\.js$/);
-    assert.equal(sha256(await readFile(path.join(path.dirname(file), 'history.json'))), manifest.history_sha256);
-    await verifiedStorageFiles(path.dirname(file), manifest.in_memory_storage);
-  }
-  if (manifests.length) {
-    const replay = execute('pnpm', ['history:replay', corpus, '--role', 'current'], {
-      cwd: root,
-      stdio: 'inherit',
-      env: process.env,
-    });
-    assert(!replay.error && !replay.signal && replay.status === 0, 'Fresh PR histories failed strict replay');
-  } else assert(report.omitted > 0, 'No fresh histories or explicit no-completed-task omissions');
+  assert(!replay.error && !replay.signal && replay.status === 0, 'Fresh PR histories failed strict replay');
   return report;
 }
 

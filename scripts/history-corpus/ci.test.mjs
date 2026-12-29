@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { approvedRevision, fetchSources, testWithHistories } from './ci.mjs';
 import { files, sha256 } from './protocol.mjs';
+import { captureTests } from './capture.mjs';
 
 test('approved corpus pins require reviewed full SHAs, never branches or an unreviewed placeholder', () => {
   assert.equal(approvedRevision('a'.repeat(40) + '\n'), 'a'.repeat(40));
@@ -66,10 +67,11 @@ test('trusted corpus sources fetch exact documented refs and reject missing, wro
   await assert.rejects(fetchSources(corpus, { repository: target }), /Command failed/);
 });
 
-async function prFixture({ testExit = 0, replayExit = 0, wrongSource = false } = {}) {
+async function prFixture({ testExit = 0, replayExit = 0, wrongSource = false, testFile, onlyOmissions = false } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'ts-pr-histories-'));
   await mkdir(path.join(root, 'packages/worker'), { recursive: true });
   await writeFile(path.join(root, 'packages/worker/package.json'), '{"version":"1.0.0"}');
+  await writeFile(path.join(root, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n');
   execFileSync('git', ['init', '-q'], { cwd: root });
   execFileSync('git', ['add', '.'], { cwd: root });
   execFileSync(
@@ -92,11 +94,15 @@ async function prFixture({ testExit = 0, replayExit = 0, wrongSource = false } =
     assert.equal(command, 'pnpm');
     calls.push(args);
     if (calls.length === 1) {
-      assert.deepEqual(args, ['--filter', '@temporalio/test', 'run', 'test']);
+      assert.deepEqual(args, testFile ? ['ava', testFile, '--tap'] : ['--filter', '@temporalio/test', 'run', 'test']);
       assert.equal(options.env.TEMPORAL_HISTORY_ONLY, undefined, 'The normal suite must not become capture-only');
       const history = Buffer.from('{"events":[]}');
       const payload = Buffer.from('original storage bytes');
       const stage = options.env.TEMPORAL_HISTORY_STAGE;
+      if (onlyOmissions) {
+        writeFileSync(stage + '/execution.omitted.json', '{"reason":"no completed workflow task"}');
+        return { status: testExit };
+      }
       mkdirSync(stage + '/execution.storage/payloads', { recursive: true });
       writeFileSync(stage + '/execution.history.json', history);
       writeFileSync(stage + `/execution.storage/payloads/${sha256(payload)}.payload`, payload);
@@ -146,6 +152,14 @@ test('PR lane runs the ordinary suite exactly once, then validates and strictly 
   assert.equal(manifests.length, 1);
 });
 
+test('release file captures share source validation, finalization and storage preservation', async () => {
+  const input = await prFixture({ testFile: 'lib/test-fixture.js' });
+  const report = await captureTests({ ...input, testFile: 'lib/test-fixture.js' });
+  assert.equal(report.finalized, true);
+  assert.equal(report.retained, 1);
+  assert.equal(input.calls.length, 1);
+});
+
 test('PR test failures withhold candidates; wrong identities and replay failures remain hard failures', async () => {
   const failed = await prFixture({ testExit: 1 });
   await assert.rejects(testWithHistories(failed), /integration tests failed/);
@@ -156,4 +170,5 @@ test('PR test failures withhold candidates; wrong identities and replay failures
   await assert.rejects(testWithHistories(wrong), /Wrong PR source/);
   assert.equal(wrong.calls.length, 1);
   await assert.rejects(testWithHistories(await prFixture({ replayExit: 1 })), /failed strict replay/);
+  await assert.rejects(testWithHistories(await prFixture({ onlyOmissions: true })), /no replayable histories/);
 });

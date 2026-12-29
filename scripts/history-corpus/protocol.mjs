@@ -49,7 +49,7 @@ export async function files(directory, suffix) {
  * AVA's exit code covers assertions, hooks, teardown, uncaught errors, and worker
  * crashes. Publishing nothing on any failure avoids guessing hook attribution.
  */
-export async function finalize(stage, corpus, exitCode) {
+export async function finalize(stage, corpus, exitCode, expected) {
   const candidates = await files(stage, '.manifest.json');
   const report = {
     ava_exit_code: exitCode,
@@ -68,6 +68,12 @@ export async function finalize(stage, corpus, exitCode) {
     assert.equal(sha256(history), manifest.history_sha256, `Corrupt staged history: ${file}`);
     assert.match(manifest.source_revision, /^[a-f0-9]{40}$/);
     assert.equal(manifest.workflow_environment, 'local');
+    if (expected) {
+      assert.equal(manifest.source_revision, expected.source, `Wrong PR source or capture source: ${file}`);
+      assert.equal(manifest.producing_sdk_revision, expected.sdkRevision, `Wrong producing revision: ${file}`);
+      assert.equal(manifest.producing_sdk_version, expected.version);
+      assert.match(manifest.test_file, /^lib\/test-[\w.-]+\.js$/);
+    }
     assert(manifest.run_id && manifest.replay_factory?.module && manifest.replay_factory?.export);
     const identity = sha256(manifestBytes);
     const directory = path.join(corpus, manifest.producing_sdk_version, identity, manifest.history_sha256);
