@@ -79,7 +79,7 @@ async function main() {
     assert(!argument && !options.length);
     console.log(JSON.stringify(await testWithHistories(), null, 2));
   } else if (command === 'ref') {
-    const pin = argument && argument !== '--github-output' ? argument : 'packages/test/history-corpus-ref';
+    const pin = argument && argument !== '--github-output' ? argument : '.github/history-corpus-revision';
     const args = argument === '--github-output' ? [argument, ...options] : options;
     const revision = approvedRevision(await readFile(pin, 'utf8'));
     if (args.length) {

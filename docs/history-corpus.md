@@ -176,7 +176,7 @@ non-producer declarations.
 
 The pull-request `history-replay` job builds the SDK under test, checks out
 `temporalio/sdk-history-corpus` at the full reviewed commit in
-`packages/test/history-corpus-ref`, fetches the SDK refs documented by
+`.github/history-corpus-revision`, fetches the SDK refs documented by
 `typescript/sources.json`, and strictly replays only `history-corpus/typescript`.
 It starts no Temporal server, exports no histories, and supplies no skip policy.
 Publication path hygiene is checked read-only before replay. CI never sanitizes
@@ -184,11 +184,9 @@ or repairs the pinned corpus in place.
 The source index names the fixed SDK repository, full source commit IDs, and
 durable branch/tag refs. A fetched ref resolving to another commit fails.
 
-The initial downstream CI patch is intentionally **not landable** while the pin
-is `REQUIRED_REVIEWED_CORPUS_SHA`. Publish the exact reviewed SDK source refs
-first, verify their accessibility, import/review the separate corpus PR, then
-replace the placeholder with that central corpus commit in the SDK pin-update
-PR. Never use a moving branch or an artifact-local candidate SHA as the pin.
+Update the pin in an SDK PR after the required SDK source refs are fetchable and
+the reviewed corpus changes are merged. Never use a moving branch or an
+artifact-local candidate SHA as the pin.
 Local validation can substitute a temporary local commit and local source remote
 without putting either stand-in into the downstream patch.
 
