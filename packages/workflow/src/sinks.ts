@@ -20,10 +20,17 @@ import { assertInWorkflowContext } from './global-attributes';
 /**
  * Any function signature can be used for Sink functions as long as the return type is `void`.
  *
- * When calling a Sink function, arguments are copied from the Workflow isolate to the Node.js environment using
- * {@link https://nodejs.org/api/worker_threads.html#worker_threads_port_postmessage_value_transferlist | postMessage}.
-
- * This constrains the argument types to primitives (excluding Symbols).
+ * When calling a Sink function, arguments are cloned out of the Workflow isolate using the
+ * {@link https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm | structured clone algorithm}
+ * (via `structuredClone` when available, and
+ * {@link https://nodejs.org/api/worker_threads.html#worker_threads_port_postmessage_value_transferlist | postMessage}
+ * between the Workflow worker thread and the main Node.js thread).
+ *
+ * Non-cloneable values (such as functions or Symbols) cannot be passed. Class instances lose their
+ * prototype and methods, and `Error` subclasses (such as `ApplicationFailure` or
+ * `ChildWorkflowFailure`) become plain `Error` objects preserving only standard fields such as
+ * `message`, `stack`, and `cause` — custom properties like `type`, `details`, and `nonRetryable`
+ * are dropped. Copy any custom fields into a plain object before calling the sink.
  */
 export type SinkFunction = (...args: any[]) => void;
 
@@ -49,6 +56,10 @@ export interface SinkCall {
  *
  * These Sinks **must** be registered with the Worker in order for this
  * mechanism to work.
+ *
+ * Arguments passed to sink functions are copied with the structured clone algorithm (via
+ * `structuredClone` when available, and `postMessage`), so non-cloneable values fail and `Error`
+ * subclasses lose their subclass type and custom fields. See {@link SinkFunction} for details.
  *
  * @example
  * ```ts
