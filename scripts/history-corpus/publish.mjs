@@ -34,7 +34,6 @@ export async function prepareUpdate(source, checkout) {
     'Worker and native bridge release artifacts are required'
   );
   const git = (...args) => execFileSync('git', args, { cwd: checkout });
-  git('merge-base', '--is-ancestor', update.baseline_revision, 'HEAD');
   const baselinePaths = git('ls-tree', '-rz', '--name-only', update.baseline_revision, '--', 'typescript')
     .toString()
     .split('\0')
@@ -186,12 +185,20 @@ async function main() {
     console.log(JSON.stringify({ existing: existing[0], unchanged: true }));
     return;
   }
+  const git = (...args) => execFileSync('git', args, { cwd: checkout, encoding: 'utf8' }).trim();
+  if (!metadata.noop) {
+    const baseline = approvedRevision(metadata.baseline_revision);
+    try {
+      execFileSync('git', ['cat-file', '-e', `${baseline}^{commit}`], { cwd: checkout, stdio: 'ignore' });
+    } catch {
+      git('fetch', '--no-tags', 'origin', baseline);
+    }
+  }
   const prepared = await prepareUpdate(source, checkout);
   if (!prepared.changed) {
     console.log(JSON.stringify({ noop: true }));
     return;
   }
-  const git = (...args) => execFileSync('git', args, { cwd: checkout, encoding: 'utf8' }).trim();
   const sourceRefs = execFileSync(
     'git',
     ['ls-remote', 'https://github.com/temporalio/sdk-typescript.git', metadata.source_ref, metadata.source_ref + '^{}'],

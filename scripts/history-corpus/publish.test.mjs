@@ -118,6 +118,13 @@ test('append-only publication dry run preserves every existing SDK file and payl
   assert.equal((await prepareUpdate(input.source, input.checkout)).changed, false);
 });
 
+test('publication accepts a non-ancestor baseline with the same corpus files', async () => {
+  const input = await fixture();
+  input.update.baseline_revision = input.git('commit-tree', 'HEAD^{tree}', '-m', 'Independent pinned baseline');
+  await writeFile(input.source + '/update.json', JSON.stringify(input.update));
+  assert.equal((await prepareUpdate(input.source, input.checkout)).changed, true);
+});
+
 test('publication rejects changed baseline, tampered payloads, missing receipts and raw diagnostics before writing', async () => {
   for (const mode of ['baseline', 'payload', 'evidence', 'diagnostic']) {
     const input = await fixture();
