@@ -55,7 +55,6 @@
     "ava": "pnpm -C packages/test exec ava",
     "history:capture": "node scripts/history-corpus/capture.mjs",
     "history:replay": "node scripts/history-corpus/replay.mjs",
-    "history:dedup": "node scripts/history-corpus/dedup.mjs",
     "history:test": "node --test scripts/history-corpus/*.test.mjs"
   },
   "devDependencies": {

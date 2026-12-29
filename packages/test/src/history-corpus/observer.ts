@@ -414,9 +414,6 @@ async function collect(scope: Scope, env: Environment): Promise<void> {
       producing_sdk_version: workerPackage.version,
       producing_sdk_revision: process.env.TEMPORAL_HISTORY_PRODUCING_REVISION,
       producing_tag: process.env.TEMPORAL_HISTORY_PRODUCING_TAG || null,
-      producing_build: process.env.TEMPORAL_HISTORY_BUILD_PROVENANCE
-        ? JSON.parse(process.env.TEMPORAL_HISTORY_BUILD_PROVENANCE)
-        : undefined,
       workflow_environment: 'local',
       test: scope.title,
       registration_title: scope.registrationTitle,

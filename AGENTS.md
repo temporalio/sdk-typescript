@@ -21,7 +21,7 @@ original histories and concrete run IDs, and finalize only after successful AVA
 outcomes including teardown. Historical capture must use the tag's original SDK,
 tests/workflows, Core, and frozen dependencies with backported capture plumbing
 only; report incompatible locks instead of updating them. Keep generated cases and
-experiment artifacts under ignored `build/history-corpus/` and validate retained
+capture artifacts under ignored `build/history-corpus/` and validate retained
 histories on both producing and current SDKs before publication.
 
 For user-facing changes, add a Markdown fragment under `changelog/<category>/`.

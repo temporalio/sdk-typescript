@@ -63,12 +63,12 @@ pnpm history:replay build/history-corpus/cases
 ```
 
 `current` records the actual committed source/runtime revision, not a release tag.
-For an old-version experiment, pass its version instead, e.g. `1.24.0`. That mode
-checks the SDK source and lockfile against `v1.24.0`; only test/capture plumbing may
-differ. Never use current build output to produce an old-version case.
+For release capture, pass the package version instead. That mode checks the SDK
+source and lockfile against its published tag; only test/capture plumbing may
+differ. Capture always uses committed sources in its own SDK checkout.
 
 The capture launcher invokes the repository's AVA command with TAP output.
-Candidates remain in an experiment-specific staging directory until **the entire
+Candidates remain in a capture-specific staging directory until **the entire
 AVA invocation exits successfully**, including assertions, per-test teardown,
 per-test hooks, shared teardown, and worker exit. Any failure finalizes no cases
 from that invocation, including otherwise passing tests. Staged candidates and
@@ -104,20 +104,20 @@ nor omission records is an error.
 
 All generated output is ignored under `build/history-corpus/`:
 
-- `experiments/<version>-<timestamp>/`: provenance, original AVA output, staged
+- `captures/<version>-<timestamp>/`: provenance, original AVA output, staged
   histories, omission records, and finalization counts.
 - `cases/<version>/<identity>/<history-sha256>/`: immutable `manifest.json` and
   unmodified Temporal `history.json`.
 - `replay/<timestamp>/`: historical source snapshots, a per-case replay plan,
   AVA output, and runtime/load-error report.
-- `releases/<version>/`: optional historical plain-source build archives,
-  metadata-only backport patches, inventories, and source commit references.
+- `release-export/`: raw captures, sanitized candidates, comparison reports and
+  validated publication updates produced by the release job.
 
 Manifests distinguish the **test-source commit** from the **producing SDK
 revision/version/tag**, and record the factory, test file/title, registration title
 (separate from a macro's final parametrized title), namespace,
 workflow type/ID, concrete run ID, closed state, and history checksum. Source commits
-must remain available in the attached SDK repository. No Git bundles are used.
+must remain available through documented durable SDK refs. No Git bundles are used.
 
 Replay reads original committed test/workflow/helper sources, transpiles them, and
 rebuilds their bundles against the SDK under test. Historical test-helper packages
@@ -132,12 +132,10 @@ replay and a current-SDK replay are both required before central integration.
 
 Use `--role producing` or `--role current` to emit publication evidence bound to
 each exact manifest/history checksum. `--runtime-root PATH` explicitly selects an
-already-built SDK workspace/archive without rebuilding or changing dependencies.
-For example, run the current launcher with an old runtime:
+already-built SDK workspace without rebuilding or changing dependencies:
 
 ```sh
-pnpm history:replay build/history-corpus/releases/1.24.0/build/history-corpus/cases \
-  --runtime-root build/history-corpus/releases/1.24.0 --role producing
+pnpm history:replay /path/to/cases --runtime-root /path/to/built/sdk --role producing
 pnpm history:replay build/history-corpus/validated-cases --role current
 ```
 
@@ -273,63 +271,17 @@ is cleared before every replay case. Custom callbacks, failure injection, missin
 claims and ambiguous drivers fail closed. External providers are not fetched or
 approximated.
 
-`node scripts/history-corpus/inventory.mjs` writes the repo-wide source-site
-inventory under `build/history-corpus`. Static IDs, unresolved dynamic variants
-and actual replay receipts are distinct. Discovery-only registration probes
-belong in ignored experiment artifacts with an audited file allowlist; they are
-not part of the supported AVA capture path.
-
-## Historical releases
-
-The audited preparation script creates local durable backport commits and plain
-source archives inside this workspace, without switching the current checkout:
-
-```sh
-node scripts/history-corpus/prepare-release.mjs 1.24.0
-```
-
-It retains the release's original tests, workflows, manifests, and dependency
-lockfile. Changes are restricted to capture plumbing, factory declarations, opt-in
-metadata, helper integration, and package script entries. Inspect `backport.patch`
-and `experiment.json`. Follow that tag's contributor instructions to initialize
-its exact Core and build with `pnpm install --frozen-lockfile` and `pnpm build`.
-Coordinate native builds before starting them.
-First check the bridge's lockfile with `cargo metadata --locked --format-version 1`
-from `packages/core-bridge`. If the release's pinned Core and lockfile disagree,
-report the release as blocked; do not update dependencies or accept a build that
-rewrites its lockfile. The capture input checks reject such changes.
-
-After committing a capture-plumbing compatibility fix, use
-`node scripts/history-corpus/refresh-release.mjs VERSION` to refresh only the
-collector/runner files in an existing generated archive. It verifies their previous
-contents and appends a new durable source commit; it does not change release SDK
-sources, dependency pins, factories, or original test bodies.
-
-For capture from an archive, set `TEMPORAL_HISTORY_REPOSITORY` to the attached
-repository and `TEMPORAL_HISTORY_SOURCE_REVISION` to its recorded backport commit.
-The launcher validates archive inputs against Git objects before running.
-Use that archive's SDK/build for producing replay, then replay its cases from the
-current checkout. Preserve failed histories and case-scoped errors.
-
 ## Publication comparison
 
-Fresh cases survive capture and replay unchanged. Publication comparison is a
-separate, non-mutating operation:
-
-```sh
-pnpm history:dedup build/history-corpus/validated-cases build/history-corpus/deduplication.json \
-  --core-history /absolute/path/to/prebuilt/core-history \
-  --evidence /path/to/producing-report.json --evidence /path/to/current-report.json
-```
-
-The planner requires matching producing/current replay receipts for every case's
-unchanged bytes **before** executing the explicitly supplied prebuilt Core CLI.
-The release runner additionally supports a reviewed baseline: it verifies each
+The release runner's publication planner requires matching producing/current
+replay receipts for every fresh case's exact bytes **before** executing the
+reviewed prebuilt Core CLI. It also verifies each reviewed
 baseline manifest/history/sidecar against the immutable Git pin and requires
 strict current-runtime evidence, rather than fabricating historical producing
 receipts. Baseline representatives take precedence over equivalent fresh cases.
 It calls `core-history fingerprint HISTORY.json ...` and consumes JSONL results.
-There is no automatic build, download, SDK-pin change, or alternate comparator.
+The workflow supplies the checksum-verified comparator; the planner never builds
+or downloads a substitute, changes the SDK pin, or uses an alternate comparator.
 Comparator errors retain the affected cases and report why.
 
 Shared history fingerprints only form candidate groups. Eligible aliases additionally
@@ -342,15 +294,3 @@ and record the comparator binary checksum and replay evidence.
 
 The plan never rewrites or deletes histories, manifests, or payloads. Central
 integration/publication remains a separate reviewed operation.
-
-## Breadth audit
-
-`node scripts/history-corpus/breadth.mjs` writes a syntactic inventory of test files,
-registration sites and opt-ins under `build/history-corpus/`. It does not infer
-semantic eligibility or runtime loop/macro expansion. The current opt-ins cover
-local activity markers/timeouts/retries, update-with-start and validators,
-memo/query/RawValue/retry successors, parametrized workflow cancellation, SDK flags,
-protobuf conversion, and a local Nexus operation scenario in addition to the initial
-activity/cancellation/child/continue-as-new cases. Historical expansion uses
-`node scripts/history-corpus/expand-release.mjs VERSION` for the audited compatible
-archives, preserving original bodies and reporting absent scenarios/topology exclusions.

@@ -191,11 +191,7 @@ export async function runRelease({
 
 async function main() {
   const [command, ...args] = process.argv.slice(2);
-  if (command === 'config') {
-    const config = comparatorConfig(JSON.parse(await readFile('packages/test/history-corpus-comparator.json')));
-    const corpus = approvedRevision(await readFile('packages/test/history-corpus-ref', 'utf8'));
-    console.log(`corpus=${corpus}\nurl=${config.asset_url}\nsha256=${config.sha256}`);
-  } else if (command === 'paths') {
+  if (command === 'paths') {
     assert.equal(args.length, 1);
     await assertCorpusPaths(args[0]);
   } else if (command === 'install-runtime') {
@@ -228,6 +224,6 @@ async function main() {
         2
       )
     );
-  } else throw Error('Expected config | paths CORPUS | install-runtime TARBALLS ATTESTATION | run OPTIONS');
+  } else throw Error('Expected paths CORPUS | install-runtime TARBALLS ATTESTATION | run OPTIONS');
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
