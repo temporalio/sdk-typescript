@@ -34,6 +34,7 @@ export async function captureTests({
   directory,
   corpus,
   execute,
+  deferFinalization = false,
 } = {}) {
   const worker = JSON.parse(await readFile(path.join(root, 'packages/worker/package.json'), 'utf8'));
   const version = requested === 'current' ? worker.version : requested;
@@ -130,9 +131,23 @@ export async function captureTests({
   };
   const result = execute ? await execute('pnpm', args, options) : await runTests('pnpm', args, options, directory);
   const exitCode = result.error || result.signal ? 1 : (result.status ?? 1);
-  const report = await finalize(stage, corpus, exitCode, { source, sdkRevision: tag, version });
+  const receipt = { exitCode, expected: { source, sdkRevision: tag, version } };
+  if (deferFinalization) {
+    await writeFile(path.join(directory, 'test-result.json'), JSON.stringify(receipt));
+    return { ava_exit_code: exitCode };
+  }
+  return finishCapture(directory, corpus, receipt);
+}
+
+async function finishCapture(directory, corpus, { exitCode, expected }) {
+  const report = await finalize(path.join(directory, 'stage'), corpus, exitCode, expected);
   await writeFile(path.join(directory, 'capture-report.json'), JSON.stringify(report, null, 2));
   return { ...report, artifacts: directory, corpus };
+}
+
+export async function finalizeDeferredCapture(directory, corpus) {
+  const receipt = JSON.parse(await readFile(path.join(directory, 'test-result.json'), 'utf8'));
+  return finishCapture(directory, corpus, receipt);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

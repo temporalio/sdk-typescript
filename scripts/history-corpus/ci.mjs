@@ -6,9 +6,26 @@ import { fileURLToPath } from 'node:url';
 import { files } from './protocol.mjs';
 
 export async function testWithHistories({ root = process.cwd(), execute } = {}) {
+  await capturePRHistories({ root, execute });
+  return replayPRHistories({ root, execute });
+}
+
+export async function capturePRHistories({ root = process.cwd(), execute } = {}) {
   const output = path.join(root, 'build/history-corpus/pr');
   const { captureTests } = await import('./capture.mjs');
-  const report = await captureTests({ root, directory: output, corpus: path.join(output, 'cases'), execute });
+  return captureTests({
+    root,
+    directory: output,
+    corpus: path.join(output, 'cases'),
+    execute,
+    deferFinalization: true,
+  });
+}
+
+export async function replayPRHistories({ root = process.cwd(), execute } = {}) {
+  const output = path.join(root, 'build/history-corpus/pr');
+  const { finalizeDeferredCapture } = await import('./capture.mjs');
+  const report = await finalizeDeferredCapture(output, path.join(output, 'cases'));
   assert.equal(report.ava_exit_code, 0, 'SDK integration tests failed; fresh candidates were not finalized');
   assert(report.retained + report.exact_repeats > 0, 'The full PR lane produced no replayable histories');
   const replay = (execute ?? spawnSync)('pnpm', ['history:replay', report.corpus, '--role', 'current'], {
@@ -78,12 +95,20 @@ async function main() {
   if (command === 'test') {
     assert(!argument && !options.length);
     console.log(JSON.stringify(await testWithHistories(), null, 2));
+  } else if (command === 'capture') {
+    assert(!argument && !options.length);
+    process.exitCode = (await capturePRHistories()).ava_exit_code;
+  } else if (command === 'replay-fresh') {
+    assert(!argument && !options.length);
+    console.log(JSON.stringify(await replayPRHistories(), null, 2));
   } else if (command === 'fetch-sources') {
     assert(argument, 'Usage: node scripts/history-corpus/ci.mjs fetch-sources CORPUS [--remote NAME]');
     assert(!options.length || (options.length === 2 && options[0] === '--remote'));
     console.log(JSON.stringify(await fetchSources(argument, { remote: options[1] ?? 'origin' }), null, 2));
   } else {
-    throw new Error('Usage: node scripts/history-corpus/ci.mjs test | fetch-sources CORPUS [--remote NAME]');
+    throw new Error(
+      'Usage: node scripts/history-corpus/ci.mjs test | capture | replay-fresh | fetch-sources CORPUS [--remote NAME]'
+    );
   }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

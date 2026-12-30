@@ -159,12 +159,12 @@ paths. Runtime selection and replay role apply unchanged to every batch.
 
 ### Advisory downstream CI
 
-An advisory Linux x64 / Node 22 job runs the ordinary SDK suite with export
-enabled. Required integration tests run separately without export. After the complete
+The ordinary Linux x64 / Node 22 integration suite runs once with export
+enabled. After the complete
 SDK test invocation passes, including teardown, the same `captureTests` path used
-by release capture finalizes candidates and checks source/SDK/environment
-identities and storage checksums. Then `ci.mjs test`
-strictly replays every fresh case with the PR's SDK. Failed test invocations
+by release capture provides the staged candidates. A separate advisory step
+finalizes them, checks source/SDK/environment identities and storage checksums,
+and strictly replays every fresh case with the PR's SDK. Failed test invocations
 finalize no cases; explicit no-completed-task omissions are reported. Fresh
 artifacts remain under ignored `build/history-corpus/pr`. Raw histories are not
 uploaded or published, and this check never changes the approved corpus or runs

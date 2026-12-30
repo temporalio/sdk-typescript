@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { approvedRevision, fetchSources, testWithHistories } from './ci.mjs';
+import { approvedRevision, capturePRHistories, fetchSources, replayPRHistories, testWithHistories } from './ci.mjs';
 import { files, sha256 } from './protocol.mjs';
 import { captureTests } from './capture.mjs';
 
@@ -143,7 +143,12 @@ async function prFixture({ testExit = 0, replayExit = 0, wrongSource = false, te
 
 test('PR lane runs the ordinary suite exactly once, then validates and strictly replays fresh histories', async () => {
   const input = await prFixture();
-  const report = await testWithHistories(input);
+  assert.equal((await capturePRHistories(input)).ava_exit_code, 0);
+  assert.equal(input.calls.length, 1);
+  await assert.rejects(readFile(path.join(input.root, 'build/history-corpus/pr/capture-report.json')), {
+    code: 'ENOENT',
+  });
+  const report = await replayPRHistories(input);
   assert.equal(report.finalized, true);
   assert.equal(report.retained, 1);
   assert.equal(input.calls.length, 2);
