@@ -8,7 +8,6 @@ import { parseArgs } from 'node:util';
 import { approvedRevision, fetchSources } from './ci.mjs';
 import { files, sha256, verifiedStorageFiles } from './protocol.mjs';
 import { assertCorpusPaths, sanitizeCorpus } from './path-hygiene.mjs';
-import { fullSelection } from './selection.mjs';
 import { installRuntime, verifyRuntime, publicRuntimeIdentity } from './release-runtime.mjs';
 import { publicationPlan } from './publication.mjs';
 
@@ -42,6 +41,8 @@ export async function runRelease({
     'TEMPORAL_CLIENT_CERT',
     'TEMPORAL_CLIENT_KEY',
     'TEMPORAL_TEST_SERVER_ADDRESS',
+    'TEMPORAL_SERVICE_ADDRESS',
+    'TEMPORAL_TEST_ENV_CONFIG_SERVER',
   ])
     assert(!process.env[key], `${key} must not be set for credential-free local capture`);
   const runtime = JSON.parse(await readFile(attestationFile));
@@ -117,23 +118,13 @@ export async function runRelease({
   await fetchSources(baseline, { repository: root });
   await assertCorpusPaths(baseline);
   const baselineEvidence = await replay('baseline-current', baseline, 'current');
-  const selection = await fullSelection(root);
   const raw = path.join(output, 'raw');
   await mkdir(raw);
-  const failures = [];
-  for (const [index, item] of selection.entries()) {
-    try {
-      await command(`capture-${index}`, ['history:capture', version, item.compiled], {
-        TEMPORAL_HISTORY_ONLY: '1',
-        TEMPORAL_HISTORY_RUNTIME_ATTESTATION: path.resolve(attestationFile),
-        TEMPORAL_HISTORY_CORPUS_OUTPUT: raw,
-      });
-    } catch (error) {
-      failures.push({ file: item.file, error: String(error) });
-    }
-  }
-  await writeFile(path.join(output, 'capture-selection.json'), JSON.stringify({ selection, failures }, null, 2));
-  assert.equal(failures.length, 0, 'Release capture failures are not whitelisted; inspect capture-selection.json');
+  await command('capture-suite', ['history:capture', version], {
+    TEMPORAL_HISTORY_RUNTIME_ATTESTATION: path.resolve(attestationFile),
+    TEMPORAL_HISTORY_CORPUS_OUTPUT: raw,
+    TEST_RESULTS_DIR: path.join(logDirectory, 'suite'),
+  });
   const rawCases = await files(raw, 'manifest.json');
   assert(rawCases.length, 'Release capture produced no replayable histories');
   const update = path.join(output, 'update');

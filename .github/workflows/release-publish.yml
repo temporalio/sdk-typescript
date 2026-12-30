@@ -121,7 +121,15 @@ jobs:
           fi
           cargo build --release --locked -p core-history --bin core-history
 
-      - name: Capture every eligible opt-in, validate, sanitize, deduplicate and stage
+      - name: Install Temporal CLI for the ordinary test suite
+        uses: temporalio/setup-temporal@1059a504f87e7fa2f385e3fa40d1aa7e62f1c6ca # v0
+        with:
+          version: ${{ env.TESTS_CLI_VERSION }}
+
+      - name: Start the shared local test server
+        run: bash scripts/start-test-server.sh "$RUNNER_TEMP"
+
+      - name: Run the ordinary suite and stage the validated history update
         id: export
         run: |
           comparator_source="$PWD/packages/core-bridge/sdk-core"

@@ -33,15 +33,11 @@ async function fixture({
       },
     }).trim();
   git(root, 'init', '-q');
-  for (const directory of ['packages/worker/lib', 'packages/core-bridge/releases/linux', 'packages/test/src'])
+  for (const directory of ['packages/worker/lib', 'packages/core-bridge/releases/linux'])
     await mkdir(path.join(root, directory), { recursive: true });
   await writeFile(path.join(root, 'packages/worker/package.json'), '{"version":"1.0.0"}');
   await writeFile(path.join(root, 'packages/worker/lib/index.js'), 'release-artifact');
   await writeFile(path.join(root, 'packages/core-bridge/releases/linux/index.node'), 'native-artifact');
-  await writeFile(
-    path.join(root, 'packages/test/src/test-fixture.ts'),
-    `test('ordinary', body); for(const variant of [1,2]) test.history(factory, 'original', body, variant);`
-  );
   git(root, 'add', '.');
   git(root, 'commit', '-qm', 'source');
   git(root, 'tag', 'v1.0.0');
@@ -116,7 +112,9 @@ for(const p of process.argv.slice(3)) console.log(JSON.stringify({path:p,
     commands.push(args);
     assert.equal(command, 'pnpm');
     if (args[0] === 'history:capture') {
-      assert.equal(options.env.TEMPORAL_HISTORY_ONLY, '1');
+      assert.deepEqual(args, ['history:capture', '1.0.0']);
+      assert.equal(options.env.TEMPORAL_HISTORY_RUNTIME_ATTESTATION, attestationFile);
+      assert.equal(options.env.TEMPORAL_HISTORY_CORPUS_OUTPUT, path.join(output, 'raw'));
       if (failedCapture) return { status: 1 };
       if (emptyCapture) return { status: 0 };
       const history = JSON.stringify({
@@ -193,6 +191,10 @@ test('release replays each transformation and the combined corpus, and reuses re
   const result = await runRelease(input);
   assert.equal(result.cases, 1);
   assert.deepEqual(
+    input.commands.filter((args) => args[0] === 'history:capture'),
+    [['history:capture', '1.0.0']]
+  );
+  assert.deepEqual(
     input.commands.filter((args) => args[0] === 'history:replay').map(([, corpus]) => path.basename(corpus)),
     ['typescript', 'raw', 'sanitized', 'combined']
   );
@@ -219,7 +221,7 @@ test('an entirely deduplicated fresh batch is a no-additions no-op; capture erro
     ['typescript', 'raw']
   );
   const failed = await fixture({ failedCapture: true });
-  await assert.rejects(runRelease(failed), /not whitelisted/);
+  await assert.rejects(runRelease(failed), /capture-suite failed/);
   const empty = await fixture({ emptyCapture: true });
   await assert.rejects(runRelease(empty), /no replayable histories/);
 });

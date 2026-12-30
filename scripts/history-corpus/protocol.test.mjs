@@ -156,7 +156,7 @@ test('real AVA runs ordinary tests and observes only marked macros, with scoped 
     const test = moduleObject.exports.withHistoryCapture(ava);
     test.beforeEach(t => { t.context.id = storage.getStore() });
     test.afterEach.always(t => t.is(storage.getStore(), t.context.id));
-    test.after(t => t.deepEqual(enrolled.sort(), ['concurrent:42', 'serial:42']));
+    test.after(t => t.deepEqual(enrolled.sort(), ['concurrent:41', 'concurrent:42', 'serial:42']));
     const factory = { module: 'unused.ts', export: 'unused' };
     const macro = test.macro({
       title: (title, parameter) => title + ':' + parameter,
@@ -164,7 +164,7 @@ test('real AVA runs ordinary tests and observes only marked macros, with scoped 
         await Promise.resolve();
         t.truthy(storage.getStore());
         t.is(storage.getStore(), t.context.id);
-        t.is(parameter, 42);
+        t.true(parameter === 41 || parameter === 42);
         t.teardown(async () => {
           await Promise.resolve();
           require('node:assert/strict').equal(storage.getStore(), t.context.id);
@@ -174,7 +174,7 @@ test('real AVA runs ordinary tests and observes only marked macros, with scoped 
     test('ordinary', t => t.is(storage.getStore(), undefined));
     test.serial('ordinary serial', t => t.is(storage.getStore(), undefined));
     test.serial.history(factory, 'serial', macro, 42);
-    test.history(factory, 'concurrent', macro, 42);
+    for (const parameter of [41, 42]) test.history(factory, 'concurrent', macro, parameter);
   `
   );
   const result = spawnSync('pnpm', ['ava', fixture, '--tap'], { cwd: root, encoding: 'utf8' });
@@ -182,41 +182,6 @@ test('real AVA runs ordinary tests and observes only marked macros, with scoped 
   assert.match(result.stdout, /^ok \d+ - ordinary$/m);
   assert.match(result.stdout, /^ok \d+ - ordinary serial$/m);
   assert.match(result.stdout, /serial:42/);
+  assert.match(result.stdout, /concurrent:41/);
   assert.match(result.stdout, /concurrent:42/);
-});
-
-test('capture-only selection registers all opt-ins and keeps hooks/macros without executing ordinary registrations', async () => {
-  const ts = require('typescript-compat');
-  const source = await readFile(path.join(root, 'packages/test/src/helpers-history-corpus.ts'), 'utf8');
-  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
-  for (const only of [false, true]) {
-    const registered = [],
-      registration = (title) => registered.push(title);
-    registration.serial = registration;
-    registration.beforeEach = () => {};
-    registration.only = registration;
-    const module = { exports: {} };
-    vm.runInNewContext(js, {
-      module,
-      exports: module.exports,
-      process: { env: { TEMPORAL_HISTORY_STAGE: 'fixture', TEMPORAL_HISTORY_ONLY: only ? '1' : '' } },
-      require(name) {
-        if (name === '@temporalio/workflow') return { inWorkflowContext: () => false };
-        return { installObserver() {} };
-      },
-    });
-    const test = module.exports.withHistoryCapture(registration);
-    test('ordinary', () => {});
-    test.serial('serial ordinary', () => {});
-    test.only('focused ordinary', () => {});
-    test.serial.only('focused serial', () => {});
-    test.history({}, 'captured', () => {});
-    test.serial.history({}, 'captured serial', () => {});
-    assert.deepEqual(
-      registered,
-      only
-        ? ['captured', 'captured serial']
-        : ['ordinary', 'serial ordinary', 'focused ordinary', 'focused serial', 'captured', 'captured serial']
-    );
-  }
 });

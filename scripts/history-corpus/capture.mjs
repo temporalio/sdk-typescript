@@ -19,13 +19,13 @@ async function runTests(command, args, { cwd, env }, directory) {
   }
   const result = await new Promise((resolve) => {
     child.on('error', (error) => resolve({ status: 1, error }));
-    child.on('exit', (status, signal) => resolve({ status: status ?? 1, signal }));
+    child.on('close', (status, signal) => resolve({ status: status ?? 1, signal }));
   });
   await writeFile(path.join(directory, 'ava.log'), Buffer.concat(log));
   return result;
 }
 
-/** Shared by release file captures and the existing PR integration-suite run. */
+/** Shared by release and PR suite capture, and manual single-file capture. */
 export async function captureTests({
   root = toolRoot,
   requested = 'current',
@@ -137,8 +137,10 @@ export async function captureTests({
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [requested, testFile, ...avaArgs] = process.argv.slice(2);
-  assert(requested && testFile, 'Usage: pnpm history:capture VERSION|current lib/test-file.js [AVA options]');
+  assert(requested, 'Usage: pnpm history:capture VERSION|current [lib/test-file.js [AVA options]]');
   const report = await captureTests({ requested, testFile, avaArgs });
   console.log(JSON.stringify(report, null, 2));
+  if (!testFile && report.ava_exit_code === 0)
+    assert(report.retained + report.exact_repeats > 0, 'The full suite produced no replayable histories');
   process.exitCode = report.ava_exit_code;
 }

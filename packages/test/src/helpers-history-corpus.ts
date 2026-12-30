@@ -108,35 +108,15 @@ export function withHistoryCapture<C>(test: TestFn<C>): HistoryTestFn<C> {
       );
     };
   const serial = new Proxy(test.serial, {
-    apply(target, thisArg, args) {
-      if (collector && process.env.TEMPORAL_HISTORY_ONLY === '1') return;
-      return Reflect.apply(target, thisArg, args);
-    },
     get(target, property) {
-      if (
-        collector &&
-        process.env.TEMPORAL_HISTORY_ONLY === '1' &&
-        ['only', 'failing', 'skip', 'todo'].includes(String(property))
-      )
-        return () => {};
       return property === 'history' ? register(true) : Reflect.get(target, property);
     },
   });
   return new Proxy(test, {
-    apply(target, thisArg, args) {
-      if (collector && process.env.TEMPORAL_HISTORY_ONLY === '1') return;
-      return Reflect.apply(target, thisArg, args);
-    },
     get(target, property) {
       if (property === 'history') return register(false);
       if (property === 'serial') return serial;
       if (collector && (property === 'beforeEach' || property === 'afterEach')) return wrapHook(target[property]);
-      if (
-        collector &&
-        process.env.TEMPORAL_HISTORY_ONLY === '1' &&
-        ['only', 'failing', 'skip', 'todo'].includes(String(property))
-      )
-        return () => {};
       return Reflect.get(target, property);
     },
   }) as HistoryTestFn<C>;

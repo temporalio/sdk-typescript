@@ -203,12 +203,22 @@ the native bridge. Tracked SDK sources, entry points and lockfiles must remain
 identical. Missing packages, mismatched versions or source-build fallback fail;
 capture verifies an output-file attestation and records tarball identities.
 
-Every SDK test file containing explicit `.history` registrations runs with
-`TEMPORAL_HISTORY_ONLY=1`. This capture-only mode suppresses ordinary registrations
-while retaining original hooks, macros, runtime branches and parameter loops.
-No title sample, automatic exclusion or expected-failure policy is used. All
-selected files are attempted; any capture failure fails the release-history job.
-The flag has no effect in ordinary runs without a capture collector.
+Release capture runs the ordinary `@temporalio/test` suite once with export
+enabled. It uses the same shared local dev-server setup as PR integration tests;
+tests that normally start their own servers still do so. Only `test.history`
+registrations export. Any test, teardown, or capture failure fails the release
+job and finalizes no cases from that suite invocation.
+
+To check capture without baseline replay or publication, start the shared server
+with `bash scripts/start-test-server.sh "$TEST_SERVER_DIR"` in a disposable
+directory, using the release job's Temporal CLI version. In the committed SDK
+checkout with compiled drivers and restored, attested release tarballs, run:
+
+```sh
+TESTS_CLI_VERSION=v1.11.0 \
+  TEMPORAL_HISTORY_RUNTIME_ATTESTATION=build/history-corpus/release-runtime.json \
+  pnpm history:capture VERSION
+```
 
 Validation order is:
 

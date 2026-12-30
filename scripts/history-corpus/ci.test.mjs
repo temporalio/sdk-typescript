@@ -95,7 +95,6 @@ async function prFixture({ testExit = 0, replayExit = 0, wrongSource = false, te
     calls.push(args);
     if (calls.length === 1) {
       assert.deepEqual(args, testFile ? ['ava', testFile, '--tap'] : ['--filter', '@temporalio/test', 'run', 'test']);
-      assert.equal(options.env.TEMPORAL_HISTORY_ONLY, undefined, 'The normal suite must not become capture-only');
       const history = Buffer.from('{"events":[]}');
       const payload = Buffer.from('original storage bytes');
       const stage = options.env.TEMPORAL_HISTORY_STAGE;
