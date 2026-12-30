@@ -83,9 +83,7 @@ async function main() {
     assert(!options.length || (options.length === 2 && options[0] === '--remote'));
     console.log(JSON.stringify(await fetchSources(argument, { remote: options[1] ?? 'origin' }), null, 2));
   } else {
-    throw new Error(
-      'Usage: node scripts/history-corpus/ci.mjs test | fetch-sources CORPUS [--remote NAME]'
-    );
+    throw new Error('Usage: node scripts/history-corpus/ci.mjs test | fetch-sources CORPUS [--remote NAME]');
   }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
