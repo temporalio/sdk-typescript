@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { approvedRevision, fetchSources } from './ci.mjs';
-import { files, sha256 } from './protocol.mjs';
+import { files, sha256, verifiedStorageFiles } from './protocol.mjs';
 import { assertCorpusPaths, sanitizeCorpus } from './path-hygiene.mjs';
 import { fullSelection } from './selection.mjs';
 import { installRuntime, verifyRuntime, publicRuntimeIdentity } from './release-runtime.mjs';
@@ -47,6 +47,7 @@ export async function runRelease({
   const runtime = JSON.parse(await readFile(attestationFile));
   assert.equal(runtime.version, version);
   await verifyRuntime(root, runtime);
+  const runtimeIdentity = publicRuntimeIdentity(runtime);
   await mkdir(output, { recursive: false });
   const logDirectory = path.join(output, 'private-logs');
   await mkdir(logDirectory);
@@ -70,17 +71,55 @@ export async function runRelease({
     return log;
   }
   async function replay(label, corpus, role) {
+    await verifyRuntime(root, runtime);
     const log = await command(label, ['history:replay', corpus, '--role', role]);
+    await verifyRuntime(root, runtime);
     const text = await readFile(log, 'utf8');
     const match = [...text.matchAll(/"artifacts"\s*:\s*"([^"]+)"/g)].at(-1);
     assert(match, `No replay receipt: ${label}`);
     return path.join(match[1], 'report.json');
+  }
+  async function readReplay(file, role) {
+    const report = JSON.parse(await readFile(file));
+    assert.equal(report.validation_role, role);
+    assert.equal(report.runtime_version, version);
+    assert.equal(report.ava_exit_code, 0);
+    assert(!report.spawn_error && report.load_errors?.length === 0, `Replay did not load every case: ${file}`);
+    assert.equal(report.attempted, report.validated_cases?.length);
+    return report;
+  }
+  async function verifyFreshCases(corpus, validated) {
+    const manifests = await files(corpus, 'manifest.json');
+    assert.equal(manifests.length, validated.length, 'Incomplete fresh case evidence');
+    const byCase = new Map(validated.map((item) => [item.case, item]));
+    for (const file of manifests) {
+      const directory = path.dirname(file);
+      const relative = path.relative(corpus, directory);
+      const bytes = await readFile(file);
+      const manifest = JSON.parse(bytes);
+      const receipt = byCase.get(relative);
+      assert(receipt, `Missing replay receipt: ${relative}`);
+      assert.equal(sha256(bytes), receipt.manifest_sha256, `Replayed manifest changed: ${relative}`);
+      assert.equal(manifest.history_sha256, receipt.history_sha256, `Replayed history identity changed: ${relative}`);
+      assert.equal(
+        sha256(await readFile(path.join(directory, 'history.json'))),
+        receipt.history_sha256,
+        `Replayed history bytes changed: ${relative}`
+      );
+      await verifiedStorageFiles(directory, manifest.in_memory_storage);
+      assert.equal(manifest.source_revision, source);
+      assert.equal(manifest.producing_sdk_revision, source);
+      assert.equal(manifest.producing_sdk_version, version);
+      assert.equal(manifest.producing_tag, tag);
+      assert.deepEqual(manifest.runtime_artifact, runtimeIdentity, `Producing runtime differs: ${relative}`);
+    }
   }
   await fetchSources(baseline, { repository: root });
   await assertCorpusPaths(baseline);
   const baselineEvidence = await replay('baseline-current', baseline, 'current');
   const selection = await fullSelection(root);
   const raw = path.join(output, 'raw');
+  await mkdir(raw);
   const failures = [];
   for (const [index, item] of selection.entries()) {
     try {
@@ -95,32 +134,27 @@ export async function runRelease({
   }
   await writeFile(path.join(output, 'capture-selection.json'), JSON.stringify({ selection, failures }, null, 2));
   assert.equal(failures.length, 0, 'Release capture failures are not whitelisted; inspect capture-selection.json');
-  const rawCases = await files(raw, 'manifest.json').catch(() => []);
+  const rawCases = await files(raw, 'manifest.json');
+  assert(rawCases.length, 'Release capture produced no replayable histories');
   const update = path.join(output, 'update');
   await mkdir(update);
-  if (!rawCases.length) {
-    await writeFile(
-      path.join(update, 'update.json'),
-      JSON.stringify({
-        schema_version: 1,
-        version,
-        source_revision: source,
-        baseline_revision: baselineRef,
-        cases: [],
-        noop: true,
-      })
-    );
-    return { cases: 0, update };
-  }
-  await replay('raw-producing', raw, 'producing');
-  await replay('raw-current', raw, 'current');
+  const rawEvidence = await replay('raw-producing', raw, 'producing');
+  await verifyFreshCases(raw, (await readReplay(rawEvidence, 'producing')).validated_cases);
   const sanitized = path.join(output, 'sanitized');
-  await sanitizeCorpus(raw, sanitized, [path.resolve(root)]);
-  const evidence = [
-    baselineEvidence,
-    await replay('sanitized-producing', sanitized, 'producing'),
-    await replay('sanitized-current', sanitized, 'current'),
-  ];
+  const sanitizedCases = await sanitizeCorpus(raw, sanitized, [path.resolve(root)]);
+  const producingEvidence = sanitizedCases.some((item) => item.replacements)
+    ? await replay('sanitized-producing', sanitized, 'producing')
+    : rawEvidence;
+  const producing = await readReplay(producingEvidence, 'producing');
+  await verifyFreshCases(sanitized, producing.validated_cases);
+  // Only this release job uses the verified producing tarballs as its current SDK.
+  // The current receipt points to the same execution, not a second AVA run.
+  const currentEvidence = path.join(output, 'fresh-current-receipt.json');
+  await writeFile(
+    currentEvidence,
+    JSON.stringify({ ...producing, validation_role: 'current', reused_replay: producingEvidence }, null, 2)
+  );
+  const evidence = [baselineEvidence, producingEvidence, currentEvidence];
   const plan = await publicationPlan({
     corpus: sanitized,
     executable,
@@ -144,12 +178,8 @@ export async function runRelease({
     await cp(candidate, path.join(staged, item.case), { recursive: true, errorOnExist: true, force: false });
     additions.push({ case: item.case, manifest_sha256: item.manifest_sha256, history_sha256: item.history_sha256 });
   }
-  let stagedEvidence = [];
+  const receipts = [];
   if (additions.length) {
-    stagedEvidence = [
-      await replay('staged-producing', staged, 'producing'),
-      await replay('staged-current', staged, 'current'),
-    ];
     await assertCorpusPaths(staged);
     const combined = path.join(output, 'combined');
     await cp(baseline, combined, { recursive: true });
@@ -160,16 +190,13 @@ export async function runRelease({
         force: false,
       });
     await replay('complete-reviewed-update-current', combined, 'current');
+    const outgoing = new Set(additions.map((item) => item.case));
+    const cases = producing.validated_cases.filter((item) => outgoing.has(item.case));
+    await verifyFreshCases(staged, cases);
+    receipts.push({ role: 'producing', cases }, { role: 'current', cases });
   }
   await verifyRuntime(root, runtime);
   git('diff', '--exit-code', '--', 'packages', 'contrib', 'pnpm-lock.yaml');
-  const receipts = [];
-  for (const file of stagedEvidence) {
-    const report = JSON.parse(await readFile(file));
-    assert.equal(report.ava_exit_code, 0);
-    assert.equal(report.validated_cases.length, additions.length);
-    receipts.push({ role: report.validation_role, cases: report.validated_cases });
-  }
   const report = {
     schema_version: 1,
     version,
@@ -179,7 +206,7 @@ export async function runRelease({
     cases: additions,
     noop: !additions.length,
     replay: receipts,
-    runtime: publicRuntimeIdentity(runtime),
+    runtime: runtimeIdentity,
     comparator: { source_revision: comparatorRevision, sha256: plan.comparator.sha256 },
     comparison: plan.summary,
   };

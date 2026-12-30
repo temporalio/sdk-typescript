@@ -9,7 +9,13 @@ import { runRelease } from './release.mjs';
 import { files, sha256 } from './protocol.mjs';
 import { publicRuntimeIdentity } from './release-runtime.mjs';
 
-async function fixture({ sameHistory = false, failedCapture = false } = {}) {
+async function fixture({
+  sameHistory = false,
+  failedCapture = false,
+  emptyCapture = false,
+  wrongRuntime = false,
+  tamperStaged = false,
+} = {}) {
   const temporary = await mkdtemp(path.join(os.tmpdir(), 'ts-release-pipeline-'));
   const root = path.join(temporary, 'sdk'),
     baseline = path.join(temporary, 'corpus/typescript');
@@ -112,6 +118,7 @@ for(const p of process.argv.slice(3)) console.log(JSON.stringify({path:p,
     if (args[0] === 'history:capture') {
       assert.equal(options.env.TEMPORAL_HISTORY_ONLY, '1');
       if (failedCapture) return { status: 1 };
+      if (emptyCapture) return { status: 0 };
       const history = JSON.stringify({
         id: sameHistory ? 'old' : 'new',
         events: sameHistory ? [] : [{ failure: { stackTrace: `at workflow (${root}/packages/test/a.ts:1:2)` } }],
@@ -119,17 +126,26 @@ for(const p of process.argv.slice(3)) console.log(JSON.stringify({path:p,
       const manifest = JSON.stringify({
         schema_version: 1,
         producing_sdk_version: '1.0.0',
+        producing_sdk_revision: revision,
+        producing_tag: 'v1.0.0',
         source_revision: revision,
         workflow_environment: 'local',
         namespace: 'default',
         workflow_type: 'workflow',
         replay_factory: { module: 'packages/test/src/factory.ts', export: 'make' },
-        runtime_artifact: publicRuntimeIdentity(runtime),
+        runtime_artifact: wrongRuntime
+          ? publicRuntimeIdentity({
+              ...runtime,
+              packages: runtime.packages.map((item) => ({ ...item, tarball_sha256: 'b'.repeat(64) })),
+            })
+          : publicRuntimeIdentity(runtime),
         history_sha256: sha256(history),
       });
       execFileSync(process.execPath, [
         '-e',
-        `const fs=require('fs');const d=${JSON.stringify(path.join(output, 'raw', 'case'))};
+        `const fs=require('fs');const d=${JSON.stringify(
+          path.join(output, 'raw', '1.0.0', sha256(manifest), sha256(history))
+        )};
         fs.mkdirSync(d,{recursive:true});fs.writeFileSync(d+'/manifest.json',${JSON.stringify(manifest)});
         fs.writeFileSync(d+'/history.json',${JSON.stringify(history)});`,
       ]);
@@ -147,6 +163,15 @@ for(const p of process.argv.slice(3)) console.log(JSON.stringify({path:p,
           runtime_version:'1.0.0',ava_exit_code:0,load_errors:[],attempted:cases.length,validated_cases:cases}));`;
       execFileSync(process.execPath, ['-e', script]);
       writeSync(options.stdio[1], JSON.stringify({ artifacts: reportDirectory }));
+      if (tamperStaged && corpus === path.join(output, 'combined')) {
+        execFileSync(process.execPath, [
+          '-e',
+          `const fs=require('fs'),path=require('path');
+          const dir=${JSON.stringify(path.join(output, 'update', 'typescript'))};
+          const history=fs.readdirSync(dir,{recursive:true}).find(p=>p.endsWith('history.json'));
+          fs.appendFileSync(path.join(dir,history),' ');`,
+        ]);
+      }
     }
     return { status: 0 };
   }
@@ -163,17 +188,23 @@ for(const p of process.argv.slice(3)) console.log(JSON.stringify({path:p,
   };
 }
 
-test('release orchestration exercises baseline/raw/sanitized/staged/combined replay and never publishes', async () => {
+test('release replays each transformation and the combined corpus, and reuses receipts for exact outgoing bytes', async () => {
   const input = await fixture();
   const result = await runRelease(input);
   assert.equal(result.cases, 1);
-  assert.equal(input.commands.filter((args) => args[0] === 'history:replay').length, 8);
+  assert.deepEqual(
+    input.commands.filter((args) => args[0] === 'history:replay').map(([, corpus]) => path.basename(corpus)),
+    ['typescript', 'raw', 'sanitized', 'combined']
+  );
   const update = JSON.parse(await readFile(path.join(result.update, 'update.json')));
   assert.deepEqual(update.comparator, {
     source_revision: input.comparatorRevision,
     sha256: sha256(await readFile(input.executable)),
   });
-  assert.equal(update.replay.length, 2);
+  assert.deepEqual(update.replay, [
+    { role: 'producing', cases: update.cases },
+    { role: 'current', cases: update.cases },
+  ]);
   assert.equal(update.noop, false);
   assert.equal((await files(path.join(result.update, 'typescript'), 'manifest.json')).length, 1);
 });
@@ -183,6 +214,17 @@ test('an entirely deduplicated fresh batch is a no-additions no-op; capture erro
   const result = await runRelease(noop);
   assert.equal(result.cases, 0);
   assert.equal(JSON.parse(await readFile(path.join(result.update, 'update.json'))).noop, true);
+  assert.deepEqual(
+    noop.commands.filter((args) => args[0] === 'history:replay').map(([, corpus]) => path.basename(corpus)),
+    ['typescript', 'raw']
+  );
   const failed = await fixture({ failedCapture: true });
   await assert.rejects(runRelease(failed), /not whitelisted/);
+  const empty = await fixture({ emptyCapture: true });
+  await assert.rejects(runRelease(empty), /no replayable histories/);
+});
+
+test('refuse to reuse evidence for different tarballs or changed outgoing bytes', async () => {
+  await assert.rejects(runRelease(await fixture({ wrongRuntime: true })), /Producing runtime differs/);
+  await assert.rejects(runRelease(await fixture({ tamperStaged: true })), /Replayed history bytes changed/);
 });

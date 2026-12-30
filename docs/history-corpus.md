@@ -214,21 +214,25 @@ Validation order is:
 
 1. Fetch the corpus snapshot's documented sources and strictly replay its baseline
    with the release artifact.
-2. Preserve fresh captures, then strictly replay them with both explicit evidence
-   roles. The release artifact is the SDK under test for this release job.
-3. Write a separate publication-safe copy, then replay those exact transformed
-   bytes in both roles before comparison.
+2. Require at least one replayable fresh capture. Preserve the raw bytes and
+   strictly replay them on the verified release runtime.
+3. Write a separate publication-safe copy. If any cases changed, strictly replay
+   the new corpus before comparison. The verified release runtime fills both
+   producing and current roles in this job only; both receipts refer to the same
+   execution and exact bytes.
 4. Compare the reviewed baseline and the new batch using the verified shared
    comparator. Baseline cases require exact Git-pinned bytes and current-runtime
    receipts; their producing validation belongs to the already-reviewed corpus.
    Fresh cases still require matching producing/current receipts.
-5. Copy only new representatives, replay their exact staged bytes in both roles,
-   and replay the complete append-only result with the release artifact.
+5. Copy only new representatives and replay the complete append-only result with
+   the release artifact. Bind the outgoing receipts to the staged cases only
+   after checking the manifest, history and payload sidecar bytes against the
+   fresh replay evidence.
 
 All raw histories, failed attempts, plans and logs remain under ignored
 `build/history-corpus/`. Only validated publication files and a bounded update
-manifest are uploaded for the separate publisher job. An empty or fully
-deduplicated batch records a no-additions no-op.
+manifest are uploaded for the separate publisher job. A fully deduplicated
+batch records a no-additions no-op.
 
 The publisher installs no dependencies and runs no SDK/workflow code. A GitHub App
 restricted to `temporalio/sdk-history-corpus` needs **Contents: write** and
