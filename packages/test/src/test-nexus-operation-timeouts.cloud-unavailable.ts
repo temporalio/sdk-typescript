@@ -6,6 +6,10 @@ import { cancellationSignal, TemporalOperationHandler } from '@temporalio/nexus'
 import * as workflow from '@temporalio/workflow';
 import { helpers, makeTestFunction } from './helpers-integration';
 
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe15',
+};
 const test = makeTestFunction({ workflowsPath: __filename });
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -33,7 +37,7 @@ export async function scheduleToStartTimeoutCallerWorkflow(endpoint: string): Pr
   });
 }
 
-test('scheduleToStartTimeout fires when Nexus operation never starts', async (t) => {
+test.history(maximalHistoryRecipe, 'scheduleToStartTimeout fires when Nexus operation never starts', async (t) => {
   const { createWorker, executeWorkflow, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
 
@@ -85,45 +89,49 @@ export async function startToCloseTimeoutCallerWorkflow(endpoint: string): Promi
   return await handle.result();
 }
 
-test('startToCloseTimeout fires when async Nexus operation never completes', async (t) => {
-  const { createWorker, executeWorkflow, registerNexusEndpoint } = helpers(t);
-  const { endpointName } = await registerNexusEndpoint();
+test.history(
+  maximalHistoryRecipe,
+  'startToCloseTimeout fires when async Nexus operation never completes',
+  async (t) => {
+    const { createWorker, executeWorkflow, registerNexusEndpoint } = helpers(t);
+    const { endpointName } = await registerNexusEndpoint();
 
-  // The handler immediately returns a fake async token to simulate a long-running operation.
-  // It never completes, so startToCloseTimeout fires.
-  const asyncOpHandler: nexus.OperationHandler<string, string> = {
-    async start(_ctx, _input): Promise<nexus.HandlerStartOperationResult<string>> {
-      return nexus.HandlerStartOperationResult.async('fake-operation-token');
-    },
-    async cancel(_ctx, _token) {
-      // No-op: nothing to cancel for a fake operation.
-    },
-  };
+    // The handler immediately returns a fake async token to simulate a long-running operation.
+    // It never completes, so startToCloseTimeout fires.
+    const asyncOpHandler: nexus.OperationHandler<string, string> = {
+      async start(_ctx, _input): Promise<nexus.HandlerStartOperationResult<string>> {
+        return nexus.HandlerStartOperationResult.async('fake-operation-token');
+      },
+      async cancel(_ctx, _token) {
+        // No-op: nothing to cancel for a fake operation.
+      },
+    };
 
-  const worker = await createWorker({
-    nexusServices: [
-      nexus.serviceHandler(startToCloseService, {
-        asyncOp: asyncOpHandler,
-      }),
-    ],
-  });
-  const err = await t.throwsAsync(
-    worker.runUntil(
-      executeWorkflow(startToCloseTimeoutCallerWorkflow, {
-        args: [endpointName],
-      })
-    ),
-    { instanceOf: WorkflowFailedError }
-  );
+    const worker = await createWorker({
+      nexusServices: [
+        nexus.serviceHandler(startToCloseService, {
+          asyncOp: asyncOpHandler,
+        }),
+      ],
+    });
+    const err = await t.throwsAsync(
+      worker.runUntil(
+        executeWorkflow(startToCloseTimeoutCallerWorkflow, {
+          args: [endpointName],
+        })
+      ),
+      { instanceOf: WorkflowFailedError }
+    );
 
-  if (!(err?.cause instanceof NexusOperationFailure)) {
-    return t.fail(`Expected NexusOperationFailure, got: ${err?.cause}`);
+    if (!(err?.cause instanceof NexusOperationFailure)) {
+      return t.fail(`Expected NexusOperationFailure, got: ${err?.cause}`);
+    }
+    if (!(err.cause.cause instanceof TimeoutFailure)) {
+      return t.fail(`Expected TimeoutFailure cause, got: ${err.cause.cause}`);
+    }
+    t.is(err.cause.cause.timeoutType, TimeoutType.START_TO_CLOSE);
   }
-  if (!(err.cause.cause instanceof TimeoutFailure)) {
-    return t.fail(`Expected TimeoutFailure cause, got: ${err.cause.cause}`);
-  }
-  t.is(err.cause.cause.timeoutType, TimeoutType.START_TO_CLOSE);
-});
+);
 
 const invocationTimeoutService = nexus.service('nexus-invocation-timeout-test-service', {
   stall: nexus.operation<void, void>(),
@@ -134,7 +142,7 @@ export async function invocationTimeoutCallerWorkflow(endpoint: string): Promise
   await client.executeOperation('stall', undefined, { scheduleToCloseTimeout: '3s' });
 }
 
-test('the Nexus task timeout aborts the handler invocation signal', async (t) => {
+test.history(maximalHistoryRecipe, 'the Nexus task timeout aborts the handler invocation signal', async (t) => {
   const { createWorker, executeWorkflow, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   let reportCancellation!: (reason: unknown) => void;

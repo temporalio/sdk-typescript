@@ -11,12 +11,16 @@ import { helpers, makeTestFunction } from './helpers-integration';
 
 export * from './integration-workflows-common';
 
+const additionalHistory = {
+  module: 'packages/test/src/history-corpus/factories-more.ts',
+  export: 'makeReservedPrefixesReplay',
+};
 const test = makeTestFunction({
   workflowsPath: __filename,
   workflowInterceptorModules: [__filename],
 });
 
-test('Cannot register activities using reserved prefixes', async (t) => {
+test.history(additionalHistory, 'Cannot register activities using reserved prefixes', async (t) => {
   const { createWorker } = helpers(t);
 
   for (const name of reservedNames) {
@@ -36,7 +40,7 @@ test('Cannot register activities using reserved prefixes', async (t) => {
   }
 });
 
-test('Cannot register task queues using reserved prefixes', async (t) => {
+test.history(additionalHistory, 'Cannot register task queues using reserved prefixes', async (t) => {
   const { createWorker } = helpers(t);
 
   for (const name of reservedNames) {
@@ -57,7 +61,7 @@ test('Cannot register task queues using reserved prefixes', async (t) => {
   }
 });
 
-test('Cannot register sinks using reserved prefixes', async (t) => {
+test.history(additionalHistory, 'Cannot register sinks using reserved prefixes', async (t) => {
   const { createWorker } = helpers(t);
 
   for (const name of reservedNames) {
@@ -83,42 +87,46 @@ test('Cannot register sinks using reserved prefixes', async (t) => {
   }
 });
 
-test('Workflow failure if define signals/updates/queries with reserved prefixes', async (t) => {
-  const { createWorker, executeWorkflow } = helpers(t);
-  const worker = await createWorker();
-  await worker.runUntil(async () => {
-    for (const name of reservedNames) {
-      const result = await executeWorkflow(workflowReservedNameHandler, {
-        args: [name],
-      });
-      t.deepEqual(result, [
-        {
-          name: 'TypeError',
-          message:
-            name === TEMPORAL_RESERVED_PREFIX
-              ? `Cannot use signal name: '${name}_signal', with reserved prefix: '${name}'`
-              : `Cannot use signal name: '${name}', which is a reserved name`,
-        },
-        {
-          name: 'TypeError',
-          message:
-            name === TEMPORAL_RESERVED_PREFIX
-              ? `Cannot use update name: '${name}_update', with reserved prefix: '${name}'`
-              : `Cannot use update name: '${name}', which is a reserved name`,
-        },
-        {
-          name: 'TypeError',
-          message:
-            name === TEMPORAL_RESERVED_PREFIX
-              ? `Cannot use query name: '${name}_query', with reserved prefix: '${name}'`
-              : `Cannot use query name: '${name}', which is a reserved name`,
-        },
-      ]);
-    }
-  });
-});
+test.history(
+  additionalHistory,
+  'Workflow failure if define signals/updates/queries with reserved prefixes',
+  async (t) => {
+    const { createWorker, executeWorkflow } = helpers(t);
+    const worker = await createWorker();
+    await worker.runUntil(async () => {
+      for (const name of reservedNames) {
+        const result = await executeWorkflow(workflowReservedNameHandler, {
+          args: [name],
+        });
+        t.deepEqual(result, [
+          {
+            name: 'TypeError',
+            message:
+              name === TEMPORAL_RESERVED_PREFIX
+                ? `Cannot use signal name: '${name}_signal', with reserved prefix: '${name}'`
+                : `Cannot use signal name: '${name}', which is a reserved name`,
+          },
+          {
+            name: 'TypeError',
+            message:
+              name === TEMPORAL_RESERVED_PREFIX
+                ? `Cannot use update name: '${name}_update', with reserved prefix: '${name}'`
+                : `Cannot use update name: '${name}', which is a reserved name`,
+          },
+          {
+            name: 'TypeError',
+            message:
+              name === TEMPORAL_RESERVED_PREFIX
+                ? `Cannot use query name: '${name}_query', with reserved prefix: '${name}'`
+                : `Cannot use query name: '${name}', which is a reserved name`,
+          },
+        ]);
+      }
+    });
+  }
+);
 
-test('Default handlers fail given reserved prefix', async (t) => {
+test.history(additionalHistory, 'Default handlers fail given reserved prefix', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
 

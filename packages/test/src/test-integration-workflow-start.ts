@@ -12,15 +12,24 @@ import {
   runTestActivity,
 } from './integration-workflows-common';
 import { helpers, makeTestFunction } from './helpers-integration';
+import type { ReplayFactoryReference } from './helpers-history-corpus';
 
 export * from './integration-workflows-common';
 
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe22',
+};
 const test = makeTestFunction({
   workflowsPath: __filename,
   workflowInterceptorModules: [__filename],
 });
+const replay: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeWorkflowStartReplay',
+};
 
-test('Workflow fails if it tries to start a child with an existing workflow ID', async (t) => {
+test.history(replay, 'Workflow fails if it tries to start a child with an existing workflow ID', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -35,7 +44,7 @@ test('Workflow fails if it tries to start a child with an existing workflow ID',
   });
 });
 
-test('Start of workflow is delayed', async (t) => {
+test.history(replay, 'Start of workflow is delayed', async (t) => {
   const { startWorkflow } = helpers(t);
   // This workflow never runs
   const handle = await startWorkflow(runTestActivity, {
@@ -47,7 +56,7 @@ test('Start of workflow is delayed', async (t) => {
   t.is(tsToMs(startDelay), 5678000);
 });
 
-test('Start of workflow respects workflow id conflict policy', async (t) => {
+test.history(replay, 'Start of workflow respects workflow id conflict policy', async (t) => {
   const { createWorker, taskQueue } = helpers(t);
   const wfid = `${taskQueue}-` + randomUUID();
   const client = t.context.env.client;
@@ -120,7 +129,7 @@ test('Start of workflow respects workflow id conflict policy', async (t) => {
 
 // FIXME: This test is passing, but spitting out "signalTarget not exported by
 //        the workflow bundle" errors. To be revisited at a later time.
-test('Start of workflow with signal respects conflict id policy', async (t) => {
+test.history(replay, 'Start of workflow with signal respects conflict id policy', async (t) => {
   const { createWorker, taskQueue } = helpers(t);
   const wfid = `${taskQueue}-` + randomUUID();
   const client = t.context.env.client;
@@ -163,7 +172,7 @@ test('Start of workflow with signal respects conflict id policy', async (t) => {
   });
 });
 
-test('Start of workflow with signal is delayed', async (t) => {
+test.history(maximalHistoryRecipe, 'Start of workflow with signal is delayed', async (t) => {
   const { taskQueue } = helpers(t);
   // This workflow never runs
   const handle = await t.context.env.client.workflow.signalWithStart(workflows.interruptableWorkflow, {
@@ -180,7 +189,7 @@ test('Start of workflow with signal is delayed', async (t) => {
   t.is(tsToMs(startDelay), 4678000);
 });
 
-test('Worker requests Eager Activity Dispatch if possible', async (t) => {
+test.history(maximalHistoryRecipe, 'Worker requests Eager Activity Dispatch if possible', async (t) => {
   const { createWorker, startWorkflow, createNativeConnection } = helpers(t);
 
   // If eager activity dispatch is working, then the task will always be dispatched to the workflow
@@ -213,40 +222,44 @@ test('Worker requests Eager Activity Dispatch if possible', async (t) => {
   t.true(activityTaskStarted?.every((ev) => ev.activityTaskStartedEventAttributes?.attempt === 1));
 });
 
-test("Worker doesn't request Eager Activity Dispatch if no activities are registered", async (t) => {
-  const { createNativeConnection, createWorker, startWorkflow } = helpers(t);
+test.history(
+  maximalHistoryRecipe,
+  "Worker doesn't request Eager Activity Dispatch if no activities are registered",
+  async (t) => {
+    const { createNativeConnection, createWorker, startWorkflow } = helpers(t);
 
-  // If the activity was eagerly dispatched to the Workflow worker even though it is a Workflow-only
-  // worker, then the activity execution will timeout (because tasks are not being polled) or
-  // otherwise fail (because no activity is registered under that name). Therefore, if the history
-  // shows only one attempt for that activity and no timeout, that can only mean that the activity
-  // was not eagerly dispatched.
+    // If the activity was eagerly dispatched to the Workflow worker even though it is a Workflow-only
+    // worker, then the activity execution will timeout (because tasks are not being polled) or
+    // otherwise fail (because no activity is registered under that name). Therefore, if the history
+    // shows only one attempt for that activity and no timeout, that can only mean that the activity
+    // was not eagerly dispatched.
 
-  const activityWorker = await createWorker({
-    activities: {
-      testActivity: () => 'success',
-    },
-    // Override the default workflow bundle, to make this an activity-only worker
-    workflowBundle: undefined,
-  });
-  const workflowWorkerConnection = await createNativeConnection();
-  t.teardown(() => workflowWorkerConnection.close());
-  const workflowWorker = await createWorker({
-    connection: workflowWorkerConnection,
-    activities: {},
-  });
-  const handle = await startWorkflow(dontExecuteEagerActivity);
-  const result = await activityWorker.runUntil(workflowWorker.runUntil(handle.result()));
-  const { events } = await handle.fetchHistory();
+    const activityWorker = await createWorker({
+      activities: {
+        testActivity: () => 'success',
+      },
+      // Override the default workflow bundle, to make this an activity-only worker
+      workflowBundle: undefined,
+    });
+    const workflowWorkerConnection = await createNativeConnection();
+    t.teardown(() => workflowWorkerConnection.close());
+    const workflowWorker = await createWorker({
+      connection: workflowWorkerConnection,
+      activities: {},
+    });
+    const handle = await startWorkflow(dontExecuteEagerActivity);
+    const result = await activityWorker.runUntil(workflowWorker.runUntil(handle.result()));
+    const { events } = await handle.fetchHistory();
 
-  t.is(result, 'success');
-  t.false(events?.some?.((ev) => ev.activityTaskTimedOutEventAttributes));
-  const activityTaskStarted = events?.filter?.((ev) => ev.activityTaskStartedEventAttributes);
-  t.is(activityTaskStarted?.length, 1);
-  t.is(activityTaskStarted?.[0]?.activityTaskStartedEventAttributes?.attempt, 1);
-});
+    t.is(result, 'success');
+    t.false(events?.some?.((ev) => ev.activityTaskTimedOutEventAttributes));
+    const activityTaskStarted = events?.filter?.((ev) => ev.activityTaskStartedEventAttributes);
+    t.is(activityTaskStarted?.length, 1);
+    t.is(activityTaskStarted?.[0]?.activityTaskStartedEventAttributes?.attempt, 1);
+  }
+);
 
-test('Workflow can be started eagerly with shared NativeConnection', async (t) => {
+test.history(maximalHistoryRecipe, 'Workflow can be started eagerly with shared NativeConnection', async (t) => {
   const { createWorker, taskQueue } = helpers(t);
   const client = new Client({
     connection: t.context.env.nativeConnection,
@@ -270,7 +283,7 @@ test('Workflow can be started eagerly with shared NativeConnection', async (t) =
   });
 });
 
-test('Error thrown when requestEagerStart is used with regular Connection', async (t) => {
+test.history(maximalHistoryRecipe, 'Error thrown when requestEagerStart is used with regular Connection', async (t) => {
   const { taskQueue } = helpers(t);
 
   const client = new WorkflowClient({ connection: t.context.env.connection });

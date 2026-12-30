@@ -256,6 +256,8 @@ The `...` suffix includes all dependencies of the specified package.
 
 See [Generating workflow histories](docs/workflow-history-generation.md) for the
 ordered generation and replay procedure, version isolation, and fixture naming.
+For accumulating histories from ordinary test bodies without duplicating their
+drivers, see [Replay corpus from ordinary tests](docs/history-corpus.md).
 
 #### Testing local changes to core
 

@@ -15,6 +15,10 @@ import { helpers, makeTestFunction } from './helpers-integration';
 
 const { EventType } = temporal.api.enums.v1;
 
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe12',
+};
 const test = makeTestFunction({
   workflowsPath: __filename,
   workflowEnvironmentOpts: {
@@ -109,7 +113,7 @@ function assertQueryResponseLink(
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Tests
 
-test('query Nexus operation returns the queried result', async (t) => {
+test.history(maximalHistoryRecipe, 'query Nexus operation returns the queried result', async (t) => {
   const { createWorker, executeWorkflow, registerNexusEndpoint } = helpers(t);
   const { client } = t.context.env;
   const { endpointName } = await registerNexusEndpoint();
@@ -133,42 +137,46 @@ test('query Nexus operation returns the queried result', async (t) => {
   });
 });
 
-test("query Nexus operation attaches the response link to the caller's NexusOperationCompleted event", async (t) => {
-  // End-to-end response link check: the server attaches a link to QueryWorkflowResponse, the client
-  // hands it to the Nexus operation context, and the SDK puts it on the caller's
-  // NexusOperationCompleted event.
-  //
-  // Only the response direction is asserted. A Query writes nothing to the queried Workflow's
-  // history, so there is no event on the callee side to carry a forward link, unlike signal.
-  const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
-  const { client } = t.context.env;
-  const { endpointName } = await registerNexusEndpoint();
-  const counterWorkflowId = `counter-${randomUUID()}`;
+test.history(
+  maximalHistoryRecipe,
+  "query Nexus operation attaches the response link to the caller's NexusOperationCompleted event",
+  async (t) => {
+    // End-to-end response link check: the server attaches a link to QueryWorkflowResponse, the client
+    // hands it to the Nexus operation context, and the SDK puts it on the caller's
+    // NexusOperationCompleted event.
+    //
+    // Only the response direction is asserted. A Query writes nothing to the queried Workflow's
+    // history, so there is no event on the callee side to carry a forward link, unlike signal.
+    const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
+    const { client } = t.context.env;
+    const { endpointName } = await registerNexusEndpoint();
+    const counterWorkflowId = `counter-${randomUUID()}`;
 
-  const worker = await createWorker({
-    nexusServices: [nexus.serviceHandler(queryOpService, { getCount: makeGetCountHandler() })],
-  });
-
-  await worker.runUntil(async () => {
-    const counter = await client.workflow.start(counterWorkflow, {
-      workflowId: counterWorkflowId,
-      taskQueue: worker.options.taskQueue,
+    const worker = await createWorker({
+      nexusServices: [nexus.serviceHandler(queryOpService, { getCount: makeGetCountHandler() })],
     });
-    await counter.signal(bumpSignal);
-    await counter.signal(bumpSignal);
 
-    const callerHandle = await startWorkflow(queryCallerWorkflow, {
-      args: [endpointName, { workflowId: counterWorkflowId }],
+    await worker.runUntil(async () => {
+      const counter = await client.workflow.start(counterWorkflow, {
+        workflowId: counterWorkflowId,
+        taskQueue: worker.options.taskQueue,
+      });
+      await counter.signal(bumpSignal);
+      await counter.signal(bumpSignal);
+
+      const callerHandle = await startWorkflow(queryCallerWorkflow, {
+        args: [endpointName, { workflowId: counterWorkflowId }],
+      });
+      t.is(await callerHandle.result(), 2);
+
+      const completedEvents = getAllEventsOfType(
+        await callerHandle.fetchHistory(),
+        EventType.EVENT_TYPE_NEXUS_OPERATION_COMPLETED
+      );
+      t.is(completedEvents.length, 1, 'expected exactly one NexusOperationCompleted event');
+      assertQueryResponseLink(t, completedEvents[0]!, counterWorkflowId);
+
+      await counter.signal(doneSignal);
     });
-    t.is(await callerHandle.result(), 2);
-
-    const completedEvents = getAllEventsOfType(
-      await callerHandle.fetchHistory(),
-      EventType.EVENT_TYPE_NEXUS_OPERATION_COMPLETED
-    );
-    t.is(completedEvents.length, 1, 'expected exactly one NexusOperationCompleted event');
-    assertQueryResponseLink(t, completedEvents[0]!, counterWorkflowId);
-
-    await counter.signal(doneSignal);
-  });
-});
+  }
+);

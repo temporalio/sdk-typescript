@@ -176,23 +176,9 @@ jobs:
           version: ${{ env.TESTS_CLI_VERSION }}
 
       - name: Run Temporal CLI
-        working-directory: ${{ runner.temp }}
-        # Graceful poll shutdown can make Core panic on Worker shutdown, so the last flag disables it
-        run: |
-          temporal server start-dev \
-            --db-filename temporal.sqlite \
-            --sqlite-pragma journal_mode=WAL \
-            --sqlite-pragma synchronous=OFF \
-            --headless &> ./devserver.log \
-            --dynamic-config-value system.enableActivityEagerExecution=true \
-            --dynamic-config-value history.enableRequestIdRefLinks=true \
-            --dynamic-config-value frontend.activityAPIsEnabled=true \
-            --dynamic-config-value activity.enableStandalone=true \
-            --dynamic-config-value activity.startDelayEnabled=true \
-            --dynamic-config-value 'activity.longPollTimeout="5000ms"' \
-            --dynamic-config-value history.enableChasm=true \
-            --dynamic-config-value history.enableTransitionHistory=true \
-            --dynamic-config-value frontend.enableCancelWorkerPollsOnShutdown=false &
+        run: bash scripts/start-test-server.sh "$TEST_SERVER_DIR"
+        env:
+          TEST_SERVER_DIR: ${{ steps.tmp-dir.outputs.dir }}
 
       # `@temporalio/test` alone is about 60% of the test wall time, and the root `test` script
       # runs the workspace packages one at a time. Run it alongside the other packages instead,
@@ -201,7 +187,11 @@ jobs:
       - name: Run Tests (Node)
         if: matrix.node != 'bun'
         run: |
-          pnpm --filter @temporalio/test run test &
+          if [ "$CAPTURE_PR_HISTORIES" = true ]; then
+            node scripts/history-corpus/ci.mjs capture &
+          else
+            pnpm --filter @temporalio/test run test &
+          fi
           core_pid=$!
           pnpm --recursive --parallel --workspace-concurrency=1 --stream --filter '!@temporalio/test' run test &
           rest_pid=$!
@@ -212,6 +202,7 @@ jobs:
         env:
           RUN_INTEGRATION_TESTS: true
           REUSE_V8_CONTEXT: ${{ matrix.reuse-v8-context }}
+          CAPTURE_PR_HISTORIES: ${{ matrix.platform == 'linux-x64' && matrix.node == 22 }}
 
       - name: Run Tests (Bun)
         if: matrix.node == 'bun'
@@ -228,6 +219,12 @@ jobs:
           AVA_RUNTIME: bun
           RUN_INTEGRATION_TESTS: true
           REUSE_V8_CONTEXT: ${{ matrix.reuse-v8-context }}
+
+      - name: Finalize and strictly replay fresh histories
+        if: matrix.platform == 'linux-x64' && matrix.node == 22
+        continue-on-error: true
+        timeout-minutes: 15
+        run: node scripts/history-corpus/ci.mjs replay-fresh
 
       # (Per-package results are printed by the wrapper into the "Run Tests" log
       # above, and aggregated across all jobs by the `ci-summary` job below.)
@@ -257,6 +254,63 @@ jobs:
         with:
           name: integration-tests-${{ matrix.platform }}-${{ matrix.node }}-${{ matrix.reuse-v8-context && 'reuse' || 'noreuse' }}-devserver-logs
           path: ${{ steps.tmp-dir.outputs.dir }}/devserver.log
+
+  history-replay:
+    name: Replay Approved TypeScript History Corpus
+    if: github.event_name == 'pull_request'
+    needs:
+      - compile-native-binaries-debug
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+    env:
+      # Recorded factories need no credentials or live Temporal server.
+      GITHUB_TOKEN: ''
+      GH_TOKEN: ''
+    steps:
+      - name: Checkout SDK under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Download current SDK native library
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: corebridge-native-debug-linux-x64
+          path: ./packages/core-bridge/releases
+
+      - name: Setup Node and install pinned dependencies
+        uses: ./.github/actions/setup-node-deps
+        with:
+          node-version: '24'
+          platform: linux-x64
+
+      - name: Compile current SDK and replay runner
+        run: pnpm --recursive --stream --filter '!@temporalio/core-bridge' --filter '!typescript-sdk' run build
+
+      - name: Check out the merged corpus
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: temporalio/sdk-history-corpus
+          ref: main
+          path: history-corpus
+          persist-credentials: false
+
+      - name: Record corpus revision
+        run: git -C history-corpus log -1 --format='Corpus revision %H' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fetch recorded TypeScript source refs
+        run: node scripts/history-corpus/ci.mjs fetch-sources history-corpus/typescript
+
+      - name: Strictly replay approved TypeScript cases
+        run: |
+          node scripts/history-corpus/release.mjs paths history-corpus/typescript
+          pnpm history:replay history-corpus/typescript --role current
+        timeout-minutes: 10
 
   cloud-integration-tests:
     name: Cloud Integration Tests

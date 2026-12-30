@@ -52,7 +52,10 @@
     "format": "oxfmt --write . && pnpm --recursive --stream run format",
     "clean": "node ./scripts/clean.ts",
     "docs": "cd packages/docs && pnpm run maybe-install-deps-and-build-docs",
-    "ava": "pnpm -C packages/test exec ava"
+    "ava": "pnpm -C packages/test exec ava",
+    "history:capture": "node scripts/history-corpus/capture.mjs",
+    "history:replay": "node scripts/history-corpus/replay.mjs",
+    "history:test": "node --test scripts/history-corpus/*.test.mjs"
   },
   "devDependencies": {
     "@commitlint/cli": "^20.0.0",

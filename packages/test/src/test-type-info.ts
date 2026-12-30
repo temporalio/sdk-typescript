@@ -58,6 +58,10 @@ function assertReceipt(t: ExecutionContext, receipt: Receipt): void {
   t.is(typeof receipt.totalCents, 'bigint');
 }
 
+const additionalHistory = {
+  module: 'packages/test/src/history-corpus/factories-more.ts',
+  export: 'makeTypeInfoReplay',
+};
 const test = makeTestFunction({
   workflowsPath: require.resolve('./workflows/type-info'),
   workflowInterceptorModules: [...workflowInterceptorModules, require.resolve('./workflows/type-info/interceptors')],
@@ -72,39 +76,47 @@ function makeClient(env: TestWorkflowEnvironment): Client {
 
 // Workflow executions
 
-test('Workflow execute round-trips input and result using definition TypeInfo', async (t) => {
-  const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
-  const client = makeClient(t.context.env);
-  const worker = await h.createWorker();
+test.history(
+  additionalHistory,
+  'Workflow execute round-trips input and result using definition TypeInfo',
+  async (t) => {
+    const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
+    const client = makeClient(t.context.env);
+    const worker = await h.createWorker();
 
-  await worker.runUntil(async () => {
-    const result = await client.workflow.execute(workflowWithTypeInfo, {
-      workflowId: `wf-${randomUUID()}`,
-      taskQueue: h.taskQueue,
-      args: [new Order('order-1', 12345n)],
+    await worker.runUntil(async () => {
+      const result = await client.workflow.execute(workflowWithTypeInfo, {
+        workflowId: `wf-${randomUUID()}`,
+        taskQueue: h.taskQueue,
+        args: [new Order('order-1', 12345n)],
+      });
+
+      assertReceipt(t, result);
     });
+  }
+);
 
-    assertReceipt(t, result);
-  });
-});
+test.history(
+  additionalHistory,
+  'Workflow start and result round-trip input and result using definition TypeInfo',
+  async (t) => {
+    const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
+    const client = makeClient(t.context.env);
+    const worker = await h.createWorker();
 
-test('Workflow start and result round-trip input and result using definition TypeInfo', async (t) => {
-  const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
-  const client = makeClient(t.context.env);
-  const worker = await h.createWorker();
+    await worker.runUntil(async () => {
+      const handle = await client.workflow.start(workflowWithTypeInfo, {
+        workflowId: `wf-${randomUUID()}`,
+        taskQueue: h.taskQueue,
+        args: [new Order('order-1', 12345n)],
+      });
 
-  await worker.runUntil(async () => {
-    const handle = await client.workflow.start(workflowWithTypeInfo, {
-      workflowId: `wf-${randomUUID()}`,
-      taskQueue: h.taskQueue,
-      args: [new Order('order-1', 12345n)],
+      assertReceipt(t, await handle.result());
     });
+  }
+);
 
-    assertReceipt(t, await handle.result());
-  });
-});
-
-test('Workflow execute uses string call-site input and output TypeInfo', async (t) => {
+test.history(additionalHistory, 'Workflow execute uses string call-site input and output TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -121,96 +133,116 @@ test('Workflow execute uses string call-site input and output TypeInfo', async (
   });
 });
 
-test('Workflow start and result use string call-site input and output TypeInfo', async (t) => {
-  const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
-  const client = makeClient(t.context.env);
-  const worker = await h.createWorker();
+test.history(
+  additionalHistory,
+  'Workflow start and result use string call-site input and output TypeInfo',
+  async (t) => {
+    const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
+    const client = makeClient(t.context.env);
+    const worker = await h.createWorker();
 
-  await worker.runUntil(async () => {
-    const handle = await client.workflow.start('workflowWithTypeInfo', {
-      workflowId: `wf-${randomUUID()}`,
-      taskQueue: h.taskQueue,
-      args: [new Order('order-1', 12345n)],
-      typeInfo: workflowTypeInfo,
+    await worker.runUntil(async () => {
+      const handle = await client.workflow.start('workflowWithTypeInfo', {
+        workflowId: `wf-${randomUUID()}`,
+        taskQueue: h.taskQueue,
+        args: [new Order('order-1', 12345n)],
+        typeInfo: workflowTypeInfo,
+      });
+
+      assertReceipt(t, await handle.result());
     });
+  }
+);
 
-    assertReceipt(t, await handle.result());
-  });
-});
+test.history(
+  additionalHistory,
+  'Detached Workflow handles decode results using explicit and definition TypeInfo',
+  async (t) => {
+    const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
+    const client = makeClient(t.context.env);
+    const worker = await h.createWorker();
 
-test('Detached Workflow handles decode results using explicit and definition TypeInfo', async (t) => {
-  const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
-  const client = makeClient(t.context.env);
-  const worker = await h.createWorker();
+    await worker.runUntil(async () => {
+      const workflowId = `wf-${randomUUID()}`;
+      await client.workflow.start(workflowWithTypeInfo, {
+        workflowId,
+        taskQueue: h.taskQueue,
+        args: [new Order('order-1', 12345n)],
+      });
 
-  await worker.runUntil(async () => {
-    const workflowId = `wf-${randomUUID()}`;
-    await client.workflow.start(workflowWithTypeInfo, {
-      workflowId,
-      taskQueue: h.taskQueue,
-      args: [new Order('order-1', 12345n)],
+      const explicitHandle = client.workflow.getHandle<typeof workflowWithTypeInfo>(workflowId, undefined, {
+        typeInfo: { outputType: receiptTypeInfo },
+      });
+      assertReceipt(t, await explicitHandle.result());
+
+      const definitionHandle = client.workflow.getHandle(workflowId, undefined, { workflow: workflowWithTypeInfo });
+      assertReceipt(t, await definitionHandle.result());
     });
+  }
+);
 
-    const explicitHandle = client.workflow.getHandle<typeof workflowWithTypeInfo>(workflowId, undefined, {
-      typeInfo: { outputType: receiptTypeInfo },
-    });
-    assertReceipt(t, await explicitHandle.result());
+test.history(
+  additionalHistory,
+  'Workflow execute rejects call-site TypeInfo for a Workflow definition at runtime',
+  async (t) => {
+    const client = makeClient(t.context.env);
 
-    const definitionHandle = client.workflow.getHandle(workflowId, undefined, { workflow: workflowWithTypeInfo });
-    assertReceipt(t, await definitionHandle.result());
-  });
-});
-
-test('Workflow execute rejects call-site TypeInfo for a Workflow definition at runtime', async (t) => {
-  const client = makeClient(t.context.env);
-
-  await t.throwsAsync(
-    client.workflow.execute(workflowWithTypeInfo, {
-      workflowId: `wf-${randomUUID()}`,
-      taskQueue: 'unused',
-      args: [new Order('order-1', 12345n)],
-      typeInfo: workflowTypeInfo,
-    }),
-    {
-      instanceOf: TypeError,
-      message: /Workflow type information cannot be supplied at the call site when using a workflow function/,
-    }
-  );
-});
+    await t.throwsAsync(
+      client.workflow.execute(workflowWithTypeInfo, {
+        workflowId: `wf-${randomUUID()}`,
+        taskQueue: 'unused',
+        args: [new Order('order-1', 12345n)],
+        typeInfo: workflowTypeInfo,
+      }),
+      {
+        instanceOf: TypeError,
+        message: /Workflow type information cannot be supplied at the call site when using a workflow function/,
+      }
+    );
+  }
+);
 
 // Activities
 
-test('Activity round-trips rich input and result using proxy and definition TypeInfo', async (t) => {
-  const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
-  const client = makeClient(t.context.env);
-  const worker = await h.createWorker({ activities: { convertOrder } });
+test.history(
+  additionalHistory,
+  'Activity round-trips rich input and result using proxy and definition TypeInfo',
+  async (t) => {
+    const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
+    const client = makeClient(t.context.env);
+    const worker = await h.createWorker({ activities: { convertOrder } });
 
-  await worker.runUntil(async () => {
-    const result = await client.workflow.execute(workflowWithTypedActivity, {
-      workflowId: `wf-${randomUUID()}`,
-      taskQueue: h.taskQueue,
-      args: [new Order('order-1', 12345n)],
+    await worker.runUntil(async () => {
+      const result = await client.workflow.execute(workflowWithTypedActivity, {
+        workflowId: `wf-${randomUUID()}`,
+        taskQueue: h.taskQueue,
+        args: [new Order('order-1', 12345n)],
+      });
+      assertReceipt(t, result);
     });
-    assertReceipt(t, result);
-  });
-});
+  }
+);
 
-test('Local Activity round-trips rich input and result using proxy and definition TypeInfo', async (t) => {
-  const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
-  const client = makeClient(t.context.env);
-  const worker = await h.createWorker({ activities: { convertOrder } });
+test.history(
+  additionalHistory,
+  'Local Activity round-trips rich input and result using proxy and definition TypeInfo',
+  async (t) => {
+    const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
+    const client = makeClient(t.context.env);
+    const worker = await h.createWorker({ activities: { convertOrder } });
 
-  await worker.runUntil(async () => {
-    const result = await client.workflow.execute(workflowWithTypedLocalActivity, {
-      workflowId: `wf-${randomUUID()}`,
-      taskQueue: h.taskQueue,
-      args: [new Order('order-1', 12345n)],
+    await worker.runUntil(async () => {
+      const result = await client.workflow.execute(workflowWithTypedLocalActivity, {
+        workflowId: `wf-${randomUUID()}`,
+        taskQueue: h.taskQueue,
+        args: [new Order('order-1', 12345n)],
+      });
+      assertReceipt(t, result);
     });
-    assertReceipt(t, result);
-  });
-});
+  }
+);
 
-test('Activity uses TypeInfo supplied by an outbound interceptor', async (t) => {
+test.history(additionalHistory, 'Activity uses TypeInfo supplied by an outbound interceptor', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker({ activities: { convertOrder } });
@@ -225,7 +257,7 @@ test('Activity uses TypeInfo supplied by an outbound interceptor', async (t) => 
   });
 });
 
-test('Local Activity uses TypeInfo supplied by an outbound interceptor', async (t) => {
+test.history(additionalHistory, 'Local Activity uses TypeInfo supplied by an outbound interceptor', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker({ activities: { convertOrder } });
@@ -240,7 +272,7 @@ test('Local Activity uses TypeInfo supplied by an outbound interceptor', async (
   });
 });
 
-test('Async Activity completion by task token preserves a rich result', async (t) => {
+test.history(additionalHistory, 'Async Activity completion by task token preserves a rich result', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const activityStarted = new ReplaySubject<Info>(1);
@@ -262,7 +294,7 @@ test('Async Activity completion by task token preserves a rich result', async (t
 
 // Workflow transitions
 
-test('Continue-as-new reuses definition TypeInfo for the same Workflow', async (t) => {
+test.history(additionalHistory, 'Continue-as-new reuses definition TypeInfo for the same Workflow', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -278,7 +310,7 @@ test('Continue-as-new reuses definition TypeInfo for the same Workflow', async (
   });
 });
 
-test('Continue-as-new uses explicit input TypeInfo for a different Workflow', async (t) => {
+test.history(additionalHistory, 'Continue-as-new uses explicit input TypeInfo for a different Workflow', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -294,7 +326,7 @@ test('Continue-as-new uses explicit input TypeInfo for a different Workflow', as
   });
 });
 
-test('Continue-as-new uses input TypeInfo modified by an interceptor', async (t) => {
+test.history(additionalHistory, 'Continue-as-new uses input TypeInfo modified by an interceptor', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -310,7 +342,7 @@ test('Continue-as-new uses input TypeInfo modified by an interceptor', async (t)
   });
 });
 
-test('Child Workflow round-trips input and result using definition TypeInfo', async (t) => {
+test.history(additionalHistory, 'Child Workflow round-trips input and result using definition TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -326,7 +358,7 @@ test('Child Workflow round-trips input and result using definition TypeInfo', as
   });
 });
 
-test('Child Workflow uses string call-site input and output TypeInfo', async (t) => {
+test.history(additionalHistory, 'Child Workflow uses string call-site input and output TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -342,106 +374,126 @@ test('Child Workflow uses string call-site input and output TypeInfo', async (t)
   });
 });
 
-test('Child Workflow rejects call-site TypeInfo for a Workflow definition at runtime', async (t) => {
-  const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
-  const client = makeClient(t.context.env);
-  const worker = await h.createWorker();
+test.history(
+  additionalHistory,
+  'Child Workflow rejects call-site TypeInfo for a Workflow definition at runtime',
+  async (t) => {
+    const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
+    const client = makeClient(t.context.env);
+    const worker = await h.createWorker();
 
-  await worker.runUntil(async () => {
-    const err = await t.throwsAsync(
-      client.workflow.execute(parentWorkflowChildDefinitionInvalidCallSiteTypeInfo, {
-        workflowId: `wf-${randomUUID()}`,
-        taskQueue: h.taskQueue,
-        args: [new Order('order-1', 12345n)],
-      }),
-      { instanceOf: WorkflowFailedError }
-    );
+    await worker.runUntil(async () => {
+      const err = await t.throwsAsync(
+        client.workflow.execute(parentWorkflowChildDefinitionInvalidCallSiteTypeInfo, {
+          workflowId: `wf-${randomUUID()}`,
+          taskQueue: h.taskQueue,
+          args: [new Order('order-1', 12345n)],
+        }),
+        { instanceOf: WorkflowFailedError }
+      );
 
-    t.regex(err?.cause?.message ?? '', /Workflow type information cannot be supplied at the call site/);
-  });
-});
+      t.regex(err?.cause?.message ?? '', /Workflow type information cannot be supplied at the call site/);
+    });
+  }
+);
 
 // Workflows started with messages
 
-test('Signal-with-Start carries Workflow input and output TypeInfo from the definition', async (t) => {
-  const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
-  const client = makeClient(t.context.env);
-  const worker = await h.createWorker();
+test.history(
+  additionalHistory,
+  'Signal-with-Start carries Workflow input and output TypeInfo from the definition',
+  async (t) => {
+    const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
+    const client = makeClient(t.context.env);
+    const worker = await h.createWorker();
 
-  await worker.runUntil(async () => {
-    const handle = await client.workflow.signalWithStart(workflowWithSignalStart, {
-      workflowId: `wf-${randomUUID()}`,
-      taskQueue: h.taskQueue,
-      args: [new Order('order-1', 12345n)],
-      signal: finishSignal,
-      signalArgs: [],
+    await worker.runUntil(async () => {
+      const handle = await client.workflow.signalWithStart(workflowWithSignalStart, {
+        workflowId: `wf-${randomUUID()}`,
+        taskQueue: h.taskQueue,
+        args: [new Order('order-1', 12345n)],
+        signal: finishSignal,
+        signalArgs: [],
+      });
+
+      assertReceipt(t, await handle.result());
     });
+  }
+);
 
-    assertReceipt(t, await handle.result());
-  });
-});
+test.history(
+  additionalHistory,
+  'Update-with-Start carries Workflow input and output TypeInfo from the definition',
+  async (t) => {
+    const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
+    const client = makeClient(t.context.env);
+    const worker = await h.createWorker();
 
-test('Update-with-Start carries Workflow input and output TypeInfo from the definition', async (t) => {
-  const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
-  const client = makeClient(t.context.env);
-  const worker = await h.createWorker();
+    await worker.runUntil(async () => {
+      const startOperation = new WithStartWorkflowOperation(workflowWithUpdateStart, {
+        workflowId: `wf-${randomUUID()}`,
+        taskQueue: h.taskQueue,
+        args: [new Order('order-1', 12345n)],
+        workflowIdConflictPolicy: 'USE_EXISTING',
+      });
+      await client.workflow.executeUpdateWithStart(finishUpdate, {
+        startWorkflowOperation: startOperation,
+      });
 
-  await worker.runUntil(async () => {
-    const startOperation = new WithStartWorkflowOperation(workflowWithUpdateStart, {
-      workflowId: `wf-${randomUUID()}`,
-      taskQueue: h.taskQueue,
-      args: [new Order('order-1', 12345n)],
-      workflowIdConflictPolicy: 'USE_EXISTING',
+      assertReceipt(t, await (await startOperation.workflowHandle()).result());
     });
-    await client.workflow.executeUpdateWithStart(finishUpdate, {
-      startWorkflowOperation: startOperation,
-    });
-
-    assertReceipt(t, await (await startOperation.workflowHandle()).result());
-  });
-});
+  }
+);
 
 // Queries
 
-test('Client Workflow handle converts Query input and result using definition TypeInfo', async (t) => {
-  const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
-  const client = makeClient(t.context.env);
-  const worker = await h.createWorker();
+test.history(
+  additionalHistory,
+  'Client Workflow handle converts Query input and result using definition TypeInfo',
+  async (t) => {
+    const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
+    const client = makeClient(t.context.env);
+    const worker = await h.createWorker();
 
-  await worker.runUntil(async () => {
-    const handle = await client.workflow.start(queryTarget, {
-      workflowId: `wf-${randomUUID()}`,
-      taskQueue: h.taskQueue,
+    await worker.runUntil(async () => {
+      const handle = await client.workflow.start(queryTarget, {
+        workflowId: `wf-${randomUUID()}`,
+        taskQueue: h.taskQueue,
+      });
+      assertReceipt(t, await handle.query(orderQuery, new Order('order-1', 12345n)));
+      await handle.signal(finishSignal);
+      await handle.result();
     });
-    assertReceipt(t, await handle.query(orderQuery, new Order('order-1', 12345n)));
-    await handle.signal(finishSignal);
-    await handle.result();
-  });
-});
+  }
+);
 
-test('Client Workflow handle converts string Query input and result using call-site TypeInfo', async (t) => {
-  const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
-  const client = makeClient(t.context.env);
-  const worker = await h.createWorker();
+test.history(
+  additionalHistory,
+  'Client Workflow handle converts string Query input and result using call-site TypeInfo',
+  async (t) => {
+    const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
+    const client = makeClient(t.context.env);
+    const worker = await h.createWorker();
 
-  await worker.runUntil(async () => {
-    const handle = await client.workflow.start(queryTarget, {
-      workflowId: `wf-${randomUUID()}`,
-      taskQueue: h.taskQueue,
+    await worker.runUntil(async () => {
+      const handle = await client.workflow.start(queryTarget, {
+        workflowId: `wf-${randomUUID()}`,
+        taskQueue: h.taskQueue,
+      });
+      assertReceipt(
+        t,
+        await handle.queryWithOptions<Receipt, [Order]>('order', {
+          args: [new Order('order-1', 12345n)],
+          typeInfo: orderQueryTypeInfo,
+        })
+      );
+      await handle.signal(finishSignal);
+      await handle.result();
     });
-    assertReceipt(
-      t,
-      await handle.queryWithOptions<Receipt, [Order]>('order', {
-        args: [new Order('order-1', 12345n)],
-        typeInfo: orderQueryTypeInfo,
-      })
-    );
-    await handle.signal(finishSignal);
-    await handle.result();
-  });
-});
+  }
+);
 
-test('Client Query interceptor can provide TypeInfo for a string Query', async (t) => {
+test.history(additionalHistory, 'Client Query interceptor can provide TypeInfo for a string Query', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = new Client({
     connection: t.context.env.client.connection,
@@ -474,31 +526,35 @@ test('Client Query interceptor can provide TypeInfo for a string Query', async (
   });
 });
 
-test('Workflow Query interceptor uses output TypeInfo from the retargeted handler', async (t) => {
-  const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
-  const client = makeClient(t.context.env);
-  const worker = await h.createWorker();
+test.history(
+  additionalHistory,
+  'Workflow Query interceptor uses output TypeInfo from the retargeted handler',
+  async (t) => {
+    const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
+    const client = makeClient(t.context.env);
+    const worker = await h.createWorker();
 
-  await worker.runUntil(async () => {
-    const handle = await client.workflow.start(queryTarget, {
-      workflowId: `wf-${randomUUID()}`,
-      taskQueue: h.taskQueue,
+    await worker.runUntil(async () => {
+      const handle = await client.workflow.start(queryTarget, {
+        workflowId: `wf-${randomUUID()}`,
+        taskQueue: h.taskQueue,
+      });
+      assertReceipt(
+        t,
+        await handle.queryWithOptions<Receipt, [Order]>('order-alias', {
+          args: [new Order('order-1', 12345n)],
+          typeInfo: orderQueryTypeInfo,
+        })
+      );
+      await handle.signal(finishSignal);
+      await handle.result();
     });
-    assertReceipt(
-      t,
-      await handle.queryWithOptions<Receipt, [Order]>('order-alias', {
-        args: [new Order('order-1', 12345n)],
-        typeInfo: orderQueryTypeInfo,
-      })
-    );
-    await handle.signal(finishSignal);
-    await handle.result();
-  });
-});
+  }
+);
 
 // Updates
 
-test('Update definition converts input and result', async (t) => {
+test.history(additionalHistory, 'Update definition converts input and result', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -517,7 +573,7 @@ test('Update definition converts input and result', async (t) => {
   });
 });
 
-test('String Update uses call-site TypeInfo for start and execute', async (t) => {
+test.history(additionalHistory, 'String Update uses call-site TypeInfo for start and execute', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -550,7 +606,7 @@ test('String Update uses call-site TypeInfo for start and execute', async (t) =>
   });
 });
 
-test('Update-with-Start uses definition and string TypeInfo', async (t) => {
+test.history(additionalHistory, 'Update-with-Start uses definition and string TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -586,7 +642,7 @@ test('Update-with-Start uses definition and string TypeInfo', async (t) => {
   });
 });
 
-test('Detached Update handle decodes with call-site output TypeInfo', async (t) => {
+test.history(additionalHistory, 'Detached Update handle decodes with call-site output TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -610,7 +666,7 @@ test('Detached Update handle decodes with call-site output TypeInfo', async (t) 
   });
 });
 
-test('Update handle uses TypeInfo resolved by an interceptor', async (t) => {
+test.history(additionalHistory, 'Update handle uses TypeInfo resolved by an interceptor', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const interceptor: WorkflowClientInterceptor = {
     async startUpdate(input, next) {
@@ -634,7 +690,7 @@ test('Update handle uses TypeInfo resolved by an interceptor', async (t) => {
   });
 });
 
-test('Update definition rejects call-site TypeInfo at runtime', async (t) => {
+test.history(additionalHistory, 'Update definition rejects call-site TypeInfo at runtime', async (t) => {
   const client = makeClient(t.context.env);
   const options = {
     args: [new Order('order-1', 12345n)],
@@ -650,7 +706,7 @@ test('Update definition rejects call-site TypeInfo at runtime', async (t) => {
 
 // Signals
 
-test('Client Workflow handle converts Signal input using definition TypeInfo', async (t) => {
+test.history(additionalHistory, 'Client Workflow handle converts Signal input using definition TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -665,25 +721,29 @@ test('Client Workflow handle converts Signal input using definition TypeInfo', a
   });
 });
 
-test('Client Workflow handle converts a string Signal using call-site TypeInfo', async (t) => {
-  const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
-  const client = makeClient(t.context.env);
-  const worker = await h.createWorker();
+test.history(
+  additionalHistory,
+  'Client Workflow handle converts a string Signal using call-site TypeInfo',
+  async (t) => {
+    const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
+    const client = makeClient(t.context.env);
+    const worker = await h.createWorker();
 
-  await worker.runUntil(async () => {
-    const handle = await client.workflow.start(signalTarget, {
-      workflowId: `wf-${randomUUID()}`,
-      taskQueue: h.taskQueue,
+    await worker.runUntil(async () => {
+      const handle = await client.workflow.start(signalTarget, {
+        workflowId: `wf-${randomUUID()}`,
+        taskQueue: h.taskQueue,
+      });
+      await handle.signalWithOptions('order', {
+        args: [new Order('order-1', 12345n)],
+        typeInfo: orderSignalTypeInfo,
+      });
+      t.is(await handle.result(), 'order-1:12345:0');
     });
-    await handle.signalWithOptions('order', {
-      args: [new Order('order-1', 12345n)],
-      typeInfo: orderSignalTypeInfo,
-    });
-    t.is(await handle.result(), 'order-1:12345:0');
-  });
-});
+  }
+);
 
-test('Signal-with-Start converts Signal input using definition TypeInfo', async (t) => {
+test.history(additionalHistory, 'Signal-with-Start converts Signal input using definition TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -699,7 +759,7 @@ test('Signal-with-Start converts Signal input using definition TypeInfo', async 
   });
 });
 
-test('Signal-with-Start converts a string Signal using call-site TypeInfo', async (t) => {
+test.history(additionalHistory, 'Signal-with-Start converts a string Signal using call-site TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -716,57 +776,69 @@ test('Signal-with-Start converts a string Signal using call-site TypeInfo', asyn
   });
 });
 
-test('Signal-with-Start rejects call-site TypeInfo for a Signal definition at runtime', async (t) => {
-  const client = makeClient(t.context.env);
-  const options = {
-    workflowId: `wf-${randomUUID()}`,
-    taskQueue: 'unused',
-    signal: orderSignal,
-    signalArgs: [new Order('order-1', 12345n)],
-    signalTypeInfo: orderSignalTypeInfo,
-  } as unknown as WorkflowSignalWithStartOptions<[Order]>;
-
-  await t.throwsAsync(client.workflow.signalWithStart(signalTarget, options), {
-    instanceOf: TypeError,
-    message: /Cannot provide call-site Signal TypeInfo with a Signal definition/,
-  });
-});
-
-test('External Workflow handle converts Signal input using definition TypeInfo', async (t) => {
-  const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
-  const client = makeClient(t.context.env);
-  const worker = await h.createWorker();
-
-  await worker.runUntil(async () => {
-    const workflowId = `wf-${randomUUID()}`;
-    const target = await client.workflow.start(signalTarget, { workflowId, taskQueue: h.taskQueue });
-    await client.workflow.execute(signalExternalTarget, {
+test.history(
+  additionalHistory,
+  'Signal-with-Start rejects call-site TypeInfo for a Signal definition at runtime',
+  async (t) => {
+    const client = makeClient(t.context.env);
+    const options = {
       workflowId: `wf-${randomUUID()}`,
-      taskQueue: h.taskQueue,
-      args: [workflowId],
+      taskQueue: 'unused',
+      signal: orderSignal,
+      signalArgs: [new Order('order-1', 12345n)],
+      signalTypeInfo: orderSignalTypeInfo,
+    } as unknown as WorkflowSignalWithStartOptions<[Order]>;
+
+    await t.throwsAsync(client.workflow.signalWithStart(signalTarget, options), {
+      instanceOf: TypeError,
+      message: /Cannot provide call-site Signal TypeInfo with a Signal definition/,
     });
-    t.is(await target.result(), 'order-1:12345:0');
-  });
-});
+  }
+);
 
-test('External Workflow handle converts a string Signal using call-site TypeInfo', async (t) => {
-  const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
-  const client = makeClient(t.context.env);
-  const worker = await h.createWorker();
+test.history(
+  additionalHistory,
+  'External Workflow handle converts Signal input using definition TypeInfo',
+  async (t) => {
+    const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
+    const client = makeClient(t.context.env);
+    const worker = await h.createWorker();
 
-  await worker.runUntil(async () => {
-    const workflowId = `wf-${randomUUID()}`;
-    const target = await client.workflow.start(signalTarget, { workflowId, taskQueue: h.taskQueue });
-    await client.workflow.execute(signalExternalTargetWithCallSiteTypeInfo, {
-      workflowId: `wf-${randomUUID()}`,
-      taskQueue: h.taskQueue,
-      args: [workflowId],
+    await worker.runUntil(async () => {
+      const workflowId = `wf-${randomUUID()}`;
+      const target = await client.workflow.start(signalTarget, { workflowId, taskQueue: h.taskQueue });
+      await client.workflow.execute(signalExternalTarget, {
+        workflowId: `wf-${randomUUID()}`,
+        taskQueue: h.taskQueue,
+        args: [workflowId],
+      });
+      t.is(await target.result(), 'order-1:12345:0');
     });
-    t.is(await target.result(), 'order-1:12345:0');
-  });
-});
+  }
+);
 
-test('Child Workflow handle converts Signal input using definition TypeInfo', async (t) => {
+test.history(
+  additionalHistory,
+  'External Workflow handle converts a string Signal using call-site TypeInfo',
+  async (t) => {
+    const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
+    const client = makeClient(t.context.env);
+    const worker = await h.createWorker();
+
+    await worker.runUntil(async () => {
+      const workflowId = `wf-${randomUUID()}`;
+      const target = await client.workflow.start(signalTarget, { workflowId, taskQueue: h.taskQueue });
+      await client.workflow.execute(signalExternalTargetWithCallSiteTypeInfo, {
+        workflowId: `wf-${randomUUID()}`,
+        taskQueue: h.taskQueue,
+        args: [workflowId],
+      });
+      t.is(await target.result(), 'order-1:12345:0');
+    });
+  }
+);
+
+test.history(additionalHistory, 'Child Workflow handle converts Signal input using definition TypeInfo', async (t) => {
   const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
   const client = makeClient(t.context.env);
   const worker = await h.createWorker();
@@ -782,21 +854,25 @@ test('Child Workflow handle converts Signal input using definition TypeInfo', as
   });
 });
 
-test('Child Workflow handle converts a string Signal using call-site TypeInfo', async (t) => {
-  const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
-  const client = makeClient(t.context.env);
-  const worker = await h.createWorker();
+test.history(
+  additionalHistory,
+  'Child Workflow handle converts a string Signal using call-site TypeInfo',
+  async (t) => {
+    const h = configurableHelpers(t, t.context.workflowBundle, t.context.env);
+    const client = makeClient(t.context.env);
+    const worker = await h.createWorker();
 
-  await worker.runUntil(async () => {
-    t.is(
-      await client.workflow.execute(signalChildTargetWithCallSiteTypeInfo, {
-        workflowId: `wf-${randomUUID()}`,
-        taskQueue: h.taskQueue,
-      }),
-      'order-1:12345:0'
-    );
-  });
-});
+    await worker.runUntil(async () => {
+      t.is(
+        await client.workflow.execute(signalChildTargetWithCallSiteTypeInfo, {
+          workflowId: `wf-${randomUUID()}`,
+          taskQueue: h.taskQueue,
+        }),
+        'order-1:12345:0'
+      );
+    });
+  }
+);
 
 // Compile-time contracts
 

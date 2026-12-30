@@ -25,9 +25,18 @@ import { type Context as IntegrationContext, helpers, makeTestFunction } from '.
 import { innermostHandlerError } from './helpers-nexus';
 import { waitUntil } from './helpers';
 import { echo, throwAnError } from './activities';
+import type { ReplayFactoryReference } from './helpers-history-corpus';
 
 const { EventType } = temporal.api.enums.v1;
+const replay: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeNexusTemporalReplay',
+};
 
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe19',
+};
 const test = makeTestFunction({
   workflowsPath: __filename,
   workflowEnvironmentOpts: {
@@ -198,71 +207,75 @@ function createCancellationActivities(markActivityStarted: () => void) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Tests
 
-test('TemporalOperationHandler cancel delegates to provided cancelWorkflowRun handler', async (t) => {
-  const { createWorker, registerNexusEndpoint } = helpers(t);
-  const { endpointName } = await registerNexusEndpoint();
-  const workflowId = randomUUID();
+test.history(
+  maximalHistoryRecipe,
+  'TemporalOperationHandler cancel delegates to provided cancelWorkflowRun handler',
+  async (t) => {
+    const { createWorker, registerNexusEndpoint } = helpers(t);
+    const { endpointName } = await registerNexusEndpoint();
+    const workflowId = randomUUID();
 
-  let customCancelCalled = false;
-  let startSignal: AbortSignal | undefined;
+    let customCancelCalled = false;
+    let startSignal: AbortSignal | undefined;
 
-  const worker = await createWorker({
-    nexusServices: [
-      makeTemporalCancelOpServiceHandler({
-        blockingOp: new temporalnexus.TemporalOperationHandler({
-          async start(client, workflowId) {
-            startSignal = temporalnexus.cancellationSignal();
-            return await client.startWorkflow(blockingTargetWorkflow, {
-              workflowId,
-            });
-          },
-          async cancelWorkflowRun({ workflowId }) {
-            const info = temporalnexus.operationInfo();
-            t.is(info.service, temporalCancelOpService.name);
-            t.is(info.operation, 'blockingOp');
-            t.is(info.requestId, undefined);
-            t.truthy(startSignal);
-            const signal = temporalnexus.cancellationSignal();
-            t.not(signal, startSignal);
-            t.false(signal.aborted);
-            const handle = temporalnexus.getClient().workflow.getHandle(workflowId);
-            await handle.cancel();
-            customCancelCalled = true;
-          },
+    const worker = await createWorker({
+      nexusServices: [
+        makeTemporalCancelOpServiceHandler({
+          blockingOp: new temporalnexus.TemporalOperationHandler({
+            async start(client, workflowId) {
+              startSignal = temporalnexus.cancellationSignal();
+              return await client.startWorkflow(blockingTargetWorkflow, {
+                workflowId,
+              });
+            },
+            async cancelWorkflowRun({ workflowId }) {
+              const info = temporalnexus.operationInfo();
+              t.is(info.service, temporalCancelOpService.name);
+              t.is(info.operation, 'blockingOp');
+              t.is(info.requestId, undefined);
+              t.truthy(startSignal);
+              const signal = temporalnexus.cancellationSignal();
+              t.not(signal, startSignal);
+              t.false(signal.aborted);
+              const handle = temporalnexus.getClient().workflow.getHandle(workflowId);
+              await handle.cancel();
+              customCancelCalled = true;
+            },
+          }),
         }),
-      }),
-    ],
-  });
-
-  await worker.runUntil(async () => {
-    const serviceClient = t.context.env.client.nexus.createServiceClient({
-      endpoint: endpointName,
-      service: temporalCancelOpService,
+      ],
     });
-    const operation = await serviceClient.startOperation(temporalCancelOpService.operations.blockingOp, workflowId, {
-      id: 'op-' + randomUUID(),
-      scheduleToCloseTimeout: '60s',
+
+    await worker.runUntil(async () => {
+      const serviceClient = t.context.env.client.nexus.createServiceClient({
+        endpoint: endpointName,
+        service: temporalCancelOpService,
+      });
+      const operation = await serviceClient.startOperation(temporalCancelOpService.operations.blockingOp, workflowId, {
+        id: 'op-' + randomUUID(),
+        scheduleToCloseTimeout: '60s',
+      });
+      const workflowHandle = t.context.env.client.workflow.getHandle(workflowId);
+
+      await waitUntil(async () => {
+        try {
+          return (await workflowHandle.describe()).status.name === 'RUNNING';
+        } catch {
+          return false;
+        }
+      }, 4000);
+
+      await operation.cancel('test cancellation');
+
+      await waitUntil(async () => (await operation.describe()).status === NexusOperationExecutionStatus.CANCELED, 4000);
+      await waitUntil(async () => (await workflowHandle.describe()).status.name === 'CANCELLED', 4000);
+
+      t.true(customCancelCalled);
     });
-    const workflowHandle = t.context.env.client.workflow.getHandle(workflowId);
+  }
+);
 
-    await waitUntil(async () => {
-      try {
-        return (await workflowHandle.describe()).status.name === 'RUNNING';
-      } catch {
-        return false;
-      }
-    }, 4000);
-
-    await operation.cancel('test cancellation');
-
-    await waitUntil(async () => (await operation.describe()).status === NexusOperationExecutionStatus.CANCELED, 4000);
-    await waitUntil(async () => (await workflowHandle.describe()).status.name === 'CANCELLED', 4000);
-
-    t.true(customCancelCalled);
-  });
-});
-
-test('TemporalOperationHandler async and sync happy paths - caller workflow', async (t) => {
+test.history(replay, 'TemporalOperationHandler async and sync happy paths - caller workflow', async (t) => {
   const { createWorker, executeWorkflow, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const requestIds = new Set<string | undefined>();
@@ -341,7 +354,7 @@ const multipleAsyncStartCases: { name: string; first: StartAction; second: Start
 ];
 
 for (const { name, first, second } of multipleAsyncStartCases) {
-  test(`TemporalOperationHandler rejects multiple async starts (${name})`, async (t) => {
+  test.history(maximalHistoryRecipe, `TemporalOperationHandler rejects multiple async starts (${name})`, async (t) => {
     const { createWorker, executeWorkflow, registerNexusEndpoint } = helpers(t);
     const { endpointName } = await registerNexusEndpoint();
 
@@ -376,7 +389,7 @@ for (const { name, first, second } of multipleAsyncStartCases) {
   });
 }
 
-test('TemporalOperationHandler allows retry after failed async start', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler allows retry after failed async start', async (t) => {
   const { createWorker, executeWorkflow, startWorkflow, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const conflictWorkflowId = randomUUID();
@@ -424,50 +437,54 @@ test('TemporalOperationHandler allows retry after failed async start', async (t)
   });
 });
 
-test('TemporalOperationHandler workflow REJECT_DUPLICATE failure is non-retryable', async (t) => {
-  const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
-  const { endpointName } = await registerNexusEndpoint();
-  const conflictWorkflowId = randomUUID();
-  let handlerInvocations = 0;
+test.history(
+  maximalHistoryRecipe,
+  'TemporalOperationHandler workflow REJECT_DUPLICATE failure is non-retryable',
+  async (t) => {
+    const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
+    const { endpointName } = await registerNexusEndpoint();
+    const conflictWorkflowId = randomUUID();
+    let handlerInvocations = 0;
 
-  const worker = await createWorker({
-    nexusServices: [
-      makeTemporalOpServiceHandler({
-        asyncOp: new temporalnexus.TemporalOperationHandler<string, string>({
-          async start(nexusClient, workflowId) {
-            handlerInvocations++;
-            return await nexusClient.startWorkflow(echoWorkflow, {
-              workflowId,
-              workflowIdReusePolicy: 'REJECT_DUPLICATE',
-              args: [workflowId],
-            });
-          },
+    const worker = await createWorker({
+      nexusServices: [
+        makeTemporalOpServiceHandler({
+          asyncOp: new temporalnexus.TemporalOperationHandler<string, string>({
+            async start(nexusClient, workflowId) {
+              handlerInvocations++;
+              return await nexusClient.startWorkflow(echoWorkflow, {
+                workflowId,
+                workflowIdReusePolicy: 'REJECT_DUPLICATE',
+                args: [workflowId],
+              });
+            },
+          }),
         }),
-      }),
-    ],
-  });
-
-  await worker.runUntil(async () => {
-    const existingHandle = await startWorkflow(echoWorkflow, {
-      workflowId: conflictWorkflowId,
-      args: [conflictWorkflowId],
+      ],
     });
-    await existingHandle.result();
 
-    const callerHandle = await startWorkflow(temporalAsyncOpInputCaller, {
-      args: [endpointName, conflictWorkflowId],
+    await worker.runUntil(async () => {
+      const existingHandle = await startWorkflow(echoWorkflow, {
+        workflowId: conflictWorkflowId,
+        args: [conflictWorkflowId],
+      });
+      await existingHandle.result();
+
+      const callerHandle = await startWorkflow(temporalAsyncOpInputCaller, {
+        args: [endpointName, conflictWorkflowId],
+      });
+      const err = await t.throwsAsync(callerHandle.result(), { instanceOf: WorkflowFailedError });
+      assert(err?.cause instanceof NexusOperationFailure);
+      assert(err.cause.cause instanceof nexus.HandlerError);
+      const inner = innermostHandlerError(err.cause.cause);
+      t.is(inner.type, 'INTERNAL');
+      t.false(inner.retryable);
+      t.is(handlerInvocations, 1);
     });
-    const err = await t.throwsAsync(callerHandle.result(), { instanceOf: WorkflowFailedError });
-    assert(err?.cause instanceof NexusOperationFailure);
-    assert(err.cause.cause instanceof nexus.HandlerError);
-    const inner = innermostHandlerError(err.cause.cause);
-    t.is(inner.type, 'INTERNAL');
-    t.false(inner.retryable);
-    t.is(handlerInvocations, 1);
-  });
-});
+  }
+);
 
-test('TemporalOperationHandler workflow conflict failure is non-retryable', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler workflow conflict failure is non-retryable', async (t) => {
   const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const conflictWorkflowId = randomUUID();
@@ -511,92 +528,45 @@ test('TemporalOperationHandler workflow conflict failure is non-retryable', asyn
   });
 });
 
-test('TemporalOperationHandler activity REJECT_DUPLICATE failure is non-retryable', async (t) => {
-  const { createWorker, startWorkflow, registerNexusEndpoint, taskQueue } = helpers(t);
-  const { client } = t.context.env;
-  const { endpointName } = await registerNexusEndpoint();
-  const conflictActivityId = randomUUID();
-  let handlerInvocations = 0;
+test.history(
+  maximalHistoryRecipe,
+  'TemporalOperationHandler activity REJECT_DUPLICATE failure is non-retryable',
+  async (t) => {
+    const { createWorker, startWorkflow, registerNexusEndpoint, taskQueue } = helpers(t);
+    const { client } = t.context.env;
+    const { endpointName } = await registerNexusEndpoint();
+    const conflictActivityId = randomUUID();
+    let handlerInvocations = 0;
 
-  const worker = await createWorker({
-    activities,
-    nexusServices: [
-      makeTemporalOpServiceHandler({
-        echoActivity: new temporalnexus.TemporalOperationHandler<string, string>({
-          async start(nexusClient, activityId) {
-            handlerInvocations++;
-            return await nexusClient.typedActivity<typeof activities>().startActivity('echo', {
-              id: activityId,
-              idReusePolicy: 'REJECT_DUPLICATE',
-              args: [activityId],
-              scheduleToCloseTimeout: '10s',
-            });
-          },
+    const worker = await createWorker({
+      activities,
+      nexusServices: [
+        makeTemporalOpServiceHandler({
+          echoActivity: new temporalnexus.TemporalOperationHandler<string, string>({
+            async start(nexusClient, activityId) {
+              handlerInvocations++;
+              return await nexusClient.typedActivity<typeof activities>().startActivity('echo', {
+                id: activityId,
+                idReusePolicy: 'REJECT_DUPLICATE',
+                args: [activityId],
+                scheduleToCloseTimeout: '10s',
+              });
+            },
+          }),
         }),
-      }),
-    ],
-  });
-
-  await worker.runUntil(async () => {
-    const existingHandle = await client.activity.start<string>('echo', {
-      id: conflictActivityId,
-      taskQueue,
-      args: [conflictActivityId],
-      scheduleToCloseTimeout: '10s',
+      ],
     });
-    await existingHandle.result();
 
-    const callerHandle = await startWorkflow(temporalActivityOpCaller, {
-      args: [endpointName, conflictActivityId],
-    });
-    const err = await t.throwsAsync(callerHandle.result(), { instanceOf: WorkflowFailedError });
-    assert(err?.cause instanceof NexusOperationFailure);
-    assert(err.cause.cause instanceof nexus.HandlerError);
-    const inner = innermostHandlerError(err.cause.cause);
-    t.is(inner.type, 'INTERNAL');
-    t.false(inner.retryable);
-    t.is(handlerInvocations, 1);
-  });
-});
+    await worker.runUntil(async () => {
+      const existingHandle = await client.activity.start<string>('echo', {
+        id: conflictActivityId,
+        taskQueue,
+        args: [conflictActivityId],
+        scheduleToCloseTimeout: '10s',
+      });
+      await existingHandle.result();
 
-test.serial('TemporalOperationHandler activity conflict failure is non-retryable', async (t) => {
-  const { createWorker, startWorkflow, registerNexusEndpoint, taskQueue } = helpers(t);
-  const { client } = t.context.env;
-  const { endpointName } = await registerNexusEndpoint();
-  const conflictActivityId = randomUUID();
-  const [activityStarted, markActivityStarted] = createDeferred();
-  const cancellationActivities = createCancellationActivities(markActivityStarted);
-  let handlerInvocations = 0;
-
-  const worker = await createWorker({
-    activities: cancellationActivities,
-    defaultHeartbeatThrottleInterval: cancellationHeartbeatInterval,
-    nexusServices: [
-      makeTemporalOpServiceHandler({
-        blockingActivity: new temporalnexus.TemporalOperationHandler<string, void>({
-          async start(nexusClient, activityId) {
-            handlerInvocations++;
-            return await nexusClient.startActivity('waitForCancellation', {
-              id: activityId,
-              idConflictPolicy: 'FAIL',
-              scheduleToCloseTimeout: '30s',
-            });
-          },
-        }),
-      }),
-    ],
-  });
-
-  await worker.runUntil(async () => {
-    const existingHandle = await client.activity.start<void>('waitForCancellation', {
-      id: conflictActivityId,
-      taskQueue,
-      scheduleToCloseTimeout: '30s',
-    });
-    await activityStarted;
-
-    try {
-      const callerHandle = await startWorkflow(temporalBlockingActivityOpCaller, {
+      const callerHandle = await startWorkflow(temporalActivityOpCaller, {
         args: [endpointName, conflictActivityId],
       });
       const err = await t.throwsAsync(callerHandle.result(), { instanceOf: WorkflowFailedError });
@@ -606,68 +576,127 @@ test.serial('TemporalOperationHandler activity conflict failure is non-retryable
       t.is(inner.type, 'INTERNAL');
       t.false(inner.retryable);
       t.is(handlerInvocations, 1);
-    } finally {
-      await existingHandle.cancel('test cleanup');
-      await t.throwsAsync(existingHandle.result(), { instanceOf: ActivityExecutionFailedError });
-    }
-  });
-});
-
-test('Worker registers Temporal service handlers alongside Nexus RPC service handlers', async (t) => {
-  const { createWorker, registerNexusEndpoint } = helpers(t);
-  const { endpointName } = await registerNexusEndpoint();
-  const service = nexus.service('greetingService', {
-    greet: nexus.operation<string, string>(),
-    greetExplicitly: nexus.operation<string, string>(),
-  });
-  const rpcService = nexus.service('farewellService', {
-    farewell: nexus.operation<string, string>(),
-  });
-
-  class GreetingHandlers {
-    constructor(private readonly prefix: string) {}
-
-    async greet(client: temporalnexus.TemporalNexusClient, name: string) {
-      t.is(typeof client.startWorkflow, 'function');
-      const result = `${this.prefix}, ${name}`;
-      return name === 'wrapped' ? temporalnexus.TemporalOperationResult.sync(result) : result;
-    }
-
-    greetExplicitly = new temporalnexus.TemporalOperationHandler({
-      async start(_client, name: string) {
-        return `Welcome, ${name}`;
-      },
     });
   }
+);
 
-  const worker = await createWorker({
-    nexusServices: [
-      temporalnexus.serviceHandler(service, new GreetingHandlers('Hello')),
-      nexus.serviceHandler(rpcService, {
-        farewell: async (_context, name) => `Goodbye, ${name}`,
-      }),
-    ],
-  });
+test.serial.history(
+  maximalHistoryRecipe,
+  'TemporalOperationHandler activity conflict failure is non-retryable',
+  async (t) => {
+    const { createWorker, startWorkflow, registerNexusEndpoint, taskQueue } = helpers(t);
+    const { client } = t.context.env;
+    const { endpointName } = await registerNexusEndpoint();
+    const conflictActivityId = randomUUID();
+    const [activityStarted, markActivityStarted] = createDeferred();
+    const cancellationActivities = createCancellationActivities(markActivityStarted);
+    let handlerInvocations = 0;
 
-  await worker.runUntil(async () => {
-    const client = t.context.env.client.nexus.createServiceClient({ endpoint: endpointName, service });
-    for (const name of ['direct', 'wrapped']) {
-      t.is(
-        await client.executeOperation('greet', name, { id: randomUUID(), scheduleToCloseTimeout: '10s' }),
-        `Hello, ${name}`
-      );
+    const worker = await createWorker({
+      activities: cancellationActivities,
+      defaultHeartbeatThrottleInterval: cancellationHeartbeatInterval,
+      nexusServices: [
+        makeTemporalOpServiceHandler({
+          blockingActivity: new temporalnexus.TemporalOperationHandler<string, void>({
+            async start(nexusClient, activityId) {
+              handlerInvocations++;
+              return await nexusClient.startActivity('waitForCancellation', {
+                id: activityId,
+                idConflictPolicy: 'FAIL',
+                scheduleToCloseTimeout: '30s',
+              });
+            },
+          }),
+        }),
+      ],
+    });
+
+    await worker.runUntil(async () => {
+      const existingHandle = await client.activity.start<void>('waitForCancellation', {
+        id: conflictActivityId,
+        taskQueue,
+        scheduleToCloseTimeout: '30s',
+      });
+      await activityStarted;
+
+      try {
+        const callerHandle = await startWorkflow(temporalBlockingActivityOpCaller, {
+          args: [endpointName, conflictActivityId],
+        });
+        const err = await t.throwsAsync(callerHandle.result(), { instanceOf: WorkflowFailedError });
+        assert(err?.cause instanceof NexusOperationFailure);
+        assert(err.cause.cause instanceof nexus.HandlerError);
+        const inner = innermostHandlerError(err.cause.cause);
+        t.is(inner.type, 'INTERNAL');
+        t.false(inner.retryable);
+        t.is(handlerInvocations, 1);
+      } finally {
+        await existingHandle.cancel('test cleanup');
+        await t.throwsAsync(existingHandle.result(), { instanceOf: ActivityExecutionFailedError });
+      }
+    });
+  }
+);
+
+test.history(
+  maximalHistoryRecipe,
+  'Worker registers Temporal service handlers alongside Nexus RPC service handlers',
+  async (t) => {
+    const { createWorker, registerNexusEndpoint } = helpers(t);
+    const { endpointName } = await registerNexusEndpoint();
+    const service = nexus.service('greetingService', {
+      greet: nexus.operation<string, string>(),
+      greetExplicitly: nexus.operation<string, string>(),
+    });
+    const rpcService = nexus.service('farewellService', {
+      farewell: nexus.operation<string, string>(),
+    });
+
+    class GreetingHandlers {
+      constructor(private readonly prefix: string) {}
+
+      async greet(client: temporalnexus.TemporalNexusClient, name: string) {
+        t.is(typeof client.startWorkflow, 'function');
+        const result = `${this.prefix}, ${name}`;
+        return name === 'wrapped' ? temporalnexus.TemporalOperationResult.sync(result) : result;
+      }
+
+      greetExplicitly = new temporalnexus.TemporalOperationHandler({
+        async start(_client, name: string) {
+          return `Welcome, ${name}`;
+        },
+      });
     }
-    t.is(
-      await client.executeOperation('greetExplicitly', 'guest', { id: randomUUID(), scheduleToCloseTimeout: '10s' }),
-      'Welcome, guest'
-    );
-    const rpcClient = t.context.env.client.nexus.createServiceClient({ endpoint: endpointName, service: rpcService });
-    t.is(
-      await rpcClient.executeOperation('farewell', 'guest', { id: randomUUID(), scheduleToCloseTimeout: '10s' }),
-      'Goodbye, guest'
-    );
-  });
-});
+
+    const worker = await createWorker({
+      nexusServices: [
+        temporalnexus.serviceHandler(service, new GreetingHandlers('Hello')),
+        nexus.serviceHandler(rpcService, {
+          farewell: async (_context, name) => `Goodbye, ${name}`,
+        }),
+      ],
+    });
+
+    await worker.runUntil(async () => {
+      const client = t.context.env.client.nexus.createServiceClient({ endpoint: endpointName, service });
+      for (const name of ['direct', 'wrapped']) {
+        t.is(
+          await client.executeOperation('greet', name, { id: randomUUID(), scheduleToCloseTimeout: '10s' }),
+          `Hello, ${name}`
+        );
+      }
+      t.is(
+        await client.executeOperation('greetExplicitly', 'guest', { id: randomUUID(), scheduleToCloseTimeout: '10s' }),
+        'Welcome, guest'
+      );
+      const rpcClient = t.context.env.client.nexus.createServiceClient({ endpoint: endpointName, service: rpcService });
+      t.is(
+        await rpcClient.executeOperation('farewell', 'guest', { id: randomUUID(), scheduleToCloseTimeout: '10s' }),
+        'Goodbye, guest'
+      );
+    });
+  }
+);
 
 async function assertCallerCancellationCancelsBackingWorkflow(
   t: ExecutionContext<IntegrationContext>,
@@ -695,89 +724,101 @@ async function assertCallerCancellationCancelsBackingWorkflow(
   });
 }
 
-test('TemporalOperationHandler default cancelWorkflowRun cancels backing workflow', async (t) => {
-  const { createWorker, registerNexusEndpoint } = helpers(t);
-  const { endpointName } = await registerNexusEndpoint();
-  const [targetWorkflowStarted, markTargetWorkflowStarted] = createDeferred();
+test.history(
+  maximalHistoryRecipe,
+  'TemporalOperationHandler default cancelWorkflowRun cancels backing workflow',
+  async (t) => {
+    const { createWorker, registerNexusEndpoint } = helpers(t);
+    const { endpointName } = await registerNexusEndpoint();
+    const [targetWorkflowStarted, markTargetWorkflowStarted] = createDeferred();
 
-  const worker = await createWorker({
-    nexusServices: [
-      makeTemporalCancelOpServiceHandler({
-        blockingOp: new temporalnexus.TemporalOperationHandler<string, void>({
-          async start(client, workflowId) {
-            const handle = await client.startWorkflow(blockingTargetWorkflow, {
-              workflowId,
-            });
+    const worker = await createWorker({
+      nexusServices: [
+        makeTemporalCancelOpServiceHandler({
+          blockingOp: new temporalnexus.TemporalOperationHandler<string, void>({
+            async start(client, workflowId) {
+              const handle = await client.startWorkflow(blockingTargetWorkflow, {
+                workflowId,
+              });
+              markTargetWorkflowStarted();
+              return handle;
+            },
+          }),
+        }),
+      ],
+    });
+
+    await assertCallerCancellationCancelsBackingWorkflow(t, worker, endpointName, targetWorkflowStarted);
+  }
+);
+
+test.history(
+  maximalHistoryRecipe,
+  'Temporal service handler functions cancel the backing workflow by default',
+  async (t) => {
+    const { createWorker, registerNexusEndpoint } = helpers(t);
+    const { endpointName } = await registerNexusEndpoint();
+    const [targetWorkflowStarted, markTargetWorkflowStarted] = createDeferred();
+
+    const worker = await createWorker({
+      nexusServices: [
+        temporalnexus.serviceHandler(temporalCancelOpService, {
+          async blockingOp(client, workflowId) {
+            const handle = await client.startWorkflow(blockingTargetWorkflow, { workflowId });
             markTargetWorkflowStarted();
             return handle;
           },
         }),
-      }),
-    ],
-  });
-
-  await assertCallerCancellationCancelsBackingWorkflow(t, worker, endpointName, targetWorkflowStarted);
-});
-
-test('Temporal service handler functions cancel the backing workflow by default', async (t) => {
-  const { createWorker, registerNexusEndpoint } = helpers(t);
-  const { endpointName } = await registerNexusEndpoint();
-  const [targetWorkflowStarted, markTargetWorkflowStarted] = createDeferred();
-
-  const worker = await createWorker({
-    nexusServices: [
-      temporalnexus.serviceHandler(temporalCancelOpService, {
-        async blockingOp(client, workflowId) {
-          const handle = await client.startWorkflow(blockingTargetWorkflow, { workflowId });
-          markTargetWorkflowStarted();
-          return handle;
-        },
-      }),
-    ],
-  });
-
-  await assertCallerCancellationCancelsBackingWorkflow(t, worker, endpointName, targetWorkflowStarted);
-});
-
-test('TemporalOperationHandler workflow run has Nexus-Operation-Token Header', async (t) => {
-  const { createWorker, registerNexusEndpoint } = helpers(t);
-  const { client } = t.context.env;
-  const { endpointName } = await registerNexusEndpoint();
-
-  const worker = await createWorker({
-    nexusServices: [
-      makeTemporalOpServiceHandler({
-        asyncOp: new temporalnexus.TemporalOperationHandler<string, string>({
-          async start(client, input) {
-            return await client.startWorkflow(echoWorkflow, {
-              workflowId: input,
-              args: [input],
-            });
-          },
-        }),
-      }),
-    ],
-  });
-
-  await worker.runUntil(async () => {
-    const targetWorkflowId = randomUUID();
-    const nexusClient = client.nexus.createServiceClient({ endpoint: endpointName, service: temporalOpService });
-
-    const result = await nexusClient.executeOperation(temporalOpService.operations.asyncOp, targetWorkflowId, {
-      id: randomUUID(),
-      scheduleToCloseTimeout: '10s',
+      ],
     });
-    t.is(result, targetWorkflowId);
 
-    const targetHandle = client.workflow.getHandle(targetWorkflowId);
-    const desc = await targetHandle.describe();
+    await assertCallerCancellationCancelsBackingWorkflow(t, worker, endpointName, targetWorkflowStarted);
+  }
+);
 
-    const opToken = desc.raw.callbacks?.[0].callback?.nexus?.header?.['nexus-operation-token'];
-    t.is(opToken, generateWorkflowRunOperationToken(client.options.namespace, targetHandle.workflowId));
-  });
-});
+test.history(
+  maximalHistoryRecipe,
+  'TemporalOperationHandler workflow run has Nexus-Operation-Token Header',
+  async (t) => {
+    const { createWorker, registerNexusEndpoint } = helpers(t);
+    const { client } = t.context.env;
+    const { endpointName } = await registerNexusEndpoint();
 
-test('TemporalOperationHandler activity has Nexus-Operation-Token Header', async (t) => {
+    const worker = await createWorker({
+      nexusServices: [
+        makeTemporalOpServiceHandler({
+          asyncOp: new temporalnexus.TemporalOperationHandler<string, string>({
+            async start(client, input) {
+              return await client.startWorkflow(echoWorkflow, {
+                workflowId: input,
+                args: [input],
+              });
+            },
+          }),
+        }),
+      ],
+    });
+
+    await worker.runUntil(async () => {
+      const targetWorkflowId = randomUUID();
+      const nexusClient = client.nexus.createServiceClient({ endpoint: endpointName, service: temporalOpService });
+
+      const result = await nexusClient.executeOperation(temporalOpService.operations.asyncOp, targetWorkflowId, {
+        id: randomUUID(),
+        scheduleToCloseTimeout: '10s',
+      });
+      t.is(result, targetWorkflowId);
+
+      const targetHandle = client.workflow.getHandle(targetWorkflowId);
+      const desc = await targetHandle.describe();
+
+      const opToken = desc.raw.callbacks?.[0].callback?.nexus?.header?.['nexus-operation-token'];
+      t.is(opToken, generateWorkflowRunOperationToken(client.options.namespace, targetHandle.workflowId));
+    });
+  }
+);
+
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler activity has Nexus-Operation-Token Header', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { client } = t.context.env;
   const { endpointName } = await registerNexusEndpoint();
@@ -822,236 +863,252 @@ test('TemporalOperationHandler activity has Nexus-Operation-Token Header', async
   });
 });
 
-test('TemporalOperationHandler links a Workflow-invoked Nexus operation and its backing activity', async (t) => {
-  const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
-  const { client } = t.context.env;
-  const { endpointName } = await registerNexusEndpoint();
+test.history(
+  maximalHistoryRecipe,
+  'TemporalOperationHandler links a Workflow-invoked Nexus operation and its backing activity',
+  async (t) => {
+    const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
+    const { client } = t.context.env;
+    const { endpointName } = await registerNexusEndpoint();
 
-  const worker = await createWorker({
-    activities,
-    nexusServices: [
-      makeTemporalOpServiceHandler({
-        echoActivity: new temporalnexus.TemporalOperationHandler<string, string>({
-          async start(nexusClient, activityId) {
-            return await nexusClient.typedActivity<typeof activities>().startActivity('echo', {
-              id: activityId,
-              args: [activityId],
-              scheduleToCloseTimeout: '10s',
-            });
-          },
-        }),
-      }),
-    ],
-  });
-
-  await worker.runUntil(async () => {
-    const targetActivityId = randomUUID();
-    const callerHandle = await startWorkflow(temporalActivityOpCaller, {
-      args: [endpointName, targetActivityId],
-    });
-    t.is(await callerHandle.result(), targetActivityId);
-
-    const callerHistory = await callerHandle.fetchHistory();
-    const startedEvent = callerHistory.events?.find((event) => event.nexusOperationStartedEventAttributes != null);
-    const activityLink = startedEvent?.links?.find((link) => link.activity != null)?.activity;
-    const targetActivity = await client.activity.getHandle(targetActivityId).describe();
-
-    t.is(activityLink?.namespace, client.options.namespace);
-    t.is(activityLink?.activityId, targetActivityId);
-    t.is(activityLink?.runId, targetActivity.activityRunId);
-
-    const callerLink = targetActivity.rawCallbacks
-      ?.flatMap((callbackInfo) => callbackInfo.info?.callback?.links ?? [])
-      .find((link) => link.workflowEvent?.workflowId === callerHandle.workflowId)?.workflowEvent;
-    t.truthy(callerLink, 'expected Activity completion callback to link to the caller Nexus operation');
-    t.is(callerLink?.namespace, client.options.namespace);
-    t.is(callerLink?.workflowId, callerHandle.workflowId);
-    t.is(callerLink?.eventRef?.eventType, EventType.EVENT_TYPE_NEXUS_OPERATION_SCHEDULED);
-  });
-});
-
-test('TemporalOperationHandler links a standalone Nexus operation and its backing activity', async (t) => {
-  const { createWorker, registerNexusEndpoint } = helpers(t);
-  const { client } = t.context.env;
-  const { endpointName } = await registerNexusEndpoint();
-
-  const worker = await createWorker({
-    activities,
-    nexusServices: [
-      makeTemporalOpServiceHandler({
-        echoActivity: new temporalnexus.TemporalOperationHandler<string, string>({
-          async start(nexusClient, activityId) {
-            return await nexusClient.typedActivity<typeof activities>().startActivity('echo', {
-              id: activityId,
-              args: [activityId],
-              scheduleToCloseTimeout: '10s',
-            });
-          },
-        }),
-      }),
-    ],
-  });
-
-  await worker.runUntil(async () => {
-    const targetActivityId = randomUUID();
-    const nexusClient = client.nexus.createServiceClient({ endpoint: endpointName, service: temporalOpService });
-    const operation = await nexusClient.startOperation(temporalOpService.operations.echoActivity, targetActivityId, {
-      id: randomUUID(),
-      scheduleToCloseTimeout: '10s',
-    });
-    t.is(await operation.result(), targetActivityId);
-
-    const [operationDescription, targetActivity] = await Promise.all([
-      operation.describe(),
-      client.activity.getHandle(targetActivityId).describe(),
-    ]);
-    const activityLink = operationDescription.raw.links?.find((link) => link.activity != null)?.activity;
-
-    t.is(activityLink?.namespace, client.options.namespace);
-    t.is(activityLink?.activityId, targetActivityId);
-    t.is(activityLink?.runId, targetActivity.activityRunId);
-
-    const nexusOperationLink = targetActivity.rawCallbacks
-      ?.flatMap((callbackInfo) => callbackInfo.info?.callback?.links ?? [])
-      .find((link) => link.nexusOperation?.operationId === operationDescription.operationId)?.nexusOperation;
-    t.truthy(nexusOperationLink, 'expected Activity completion callback to link to the standalone Nexus operation');
-    t.is(nexusOperationLink?.namespace, client.options.namespace);
-    t.is(nexusOperationLink?.operationId, operationDescription.operationId);
-    t.is(nexusOperationLink?.runId, operationDescription.runId);
-  });
-});
-
-test('TemporalOperationHandler links Activities started through a raw ActivityClient - standalone caller', async (t) => {
-  const { createWorker, registerNexusEndpoint } = helpers(t);
-  const { client } = t.context.env;
-  const { endpointName } = await registerNexusEndpoint();
-
-  const worker = await createWorker({
-    activities,
-    nexusServices: [
-      makeTemporalOpServiceHandler({
-        syncOp: new temporalnexus.TemporalOperationHandler<string, string>({
-          async start(nexusClient, input) {
-            const { taskQueue } = temporalnexus.operationInfo();
-            const [a, b] = await Promise.all([
-              nexusClient.client.activity.start('echo', {
-                id: `${input}-a`,
-                args: [`${input}-a`],
-                taskQueue,
+    const worker = await createWorker({
+      activities,
+      nexusServices: [
+        makeTemporalOpServiceHandler({
+          echoActivity: new temporalnexus.TemporalOperationHandler<string, string>({
+            async start(nexusClient, activityId) {
+              return await nexusClient.typedActivity<typeof activities>().startActivity('echo', {
+                id: activityId,
+                args: [activityId],
                 scheduleToCloseTimeout: '10s',
-              }),
-              nexusClient.client.activity.start('echo', {
-                id: `${input}-b`,
-                args: [`${input}-b`],
-                taskQueue,
-                scheduleToCloseTimeout: '10s',
-              }),
-            ]);
-            const [resultA, resultB] = await Promise.all([a.result(), b.result()]);
-            return temporalnexus.TemporalOperationResult.sync(`${resultA}|${resultB}`);
-          },
+              });
+            },
+          }),
         }),
-      }),
-    ],
-  });
-
-  await worker.runUntil(async () => {
-    const input = randomUUID();
-    const nexusClient = client.nexus.createServiceClient({ endpoint: endpointName, service: temporalOpService });
-    const operation = await nexusClient.startOperation(temporalOpService.operations.syncOp, input, {
-      id: randomUUID(),
-      scheduleToCloseTimeout: '10s',
+      ],
     });
-    t.is(await operation.result(), `${input}-a|${input}-b`);
 
-    const [operationDescription, activityA, activityB] = await Promise.all([
-      operation.describe(),
-      client.activity.getHandle(`${input}-a`).describe(),
-      client.activity.getHandle(`${input}-b`).describe(),
-    ]);
+    await worker.runUntil(async () => {
+      const targetActivityId = randomUUID();
+      const callerHandle = await startWorkflow(temporalActivityOpCaller, {
+        args: [endpointName, targetActivityId],
+      });
+      t.is(await callerHandle.result(), targetActivityId);
 
-    // Backward: the completed operation's own description links to both Activities, not just one.
-    const linkedActivityIds = operationDescription.raw.links
-      ?.map((link) => link.activity)
-      .filter((link): link is NonNullable<typeof link> => link != null)
-      .map((link) => link.activityId);
-    t.deepEqual([...(linkedActivityIds ?? [])].sort(), [`${input}-a`, `${input}-b`].sort());
+      const callerHistory = await callerHandle.fetchHistory();
+      const startedEvent = callerHistory.events?.find((event) => event.nexusOperationStartedEventAttributes != null);
+      const activityLink = startedEvent?.links?.find((link) => link.activity != null)?.activity;
+      const targetActivity = await client.activity.getHandle(targetActivityId).describe();
 
-    // Forward: each Activity's own record links back to the caller operation.
-    for (const activity of [activityA, activityB]) {
-      const nexusOperationLink = activity.rawInfo.links?.find((link) => link.nexusOperation != null)?.nexusOperation;
+      t.is(activityLink?.namespace, client.options.namespace);
+      t.is(activityLink?.activityId, targetActivityId);
+      t.is(activityLink?.runId, targetActivity.activityRunId);
+
+      const callerLink = targetActivity.rawCallbacks
+        ?.flatMap((callbackInfo) => callbackInfo.info?.callback?.links ?? [])
+        .find((link) => link.workflowEvent?.workflowId === callerHandle.workflowId)?.workflowEvent;
+      t.truthy(callerLink, 'expected Activity completion callback to link to the caller Nexus operation');
+      t.is(callerLink?.namespace, client.options.namespace);
+      t.is(callerLink?.workflowId, callerHandle.workflowId);
+      t.is(callerLink?.eventRef?.eventType, EventType.EVENT_TYPE_NEXUS_OPERATION_SCHEDULED);
+    });
+  }
+);
+
+test.history(
+  maximalHistoryRecipe,
+  'TemporalOperationHandler links a standalone Nexus operation and its backing activity',
+  async (t) => {
+    const { createWorker, registerNexusEndpoint } = helpers(t);
+    const { client } = t.context.env;
+    const { endpointName } = await registerNexusEndpoint();
+
+    const worker = await createWorker({
+      activities,
+      nexusServices: [
+        makeTemporalOpServiceHandler({
+          echoActivity: new temporalnexus.TemporalOperationHandler<string, string>({
+            async start(nexusClient, activityId) {
+              return await nexusClient.typedActivity<typeof activities>().startActivity('echo', {
+                id: activityId,
+                args: [activityId],
+                scheduleToCloseTimeout: '10s',
+              });
+            },
+          }),
+        }),
+      ],
+    });
+
+    await worker.runUntil(async () => {
+      const targetActivityId = randomUUID();
+      const nexusClient = client.nexus.createServiceClient({ endpoint: endpointName, service: temporalOpService });
+      const operation = await nexusClient.startOperation(temporalOpService.operations.echoActivity, targetActivityId, {
+        id: randomUUID(),
+        scheduleToCloseTimeout: '10s',
+      });
+      t.is(await operation.result(), targetActivityId);
+
+      const [operationDescription, targetActivity] = await Promise.all([
+        operation.describe(),
+        client.activity.getHandle(targetActivityId).describe(),
+      ]);
+      const activityLink = operationDescription.raw.links?.find((link) => link.activity != null)?.activity;
+
+      t.is(activityLink?.namespace, client.options.namespace);
+      t.is(activityLink?.activityId, targetActivityId);
+      t.is(activityLink?.runId, targetActivity.activityRunId);
+
+      const nexusOperationLink = targetActivity.rawCallbacks
+        ?.flatMap((callbackInfo) => callbackInfo.info?.callback?.links ?? [])
+        .find((link) => link.nexusOperation?.operationId === operationDescription.operationId)?.nexusOperation;
+      t.truthy(nexusOperationLink, 'expected Activity completion callback to link to the standalone Nexus operation');
       t.is(nexusOperationLink?.namespace, client.options.namespace);
       t.is(nexusOperationLink?.operationId, operationDescription.operationId);
       t.is(nexusOperationLink?.runId, operationDescription.runId);
-    }
-  });
-});
-
-test('TemporalOperationHandler links Activities started through getClient() directly', async (t) => {
-  const { createWorker, registerNexusEndpoint } = helpers(t);
-  const { client } = t.context.env;
-  const { endpointName } = await registerNexusEndpoint();
-
-  const worker = await createWorker({
-    activities,
-    nexusServices: [
-      makeTemporalOpServiceHandler({
-        syncOp: new temporalnexus.TemporalOperationHandler<string, string>({
-          async start(_nexusClient, input) {
-            const { taskQueue } = temporalnexus.operationInfo();
-            // Note: not `nexusClient.client` — the module-level `getClient()` export, which a
-            // handler could reach without ever touching the TemporalNexusClient it was handed.
-            const [a, b] = await Promise.all([
-              temporalnexus.getClient().activity.start('echo', {
-                id: `${input}-a`,
-                args: [`${input}-a`],
-                taskQueue,
-                scheduleToCloseTimeout: '10s',
-              }),
-              temporalnexus.getClient().activity.start('echo', {
-                id: `${input}-b`,
-                args: [`${input}-b`],
-                taskQueue,
-                scheduleToCloseTimeout: '10s',
-              }),
-            ]);
-            const [resultA, resultB] = await Promise.all([a.result(), b.result()]);
-            return temporalnexus.TemporalOperationResult.sync(`${resultA}|${resultB}`);
-          },
-        }),
-      }),
-    ],
-  });
-
-  await worker.runUntil(async () => {
-    const input = randomUUID();
-    const nexusClient = client.nexus.createServiceClient({ endpoint: endpointName, service: temporalOpService });
-    const operation = await nexusClient.startOperation(temporalOpService.operations.syncOp, input, {
-      id: randomUUID(),
-      scheduleToCloseTimeout: '10s',
     });
-    t.is(await operation.result(), `${input}-a|${input}-b`);
+  }
+);
 
-    const [operationDescription, activityA, activityB] = await Promise.all([
-      operation.describe(),
-      client.activity.getHandle(`${input}-a`).describe(),
-      client.activity.getHandle(`${input}-b`).describe(),
-    ]);
+test.history(
+  maximalHistoryRecipe,
+  'TemporalOperationHandler links Activities started through a raw ActivityClient - standalone caller',
+  async (t) => {
+    const { createWorker, registerNexusEndpoint } = helpers(t);
+    const { client } = t.context.env;
+    const { endpointName } = await registerNexusEndpoint();
 
-    const linkedActivityIds = operationDescription.raw.links
-      ?.map((link) => link.activity)
-      .filter((link): link is NonNullable<typeof link> => link != null)
-      .map((link) => link.activityId);
-    t.deepEqual([...(linkedActivityIds ?? [])].sort(), [`${input}-a`, `${input}-b`].sort());
+    const worker = await createWorker({
+      activities,
+      nexusServices: [
+        makeTemporalOpServiceHandler({
+          syncOp: new temporalnexus.TemporalOperationHandler<string, string>({
+            async start(nexusClient, input) {
+              const { taskQueue } = temporalnexus.operationInfo();
+              const [a, b] = await Promise.all([
+                nexusClient.client.activity.start('echo', {
+                  id: `${input}-a`,
+                  args: [`${input}-a`],
+                  taskQueue,
+                  scheduleToCloseTimeout: '10s',
+                }),
+                nexusClient.client.activity.start('echo', {
+                  id: `${input}-b`,
+                  args: [`${input}-b`],
+                  taskQueue,
+                  scheduleToCloseTimeout: '10s',
+                }),
+              ]);
+              const [resultA, resultB] = await Promise.all([a.result(), b.result()]);
+              return temporalnexus.TemporalOperationResult.sync(`${resultA}|${resultB}`);
+            },
+          }),
+        }),
+      ],
+    });
 
-    for (const activity of [activityA, activityB]) {
-      const nexusOperationLink = activity.rawInfo.links?.find((link) => link.nexusOperation != null)?.nexusOperation;
-      t.is(nexusOperationLink?.namespace, client.options.namespace);
-      t.is(nexusOperationLink?.operationId, operationDescription.operationId);
-      t.is(nexusOperationLink?.runId, operationDescription.runId);
-    }
-  });
-});
+    await worker.runUntil(async () => {
+      const input = randomUUID();
+      const nexusClient = client.nexus.createServiceClient({ endpoint: endpointName, service: temporalOpService });
+      const operation = await nexusClient.startOperation(temporalOpService.operations.syncOp, input, {
+        id: randomUUID(),
+        scheduleToCloseTimeout: '10s',
+      });
+      t.is(await operation.result(), `${input}-a|${input}-b`);
+
+      const [operationDescription, activityA, activityB] = await Promise.all([
+        operation.describe(),
+        client.activity.getHandle(`${input}-a`).describe(),
+        client.activity.getHandle(`${input}-b`).describe(),
+      ]);
+
+      // Backward: the completed operation's own description links to both Activities, not just one.
+      const linkedActivityIds = operationDescription.raw.links
+        ?.map((link) => link.activity)
+        .filter((link): link is NonNullable<typeof link> => link != null)
+        .map((link) => link.activityId);
+      t.deepEqual([...(linkedActivityIds ?? [])].sort(), [`${input}-a`, `${input}-b`].sort());
+
+      // Forward: each Activity's own record links back to the caller operation.
+      for (const activity of [activityA, activityB]) {
+        const nexusOperationLink = activity.rawInfo.links?.find((link) => link.nexusOperation != null)?.nexusOperation;
+        t.is(nexusOperationLink?.namespace, client.options.namespace);
+        t.is(nexusOperationLink?.operationId, operationDescription.operationId);
+        t.is(nexusOperationLink?.runId, operationDescription.runId);
+      }
+    });
+  }
+);
+
+test.history(
+  maximalHistoryRecipe,
+  'TemporalOperationHandler links Activities started through getClient() directly',
+  async (t) => {
+    const { createWorker, registerNexusEndpoint } = helpers(t);
+    const { client } = t.context.env;
+    const { endpointName } = await registerNexusEndpoint();
+
+    const worker = await createWorker({
+      activities,
+      nexusServices: [
+        makeTemporalOpServiceHandler({
+          syncOp: new temporalnexus.TemporalOperationHandler<string, string>({
+            async start(_nexusClient, input) {
+              const { taskQueue } = temporalnexus.operationInfo();
+              // Note: not `nexusClient.client` — the module-level `getClient()` export, which a
+              // handler could reach without ever touching the TemporalNexusClient it was handed.
+              const [a, b] = await Promise.all([
+                temporalnexus.getClient().activity.start('echo', {
+                  id: `${input}-a`,
+                  args: [`${input}-a`],
+                  taskQueue,
+                  scheduleToCloseTimeout: '10s',
+                }),
+                temporalnexus.getClient().activity.start('echo', {
+                  id: `${input}-b`,
+                  args: [`${input}-b`],
+                  taskQueue,
+                  scheduleToCloseTimeout: '10s',
+                }),
+              ]);
+              const [resultA, resultB] = await Promise.all([a.result(), b.result()]);
+              return temporalnexus.TemporalOperationResult.sync(`${resultA}|${resultB}`);
+            },
+          }),
+        }),
+      ],
+    });
+
+    await worker.runUntil(async () => {
+      const input = randomUUID();
+      const nexusClient = client.nexus.createServiceClient({ endpoint: endpointName, service: temporalOpService });
+      const operation = await nexusClient.startOperation(temporalOpService.operations.syncOp, input, {
+        id: randomUUID(),
+        scheduleToCloseTimeout: '10s',
+      });
+      t.is(await operation.result(), `${input}-a|${input}-b`);
+
+      const [operationDescription, activityA, activityB] = await Promise.all([
+        operation.describe(),
+        client.activity.getHandle(`${input}-a`).describe(),
+        client.activity.getHandle(`${input}-b`).describe(),
+      ]);
+
+      const linkedActivityIds = operationDescription.raw.links
+        ?.map((link) => link.activity)
+        .filter((link): link is NonNullable<typeof link> => link != null)
+        .map((link) => link.activityId);
+      t.deepEqual([...(linkedActivityIds ?? [])].sort(), [`${input}-a`, `${input}-b`].sort());
+
+      for (const activity of [activityA, activityB]) {
+        const nexusOperationLink = activity.rawInfo.links?.find((link) => link.nexusOperation != null)?.nexusOperation;
+        t.is(nexusOperationLink?.namespace, client.options.namespace);
+        t.is(nexusOperationLink?.operationId, operationDescription.operationId);
+        t.is(nexusOperationLink?.runId, operationDescription.runId);
+      }
+    });
+  }
+);
 
 test('TemporalOperationHandler links an Activity started from an inbound startOperation interceptor', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
@@ -1173,157 +1230,171 @@ test('TemporalOperationHandler preserves user-configured Activity interceptors o
   t.truthy(activity.rawInfo.links?.find((link) => link.nexusOperation != null));
 });
 
-test('TemporalOperationHandler links Activities started through a raw ActivityClient - Workflow caller', async (t) => {
-  const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
-  const { client } = t.context.env;
-  const { endpointName } = await registerNexusEndpoint();
+test.history(
+  maximalHistoryRecipe,
+  'TemporalOperationHandler links Activities started through a raw ActivityClient - Workflow caller',
+  async (t) => {
+    const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
+    const { client } = t.context.env;
+    const { endpointName } = await registerNexusEndpoint();
 
-  const worker = await createWorker({
-    activities,
-    nexusServices: [
-      makeTemporalOpServiceHandler({
-        syncOp: new temporalnexus.TemporalOperationHandler<string, string>({
-          async start(nexusClient, input) {
-            const { taskQueue } = temporalnexus.operationInfo();
-            const [a, b] = await Promise.all([
-              nexusClient.client.activity.start('echo', {
-                id: `${input}-a`,
-                args: [`${input}-a`],
+    const worker = await createWorker({
+      activities,
+      nexusServices: [
+        makeTemporalOpServiceHandler({
+          syncOp: new temporalnexus.TemporalOperationHandler<string, string>({
+            async start(nexusClient, input) {
+              const { taskQueue } = temporalnexus.operationInfo();
+              const [a, b] = await Promise.all([
+                nexusClient.client.activity.start('echo', {
+                  id: `${input}-a`,
+                  args: [`${input}-a`],
+                  taskQueue,
+                  scheduleToCloseTimeout: '10s',
+                }),
+                nexusClient.client.activity.start('echo', {
+                  id: `${input}-b`,
+                  args: [`${input}-b`],
+                  taskQueue,
+                  scheduleToCloseTimeout: '10s',
+                }),
+              ]);
+              const [resultA, resultB] = await Promise.all([a.result(), b.result()]);
+              return temporalnexus.TemporalOperationResult.sync(`${resultA}|${resultB}`);
+            },
+          }),
+        }),
+      ],
+    });
+
+    await worker.runUntil(async () => {
+      const input = randomUUID();
+      const callerHandle = await startWorkflow(temporalSyncOpCallerWithInput, { args: [endpointName, input] });
+      t.is(await callerHandle.result(), `${input}-a|${input}-b`);
+
+      const callerHistory = await callerHandle.fetchHistory();
+      const completedEvent = callerHistory.events?.find(
+        (event) => event.nexusOperationCompletedEventAttributes != null
+      );
+      const linkedActivityIds = completedEvent?.links
+        ?.map((link) => link.activity)
+        .filter((link): link is NonNullable<typeof link> => link != null)
+        .map((link) => link.activityId);
+      t.deepEqual([...(linkedActivityIds ?? [])].sort(), [`${input}-a`, `${input}-b`].sort());
+
+      for (const suffix of ['a', 'b']) {
+        const activityId = `${input}-${suffix}`;
+        const activity = await client.activity.getHandle(activityId).describe();
+        const callerLink = activity.rawInfo.links?.find((link) => link.workflowEvent != null)?.workflowEvent;
+        t.truthy(callerLink, `expected Activity ${activityId} to link back to the caller Workflow`);
+        t.is(callerLink?.workflowId, callerHandle.workflowId);
+        t.is(callerLink?.eventRef?.eventType, EventType.EVENT_TYPE_NEXUS_OPERATION_SCHEDULED);
+      }
+    });
+  }
+);
+
+test.history(
+  maximalHistoryRecipe,
+  'TemporalOperationHandler Activity started through a raw ActivityClient is redelivery-safe',
+  async (t) => {
+    const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
+    const { endpointName } = await registerNexusEndpoint();
+
+    let activityInvocationCount = 0;
+    let hasFailedOnce = false;
+    const worker = await createWorker({
+      activities: {
+        async countedEcho(input: string): Promise<string> {
+          activityInvocationCount++;
+          return input;
+        },
+      },
+      nexusServices: [
+        makeTemporalOpServiceHandler({
+          syncOp: new temporalnexus.TemporalOperationHandler<string, string>({
+            async start(nexusClient, input) {
+              const { taskQueue } = temporalnexus.operationInfo();
+              // Starts through the raw Activity client, not TemporalNexusClient.startActivity().
+              const handle = await nexusClient.client.activity.start('countedEcho', {
+                id: input,
+                args: [input],
                 taskQueue,
                 scheduleToCloseTimeout: '10s',
-              }),
-              nexusClient.client.activity.start('echo', {
-                id: `${input}-b`,
-                args: [`${input}-b`],
+              });
+              const result = await handle.result();
+              if (!hasFailedOnce) {
+                hasFailedOnce = true;
+                // Force a Nexus-task redelivery after the Activity has already completed.
+                throw new nexus.HandlerError('INTERNAL', 'inject retry', { retryableOverride: true });
+              }
+              return temporalnexus.TemporalOperationResult.sync(result);
+            },
+          }),
+        }),
+      ],
+    });
+
+    await worker.runUntil(async () => {
+      const input = randomUUID();
+      const callerHandle = await startWorkflow(temporalSyncOpCallerWithInput, { args: [endpointName, input] });
+      t.is(await callerHandle.result(), input);
+      t.is(activityInvocationCount, 1, 'expected the Activity to run exactly once despite the handler redelivery');
+    });
+  }
+);
+
+test.history(
+  maximalHistoryRecipe,
+  'TemporalOperationHandler Activity started through getClient() is redelivery-safe',
+  async (t) => {
+    const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
+    const { endpointName } = await registerNexusEndpoint();
+
+    let activityInvocationCount = 0;
+    let hasFailedOnce = false;
+    const worker = await createWorker({
+      activities: {
+        async countedEcho(input: string): Promise<string> {
+          activityInvocationCount++;
+          return input;
+        },
+      },
+      nexusServices: [
+        makeTemporalOpServiceHandler({
+          syncOp: new temporalnexus.TemporalOperationHandler<string, string>({
+            async start(_nexusClient, input) {
+              const { taskQueue } = temporalnexus.operationInfo();
+              // Not `nexusClient.client` — the module-level `getClient()` export.
+              const handle = await temporalnexus.getClient().activity.start('countedEcho', {
+                id: input,
+                args: [input],
                 taskQueue,
                 scheduleToCloseTimeout: '10s',
-              }),
-            ]);
-            const [resultA, resultB] = await Promise.all([a.result(), b.result()]);
-            return temporalnexus.TemporalOperationResult.sync(`${resultA}|${resultB}`);
-          },
+              });
+              const result = await handle.result();
+              if (!hasFailedOnce) {
+                hasFailedOnce = true;
+                // Force a Nexus-task redelivery after the Activity has already completed.
+                throw new nexus.HandlerError('INTERNAL', 'inject retry', { retryableOverride: true });
+              }
+              return temporalnexus.TemporalOperationResult.sync(result);
+            },
+          }),
         }),
-      }),
-    ],
-  });
+      ],
+    });
 
-  await worker.runUntil(async () => {
-    const input = randomUUID();
-    const callerHandle = await startWorkflow(temporalSyncOpCallerWithInput, { args: [endpointName, input] });
-    t.is(await callerHandle.result(), `${input}-a|${input}-b`);
+    await worker.runUntil(async () => {
+      const input = randomUUID();
+      const callerHandle = await startWorkflow(temporalSyncOpCallerWithInput, { args: [endpointName, input] });
+      t.is(await callerHandle.result(), input);
+      t.is(activityInvocationCount, 1, 'expected the Activity to run exactly once despite the handler redelivery');
+    });
+  }
+);
 
-    const callerHistory = await callerHandle.fetchHistory();
-    const completedEvent = callerHistory.events?.find((event) => event.nexusOperationCompletedEventAttributes != null);
-    const linkedActivityIds = completedEvent?.links
-      ?.map((link) => link.activity)
-      .filter((link): link is NonNullable<typeof link> => link != null)
-      .map((link) => link.activityId);
-    t.deepEqual([...(linkedActivityIds ?? [])].sort(), [`${input}-a`, `${input}-b`].sort());
-
-    for (const suffix of ['a', 'b']) {
-      const activityId = `${input}-${suffix}`;
-      const activity = await client.activity.getHandle(activityId).describe();
-      const callerLink = activity.rawInfo.links?.find((link) => link.workflowEvent != null)?.workflowEvent;
-      t.truthy(callerLink, `expected Activity ${activityId} to link back to the caller Workflow`);
-      t.is(callerLink?.workflowId, callerHandle.workflowId);
-      t.is(callerLink?.eventRef?.eventType, EventType.EVENT_TYPE_NEXUS_OPERATION_SCHEDULED);
-    }
-  });
-});
-
-test('TemporalOperationHandler Activity started through a raw ActivityClient is redelivery-safe', async (t) => {
-  const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
-  const { endpointName } = await registerNexusEndpoint();
-
-  let activityInvocationCount = 0;
-  let hasFailedOnce = false;
-  const worker = await createWorker({
-    activities: {
-      async countedEcho(input: string): Promise<string> {
-        activityInvocationCount++;
-        return input;
-      },
-    },
-    nexusServices: [
-      makeTemporalOpServiceHandler({
-        syncOp: new temporalnexus.TemporalOperationHandler<string, string>({
-          async start(nexusClient, input) {
-            const { taskQueue } = temporalnexus.operationInfo();
-            // Starts through the raw Activity client, not TemporalNexusClient.startActivity().
-            const handle = await nexusClient.client.activity.start('countedEcho', {
-              id: input,
-              args: [input],
-              taskQueue,
-              scheduleToCloseTimeout: '10s',
-            });
-            const result = await handle.result();
-            if (!hasFailedOnce) {
-              hasFailedOnce = true;
-              // Force a Nexus-task redelivery after the Activity has already completed.
-              throw new nexus.HandlerError('INTERNAL', 'inject retry', { retryableOverride: true });
-            }
-            return temporalnexus.TemporalOperationResult.sync(result);
-          },
-        }),
-      }),
-    ],
-  });
-
-  await worker.runUntil(async () => {
-    const input = randomUUID();
-    const callerHandle = await startWorkflow(temporalSyncOpCallerWithInput, { args: [endpointName, input] });
-    t.is(await callerHandle.result(), input);
-    t.is(activityInvocationCount, 1, 'expected the Activity to run exactly once despite the handler redelivery');
-  });
-});
-
-test('TemporalOperationHandler Activity started through getClient() is redelivery-safe', async (t) => {
-  const { createWorker, startWorkflow, registerNexusEndpoint } = helpers(t);
-  const { endpointName } = await registerNexusEndpoint();
-
-  let activityInvocationCount = 0;
-  let hasFailedOnce = false;
-  const worker = await createWorker({
-    activities: {
-      async countedEcho(input: string): Promise<string> {
-        activityInvocationCount++;
-        return input;
-      },
-    },
-    nexusServices: [
-      makeTemporalOpServiceHandler({
-        syncOp: new temporalnexus.TemporalOperationHandler<string, string>({
-          async start(_nexusClient, input) {
-            const { taskQueue } = temporalnexus.operationInfo();
-            // Not `nexusClient.client` — the module-level `getClient()` export.
-            const handle = await temporalnexus.getClient().activity.start('countedEcho', {
-              id: input,
-              args: [input],
-              taskQueue,
-              scheduleToCloseTimeout: '10s',
-            });
-            const result = await handle.result();
-            if (!hasFailedOnce) {
-              hasFailedOnce = true;
-              // Force a Nexus-task redelivery after the Activity has already completed.
-              throw new nexus.HandlerError('INTERNAL', 'inject retry', { retryableOverride: true });
-            }
-            return temporalnexus.TemporalOperationResult.sync(result);
-          },
-        }),
-      }),
-    ],
-  });
-
-  await worker.runUntil(async () => {
-    const input = randomUUID();
-    const callerHandle = await startWorkflow(temporalSyncOpCallerWithInput, { args: [endpointName, input] });
-    t.is(await callerHandle.result(), input);
-    t.is(activityInvocationCount, 1, 'expected the Activity to run exactly once despite the handler redelivery');
-  });
-});
-
-test('TemporalOperationHandler activity links are not duplicated', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler activity links are not duplicated', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { client } = t.context.env;
   const { endpointName } = await registerNexusEndpoint();
@@ -1363,7 +1434,7 @@ test('TemporalOperationHandler activity links are not duplicated', async (t) => 
   });
 });
 
-test('TemporalOperationHandler start typed standalone activity', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler start typed standalone activity', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const { client } = t.context.env;
@@ -1394,7 +1465,7 @@ test('TemporalOperationHandler start typed standalone activity', async (t) => {
   });
 });
 
-test('TemporalOperationHandler start untyped standalone activity', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler start untyped standalone activity', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const { client } = t.context.env;
@@ -1425,7 +1496,7 @@ test('TemporalOperationHandler start untyped standalone activity', async (t) => 
   });
 });
 
-test('TemporalOperationHandler propagates backing activity failure', async (t) => {
+test.history(maximalHistoryRecipe, 'TemporalOperationHandler propagates backing activity failure', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const { client } = t.context.env;
@@ -1468,7 +1539,7 @@ test('TemporalOperationHandler propagates backing activity failure', async (t) =
   });
 });
 
-test.serial('TemporalOperationHandler cancels backing activity', async (t) => {
+test.serial.history(maximalHistoryRecipe, 'TemporalOperationHandler cancels backing activity', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const { client } = t.context.env;
@@ -1524,7 +1595,7 @@ test.serial('TemporalOperationHandler cancels backing activity', async (t) => {
   });
 });
 
-test.serial('TemporalOperationHandler invokes custom cancelActivity', async (t) => {
+test.serial.history(maximalHistoryRecipe, 'TemporalOperationHandler invokes custom cancelActivity', async (t) => {
   const { createWorker, registerNexusEndpoint } = helpers(t);
   const { endpointName } = await registerNexusEndpoint();
   const { client } = t.context.env;

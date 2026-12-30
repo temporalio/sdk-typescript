@@ -6,6 +6,10 @@ import type { Context } from './helpers-integration';
 import { makeTestFunction, helpers } from './helpers-integration';
 import { isBun, REUSE_V8_CONTEXT } from './helpers';
 
+const additionalHistory = {
+  module: 'packages/test/src/history-corpus/factories-more.ts',
+  export: 'makeIsolationReplay',
+};
 const test = makeTestFunction({
   workflowsPath: __filename,
   workflowInterceptorModules: [__filename],
@@ -21,15 +25,15 @@ const withReusableContext = test.macro<[ImplementationFn<[], Context>]>(async (t
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('globalThis can be safely mutated - misc string property', async (t) => {
+test.history(additionalHistory, 'globalThis can be safely mutated - misc string property', async (t) => {
   await assertObjectSafelyMutable(t, globalThisMutatorWorkflow, 'myProperty');
 });
 
-test('globalThis can be safely mutated - numeric index property', async (t) => {
+test.history(additionalHistory, 'globalThis can be safely mutated - numeric index property', async (t) => {
   await assertObjectSafelyMutable(t, globalThisMutatorWorkflow, 0);
 });
 
-test('globalThis can be safely mutated - symbol property', async (t) => {
+test.history(additionalHistory, 'globalThis can be safely mutated - symbol property', async (t) => {
   await assertObjectSafelyMutable(t, globalThisMutatorWorkflow, Symbol.for('mySymbol'));
 });
 
@@ -39,7 +43,7 @@ export async function globalThisMutatorWorkflow(prop: string): Promise<(number |
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test("V8's built-in global objects are frozen", withReusableContext, async (t) => {
+test.history(additionalHistory, "V8's built-in global objects are frozen", withReusableContext, async (t) => {
   await assertObjectImmutable(t, v8BuiltinGlobalObjectMutatorWorkflow);
 });
 
@@ -49,9 +53,14 @@ export async function v8BuiltinGlobalObjectMutatorWorkflow(): Promise<(number | 
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test("V8's built-in global objects can be safely reassigned", withReusableContext, async (t) => {
-  await assertObjectSafelyMutable(t, v8BuiltinGlobalObjectReassignWorkflow);
-});
+test.history(
+  additionalHistory,
+  "V8's built-in global objects can be safely reassigned",
+  withReusableContext,
+  async (t) => {
+    await assertObjectSafelyMutable(t, v8BuiltinGlobalObjectReassignWorkflow);
+  }
+);
 
 export async function v8BuiltinGlobalObjectReassignWorkflow(): Promise<(number | null)[]> {
   globalThis.Math = Object.create(globalThis.Math);
@@ -60,7 +69,7 @@ export async function v8BuiltinGlobalObjectReassignWorkflow(): Promise<(number |
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test("V8's built-in global functions are frozen", withReusableContext, async (t) => {
+test.history(additionalHistory, "V8's built-in global functions are frozen", withReusableContext, async (t) => {
   await assertObjectImmutable(t, v8BuiltinGlobalFunctionMutatorWorkflow);
 });
 
@@ -70,9 +79,14 @@ export async function v8BuiltinGlobalFunctionMutatorWorkflow(): Promise<(number 
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test("V8's built-in global functions can be safely reassigned", withReusableContext, async (t) => {
-  await assertObjectSafelyMutable(t, v8BuiltinGlobalFunctionReassignWorkflow);
-});
+test.history(
+  additionalHistory,
+  "V8's built-in global functions can be safely reassigned",
+  withReusableContext,
+  async (t) => {
+    await assertObjectSafelyMutable(t, v8BuiltinGlobalFunctionReassignWorkflow);
+  }
+);
 
 export async function v8BuiltinGlobalFunctionReassignWorkflow(): Promise<(number | null)[]> {
   const originalArray = globalThis.Array;
@@ -83,7 +97,8 @@ export async function v8BuiltinGlobalFunctionReassignWorkflow(): Promise<(number
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test(
+test.history(
+  additionalHistory,
   "V8's built-in global function's prototypes are mutable, without safety guarantees",
   withReusableContext,
   async (t) => {
@@ -97,7 +112,7 @@ export async function v8BuiltinGlobalFunctionPrototypeReassignWorkflow(): Promis
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test("SDK's global functions can be reassigned", async (t) => {
+test.history(additionalHistory, "SDK's global functions can be reassigned", async (t) => {
   await assertObjectSafelyMutable(t, sdkGlobalsReassignment);
 });
 
@@ -110,7 +125,7 @@ export async function sdkGlobalsReassignment(): Promise<(number | null)[]> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test("SDK's modules are frozen", withReusableContext, async (t) => {
+test.history(additionalHistory, "SDK's modules are frozen", withReusableContext, async (t) => {
   await assertObjectSafelyMutable(t, sdkModuleMutatorWorkflow);
 });
 
@@ -120,7 +135,7 @@ export async function sdkModuleMutatorWorkflow(): Promise<(number | null)[]> {
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test("SDK's API functions are frozen 1", withReusableContext, async (t) => {
+test.history(additionalHistory, "SDK's API functions are frozen 1", withReusableContext, async (t) => {
   await assertObjectImmutable(t, sdkPropertyMutatorWorkflow1);
 });
 
@@ -130,7 +145,7 @@ export async function sdkPropertyMutatorWorkflow1(): Promise<(number | null)[]> 
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 
-test('Module state is isolated and maintained between activations', async (t) => {
+test.history(additionalHistory, 'Module state is isolated and maintained between activations', async (t) => {
   await assertObjectSafelyMutable(t, modulePropertyMutator);
 });
 

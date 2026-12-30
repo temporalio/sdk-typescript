@@ -21,22 +21,31 @@ import {
 } from './integration-workflows-common';
 import { createLocalTestEnvironment, helpers, makeTestFunction } from './helpers-integration';
 import { waitUntil } from './helpers';
+import type { ReplayFactoryReference } from './helpers-history-corpus';
 
 export * from './integration-workflows-common';
 
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe21',
+};
 const test = makeTestFunction({
   workflowsPath: __filename,
   workflowInterceptorModules: [__filename],
 });
+const replay: ReplayFactoryReference = {
+  module: 'packages/test/src/history-corpus/factories.ts',
+  export: 'makeWorkflowInfoReplay',
+};
 
-test('HistorySize grows with new WFT', async (t) => {
+test.history(maximalHistoryRecipe, 'HistorySize grows with new WFT', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
   const worker = await createWorker();
   const [before, after] = await worker.runUntil(executeWorkflow(historySizeGrows));
   t.true(after > before && before > 100);
 });
 
-test('HistorySize is visible in WorkflowExecutionInfo', async (t) => {
+test.history(maximalHistoryRecipe, 'HistorySize is visible in WorkflowExecutionInfo', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
   const handle = await startWorkflow(historySizeGrows);
@@ -46,14 +55,14 @@ test('HistorySize is visible in WorkflowExecutionInfo', async (t) => {
   t.true(historySize && historySize > 100);
 });
 
-test('ContinueAsNew is suggested', async (t) => {
+test.history(maximalHistoryRecipe, 'ContinueAsNew is suggested', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
   const worker = await createWorker();
   const flaggedCAN = await worker.runUntil(executeWorkflow(suggestedCAN));
   t.true(flaggedCAN);
 });
 
-test('Query workflow metadata returns handler descriptions', async (t) => {
+test.history(replay, 'Query workflow metadata returns handler descriptions', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
 
   const worker = await createWorker();
@@ -102,7 +111,7 @@ test('Build Id appropriately set in workflow info', async (t) => {
   });
 });
 
-test('Workflow can upsert memo', async (t) => {
+test.history(replay, 'Workflow can upsert memo', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {
@@ -139,7 +148,7 @@ test('Workflow can upsert memo', async (t) => {
   });
 });
 
-test("WorkflowInfo().lastFailure contains last run's failure on Workflow Failure", async (t) => {
+test.history(replay, "WorkflowInfo().lastFailure contains last run's failure on Workflow Failure", async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
   const handle = await startWorkflow(WorkflowWillFail, { retry: { maximumAttempts: 2 } });
@@ -149,7 +158,7 @@ test("WorkflowInfo().lastFailure contains last run's failure on Workflow Failure
   });
 });
 
-test.serial('can register search attributes to dev server', async (t) => {
+test.serial.history(maximalHistoryRecipe, 'can register search attributes to dev server', async (t) => {
   const key = defineSearchAttributeKey('new-search-attr', SearchAttributeType.INT);
   const newSearchAttribute: SearchAttributePair = { key, value: 12 };
 
@@ -175,7 +184,7 @@ test.serial('can register search attributes to dev server', async (t) => {
   await env.teardown();
 });
 
-test('workflow and activity preserve RawValue payloads', async (t) => {
+test.history(replay, 'workflow and activity preserve RawValue payloads', async (t) => {
   const { executeWorkflow, createWorker } = helpers(t);
   async function rawValueActivity(value: RawValue): Promise<RawValue> {
     if (!(value instanceof RawValue)) {
@@ -197,7 +206,7 @@ test('workflow and activity preserve RawValue payloads', async (t) => {
   });
 });
 
-test('root execution is exposed', async (t) => {
+test.history(maximalHistoryRecipe, 'root execution is exposed', async (t) => {
   const { createWorker, startWorkflow } = helpers(t);
   const worker = await createWorker();
 
@@ -234,7 +243,7 @@ test('root execution is exposed', async (t) => {
   });
 });
 
-test('Workflow can return root workflow', async (t) => {
+test.history(maximalHistoryRecipe, 'Workflow can return root workflow', async (t) => {
   const { createWorker, executeWorkflow } = helpers(t);
   const worker = await createWorker();
   await worker.runUntil(async () => {

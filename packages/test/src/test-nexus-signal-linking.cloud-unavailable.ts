@@ -29,6 +29,10 @@ import { helpers, makeTestFunction } from './helpers-integration';
 
 const { EventType } = temporal.api.enums.v1;
 
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe14',
+};
 const test = makeTestFunction({
   workflowsPath: __filename,
   workflowEnvironmentOpts: {
@@ -149,39 +153,43 @@ function twoSyncServiceHandler(taskQueue: string) {
   return nexus.serviceHandler(twoSyncService, handlers);
 }
 
-test('signal and signalWithStart from a Nexus handler forward links and propagate response links', async (t) => {
-  const { createWorker, startWorkflow, registerNexusEndpoint, taskQueue } = helpers(t);
-  const { client } = t.context.env;
-  const { endpointName } = await registerNexusEndpoint();
-  const calleeWorkflowId = `callee-${randomUUID()}`;
+test.history(
+  maximalHistoryRecipe,
+  'signal and signalWithStart from a Nexus handler forward links and propagate response links',
+  async (t) => {
+    const { createWorker, startWorkflow, registerNexusEndpoint, taskQueue } = helpers(t);
+    const { client } = t.context.env;
+    const { endpointName } = await registerNexusEndpoint();
+    const calleeWorkflowId = `callee-${randomUUID()}`;
 
-  const worker = await createWorker({
-    nexusServices: [twoSyncServiceHandler(taskQueue)],
-  });
-
-  await worker.runUntil(async () => {
-    const callerHandle = await startWorkflow(twoSyncCaller, {
-      args: [endpointName, calleeWorkflowId],
+    const worker = await createWorker({
+      nexusServices: [twoSyncServiceHandler(taskQueue)],
     });
-    t.is(await callerHandle.result(), 'ok:signalWithStart|ok:signal');
 
-    const calleeHandle = client.workflow.getHandle(calleeWorkflowId);
-    t.is(await calleeHandle.result(), 'first,second');
+    await worker.runUntil(async () => {
+      const callerHandle = await startWorkflow(twoSyncCaller, {
+        args: [endpointName, calleeWorkflowId],
+      });
+      t.is(await callerHandle.result(), 'ok:signalWithStart|ok:signal');
 
-    const callerHistory = await callerHandle.fetchHistory();
-    const calleeHistory = await calleeHandle.fetchHistory();
+      const calleeHandle = client.workflow.getHandle(calleeWorkflowId);
+      t.is(await calleeHandle.result(), 'first,second');
 
-    assertForwardLinks(t, calleeHistory, callerHandle.workflowId, 2);
+      const callerHistory = await callerHandle.fetchHistory();
+      const calleeHistory = await calleeHandle.fetchHistory();
 
-    const completedEvents = getAllEventsOfType(callerHistory, EventType.EVENT_TYPE_NEXUS_OPERATION_COMPLETED);
-    t.is(completedEvents.length, 2, 'expected two NexusOperationCompleted events on the caller');
-    // The test server runs with CHASM signal backlinks enabled, so a response link must be present
-    // on every NexusOperationCompleted event.
-    for (const completed of completedEvents) {
-      t.is(assertResponseLink(t, completed), calleeWorkflowId);
-    }
-  });
-});
+      assertForwardLinks(t, calleeHistory, callerHandle.workflowId, 2);
+
+      const completedEvents = getAllEventsOfType(callerHistory, EventType.EVENT_TYPE_NEXUS_OPERATION_COMPLETED);
+      t.is(completedEvents.length, 2, 'expected two NexusOperationCompleted events on the caller');
+      // The test server runs with CHASM signal backlinks enabled, so a response link must be present
+      // on every NexusOperationCompleted event.
+      for (const completed of completedEvents) {
+        t.is(assertResponseLink(t, completed), calleeWorkflowId);
+      }
+    });
+  }
+);
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // Test: async signalWithStart propagates the backlink onto NexusOperationStarted
@@ -216,34 +224,38 @@ function asyncSignalServiceHandler(taskQueue: string) {
   return nexus.serviceHandler(asyncSignalService, handlers);
 }
 
-test('async Nexus operation that signals propagates the response link onto NexusOperationStarted', async (t) => {
-  const { createWorker, startWorkflow, registerNexusEndpoint, taskQueue } = helpers(t);
-  const { client } = t.context.env;
-  const { endpointName } = await registerNexusEndpoint();
-  const calleeWorkflowId = `async-callee-${randomUUID()}`;
+test.history(
+  maximalHistoryRecipe,
+  'async Nexus operation that signals propagates the response link onto NexusOperationStarted',
+  async (t) => {
+    const { createWorker, startWorkflow, registerNexusEndpoint, taskQueue } = helpers(t);
+    const { client } = t.context.env;
+    const { endpointName } = await registerNexusEndpoint();
+    const calleeWorkflowId = `async-callee-${randomUUID()}`;
 
-  const worker = await createWorker({
-    nexusServices: [asyncSignalServiceHandler(taskQueue)],
-  });
-
-  await worker.runUntil(async () => {
-    const callerHandle = await startWorkflow(asyncCaller, {
-      args: [endpointName, calleeWorkflowId],
+    const worker = await createWorker({
+      nexusServices: [asyncSignalServiceHandler(taskQueue)],
     });
-    t.is(await callerHandle.result(), 'async-started');
 
-    const calleeHandle = client.workflow.getHandle(calleeWorkflowId);
-    t.is(await calleeHandle.result(), 'async-signal');
+    await worker.runUntil(async () => {
+      const callerHandle = await startWorkflow(asyncCaller, {
+        args: [endpointName, calleeWorkflowId],
+      });
+      t.is(await callerHandle.result(), 'async-started');
 
-    const callerHistory = await callerHandle.fetchHistory();
-    const calleeHistory = await calleeHandle.fetchHistory();
+      const calleeHandle = client.workflow.getHandle(calleeWorkflowId);
+      t.is(await calleeHandle.result(), 'async-signal');
 
-    assertForwardLinks(t, calleeHistory, callerHandle.workflowId, 1);
+      const callerHistory = await callerHandle.fetchHistory();
+      const calleeHistory = await calleeHandle.fetchHistory();
 
-    const startedEvents = getAllEventsOfType(callerHistory, EventType.EVENT_TYPE_NEXUS_OPERATION_STARTED);
-    t.is(startedEvents.length, 1, 'expected exactly one NexusOperationStarted event for the async op');
-    // The test server runs with CHASM signal backlinks enabled, so the response link must be present
-    // on the NexusOperationStarted event.
-    t.is(assertResponseLink(t, startedEvents[0]), calleeWorkflowId);
-  });
-});
+      assertForwardLinks(t, calleeHistory, callerHandle.workflowId, 1);
+
+      const startedEvents = getAllEventsOfType(callerHistory, EventType.EVENT_TYPE_NEXUS_OPERATION_STARTED);
+      t.is(startedEvents.length, 1, 'expected exactly one NexusOperationStarted event for the async op');
+      // The test server runs with CHASM signal backlinks enabled, so the response link must be present
+      // on the NexusOperationStarted event.
+      t.is(assertResponseLink(t, startedEvents[0]), calleeWorkflowId);
+    });
+  }
+);

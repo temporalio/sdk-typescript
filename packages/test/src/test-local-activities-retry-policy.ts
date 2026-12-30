@@ -3,11 +3,15 @@ import type { RetryPolicy } from '@temporalio/common';
 import { helpers, makeTestFunction } from './helpers-integration';
 import { getRetryPolicyFromActivityInfo } from './workflows/local-activities';
 
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe6',
+};
 const test = makeTestFunction({
   workflowsPath: require.resolve('./workflows/local-activities'),
 });
 
-test.serial('retryPolicy is set correctly', async (t) => {
+test.serial.history(maximalHistoryRecipe, 'retryPolicy is set correctly', async (t) => {
   const { executeWorkflow, createWorker } = helpers(t);
   const worker = await createWorker({
     activities: {

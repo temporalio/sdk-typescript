@@ -3,11 +3,15 @@ import { setTimeout as setTimeoutPromise } from 'timers/promises';
 import { completableWorkflow } from './integration-workflows-common';
 import { helpers, makeTestFunction } from './helpers-integration';
 
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe10',
+};
 const test = makeTestFunction({
   workflowsPath: require.resolve('./integration-workflows-common'),
 });
 
-test('Count workflow executions', async (t) => {
+test.history(maximalHistoryRecipe, 'Count workflow executions', async (t) => {
   const { taskQueue, createWorker, executeWorkflow, startWorkflow } = helpers(t);
   const worker = await createWorker();
   const client = t.context.env.client;

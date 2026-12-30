@@ -34,6 +34,10 @@ import { helpers, makeTestFunction } from './helpers-integration';
 import { MARKER_KEY, nexusContextMarkerCodec } from './helpers-nexus';
 import { nexusCtx } from './payload-converters/serialization-context-converter';
 
+const maximalHistoryRecipe = {
+  module: 'packages/test/src/history-corpus/factories-current.ts',
+  export: 'makeCurrentRecipe17',
+};
 const test = makeTestFunction({
   workflowsPath: __filename,
   workflowEnvironmentOpts: {
@@ -246,139 +250,155 @@ function marker(payload: Payload | null | undefined): string | undefined {
 // Tests
 
 for (const outcome of ['result', 'failure', 'continueAsNew', 'retry'] as const) {
-  test(`Workflow started by a Nexus handler uses the Nexus context - ${outcome}`, async (t) => {
-    const { client, worker, nexusClient, context } = await setup(t, 'startWorkflow');
-    const workflowId = `nexus-started-workflow-${randomUUID()}`;
-    const input: NexusStartedInput = { id: workflowId, value: 'nexus-value', outcome };
+  test.history(
+    maximalHistoryRecipe,
+    `Workflow started by a Nexus handler uses the Nexus context - ${outcome}`,
+    async (t) => {
+      const { client, worker, nexusClient, context } = await setup(t, 'startWorkflow');
+      const workflowId = `nexus-started-workflow-${randomUUID()}`;
+      const input: NexusStartedInput = { id: workflowId, value: 'nexus-value', outcome };
 
-    await worker.runUntil(async () => {
-      // This handle never started the Workflow, so it relies on the context the server returns,
-      // including for the run after continue-as-new or retry
-      const handle = client.workflow.getHandle<typeof nexusStartedWorkflow>(workflowId);
-      if (outcome === 'failure') {
-        await t.throwsAsync(nexusClient.executeOperation('startWorkflow', input, { id: randomUUID() }), {
-          instanceOf: NexusOperationFailureError,
+      await worker.runUntil(async () => {
+        // This handle never started the Workflow, so it relies on the context the server returns,
+        // including for the run after continue-as-new or retry
+        const handle = client.workflow.getHandle<typeof nexusStartedWorkflow>(workflowId);
+        if (outcome === 'failure') {
+          await t.throwsAsync(nexusClient.executeOperation('startWorkflow', input, { id: randomUUID() }), {
+            instanceOf: NexusOperationFailureError,
+          });
+          const err = await t.throwsAsync(handle.result(), { instanceOf: WorkflowFailedError });
+          t.true(err?.cause instanceof ApplicationFailure);
+          t.deepEqual((err?.cause as ApplicationFailure | undefined)?.details, ['failure-detail']);
+        } else {
+          t.is(await nexusClient.executeOperation('startWorkflow', input, { id: randomUUID() }), 'nexus-value');
+          t.is(await handle.result(), 'nexus-value');
+        }
+
+        // Read the raw events rather than decoding them: the marker identifies the context each
+        // payload was encoded under, and decoding would strip it.
+        const { history } = await client.workflowService.getWorkflowExecutionHistory({
+          namespace: client.options.namespace,
+          execution: { workflowId },
         });
-        const err = await t.throwsAsync(handle.result(), { instanceOf: WorkflowFailedError });
-        t.true(err?.cause instanceof ApplicationFailure);
-        t.deepEqual((err?.cause as ApplicationFailure | undefined)?.details, ['failure-detail']);
-      } else {
-        t.is(await nexusClient.executeOperation('startWorkflow', input, { id: randomUUID() }), 'nexus-value');
-        t.is(await handle.result(), 'nexus-value');
-      }
-
-      // Read the raw events rather than decoding them: the marker identifies the context each
-      // payload was encoded under, and decoding would strip it.
-      const { history } = await client.workflowService.getWorkflowExecutionHistory({
-        namespace: client.options.namespace,
-        execution: { workflowId },
+        const events = history?.events ?? [];
+        const started = events[0]?.workflowExecutionStartedEventAttributes;
+        t.like(started?.propagatedNexusSerializationContext, {
+          endpoint: context.endpoint,
+          service: context.service,
+          operation: context.operation,
+        });
+        // The input keeps the Workflow context
+        t.true((started?.input?.payloads ?? []).every((payload) => marker(payload) == null));
+        const closeEvent = events[events.length - 1];
+        if (outcome === 'failure') {
+          const failure = closeEvent?.workflowExecutionFailedEventAttributes?.failure;
+          t.is(marker(failure?.applicationFailureInfo?.details?.payloads?.[0]), MARKER);
+        } else {
+          t.is(marker(closeEvent?.workflowExecutionCompletedEventAttributes?.result?.payloads?.[0]), MARKER);
+        }
       });
-      const events = history?.events ?? [];
-      const started = events[0]?.workflowExecutionStartedEventAttributes;
-      t.like(started?.propagatedNexusSerializationContext, {
-        endpoint: context.endpoint,
-        service: context.service,
-        operation: context.operation,
-      });
-      // The input keeps the Workflow context
-      t.true((started?.input?.payloads ?? []).every((payload) => marker(payload) == null));
-      const closeEvent = events[events.length - 1];
-      if (outcome === 'failure') {
-        const failure = closeEvent?.workflowExecutionFailedEventAttributes?.failure;
-        t.is(marker(failure?.applicationFailureInfo?.details?.payloads?.[0]), MARKER);
-      } else {
-        t.is(marker(closeEvent?.workflowExecutionCompletedEventAttributes?.result?.payloads?.[0]), MARKER);
-      }
-    });
-  });
+    }
+  );
 }
 
-test('standalone Activity started by a Nexus handler uses the Nexus context', async (t) => {
-  const { client, worker, nexusClient, context } = await setup(t, 'startActivity');
-  const activityId = `nexus-started-activity-${randomUUID()}`;
+test.history(
+  maximalHistoryRecipe,
+  'standalone Activity started by a Nexus handler uses the Nexus context',
+  async (t) => {
+    const { client, worker, nexusClient, context } = await setup(t, 'startActivity');
+    const activityId = `nexus-started-activity-${randomUUID()}`;
 
-  await worker.runUntil(async () => {
-    const result = await nexusClient.executeOperation(
-      'startActivity',
-      { id: activityId, value: 'nexus-value', outcome: 'result' },
-      { id: randomUUID() }
-    );
-    t.is(result, 'nexus-value');
-    // Both attempts saw the context, and the second decoded the first's heartbeat details
-    t.deepEqual(activityAttemptContexts.get(activityId), [context, context]);
-
-    const handle = client.activity.getHandle(activityId);
-    t.is(await handle.result(), 'nexus-value');
-    const description = await handle.describe({
-      includeOutcome: true,
-      includeHeartbeatDetails: true,
-      includeLastFailure: true,
-    });
-    t.is(await description.getResult(), 'nexus-value');
-    t.is(await description.getHeartbeatDetails(), 'heartbeat-detail');
-    t.true((await description.getLastFailure()) instanceof ApplicationFailure);
-    t.is(marker(description.rawInfo.heartbeatDetails?.payloads?.[0]), MARKER);
-
-    const raw = await client.workflowService.describeActivityExecution({
-      namespace: client.options.namespace,
-      activityId,
-      includeInput: true,
-      includeOutcome: true,
-    });
-    t.is(marker(raw.outcome?.result?.payloads?.[0]), MARKER);
-    // The input keeps the Activity context
-    t.true((raw.input?.payloads ?? []).every((payload) => marker(payload) == null));
-  });
-});
-
-test('standalone Activity started by a Nexus handler fails with the Nexus context', async (t) => {
-  const { client, worker, nexusClient } = await setup(t, 'startActivity');
-  const activityId = `nexus-started-activity-${randomUUID()}`;
-
-  await worker.runUntil(async () => {
-    await t.throwsAsync(
-      nexusClient.executeOperation(
+    await worker.runUntil(async () => {
+      const result = await nexusClient.executeOperation(
         'startActivity',
-        { id: activityId, value: '', outcome: 'failure' },
+        { id: activityId, value: 'nexus-value', outcome: 'result' },
         { id: randomUUID() }
-      ),
-      { instanceOf: NexusOperationFailureError }
-    );
+      );
+      t.is(result, 'nexus-value');
+      // Both attempts saw the context, and the second decoded the first's heartbeat details
+      t.deepEqual(activityAttemptContexts.get(activityId), [context, context]);
 
-    const handle = client.activity.getHandle(activityId);
-    const err = await t.throwsAsync(handle.result(), { instanceOf: ActivityExecutionFailedError });
-    t.true(err?.cause instanceof ApplicationFailure);
-    t.deepEqual((err?.cause as ApplicationFailure | undefined)?.details, ['failure-detail']);
-    const outcomeFailure = await (await handle.describe({ includeOutcome: true })).getOutcomeFailure();
-    t.true(outcomeFailure instanceof ApplicationFailure);
-    t.deepEqual((outcomeFailure as ApplicationFailure).details, ['failure-detail']);
-  });
-});
+      const handle = client.activity.getHandle(activityId);
+      t.is(await handle.result(), 'nexus-value');
+      const description = await handle.describe({
+        includeOutcome: true,
+        includeHeartbeatDetails: true,
+        includeLastFailure: true,
+      });
+      t.is(await description.getResult(), 'nexus-value');
+      t.is(await description.getHeartbeatDetails(), 'heartbeat-detail');
+      t.true((await description.getLastFailure()) instanceof ApplicationFailure);
+      t.is(marker(description.rawInfo.heartbeatDetails?.payloads?.[0]), MARKER);
 
-test('standalone Activity started by a Nexus handler completes asynchronously with the Nexus context', async (t) => {
-  const { client, worker, nexusClient, context } = await setup(t, 'startActivity');
-  const activityId = `nexus-started-activity-${randomUUID()}`;
+      const raw = await client.workflowService.describeActivityExecution({
+        namespace: client.options.namespace,
+        activityId,
+        includeInput: true,
+        includeOutcome: true,
+      });
+      t.is(marker(raw.outcome?.result?.payloads?.[0]), MARKER);
+      // The input keeps the Activity context
+      t.true((raw.input?.payloads ?? []).every((payload) => marker(payload) == null));
+    });
+  }
+);
 
-  await worker.runUntil(async () => {
-    const operation = await nexusClient.startOperation(
-      'startActivity',
-      { id: activityId, value: '', outcome: 'async' },
-      { id: randomUUID() }
-    );
-    await waitUntil(async () => asyncCompletions.has(activityId), 10_000);
-    const { taskToken, context: infoContext } = asyncCompletions.get(activityId)!;
-    t.deepEqual(infoContext, context);
+test.history(
+  maximalHistoryRecipe,
+  'standalone Activity started by a Nexus handler fails with the Nexus context',
+  async (t) => {
+    const { client, worker, nexusClient } = await setup(t, 'startActivity');
+    const activityId = `nexus-started-activity-${randomUUID()}`;
 
-    await client.activity.heartbeat(taskToken, 'client-heartbeat', { serializationContext: infoContext });
-    const description = await client.activity.getHandle(activityId).describe({ includeHeartbeatDetails: true });
-    t.is(await description.getHeartbeatDetails(), 'client-heartbeat');
-    t.is(marker(description.rawInfo.heartbeatDetails?.payloads?.[0]), MARKER);
+    await worker.runUntil(async () => {
+      await t.throwsAsync(
+        nexusClient.executeOperation(
+          'startActivity',
+          { id: activityId, value: '', outcome: 'failure' },
+          { id: randomUUID() }
+        ),
+        { instanceOf: NexusOperationFailureError }
+      );
 
-    await client.activity.complete(taskToken, 'async-value', { serializationContext: infoContext });
-    t.is(await operation.result(), 'async-value');
-    t.is(await client.activity.getHandle(activityId).result(), 'async-value');
-  });
-});
+      const handle = client.activity.getHandle(activityId);
+      const err = await t.throwsAsync(handle.result(), { instanceOf: ActivityExecutionFailedError });
+      t.true(err?.cause instanceof ApplicationFailure);
+      t.deepEqual((err?.cause as ApplicationFailure | undefined)?.details, ['failure-detail']);
+      const outcomeFailure = await (await handle.describe({ includeOutcome: true })).getOutcomeFailure();
+      t.true(outcomeFailure instanceof ApplicationFailure);
+      t.deepEqual((outcomeFailure as ApplicationFailure).details, ['failure-detail']);
+    });
+  }
+);
+
+test.history(
+  maximalHistoryRecipe,
+  'standalone Activity started by a Nexus handler completes asynchronously with the Nexus context',
+  async (t) => {
+    const { client, worker, nexusClient, context } = await setup(t, 'startActivity');
+    const activityId = `nexus-started-activity-${randomUUID()}`;
+
+    await worker.runUntil(async () => {
+      const operation = await nexusClient.startOperation(
+        'startActivity',
+        { id: activityId, value: '', outcome: 'async' },
+        { id: randomUUID() }
+      );
+      await waitUntil(async () => asyncCompletions.has(activityId), 10_000);
+      const { taskToken, context: infoContext } = asyncCompletions.get(activityId)!;
+      t.deepEqual(infoContext, context);
+
+      await client.activity.heartbeat(taskToken, 'client-heartbeat', { serializationContext: infoContext });
+      const description = await client.activity.getHandle(activityId).describe({ includeHeartbeatDetails: true });
+      t.is(await description.getHeartbeatDetails(), 'client-heartbeat');
+      t.is(marker(description.rawInfo.heartbeatDetails?.payloads?.[0]), MARKER);
+
+      await client.activity.complete(taskToken, 'async-value', { serializationContext: infoContext });
+      t.is(await operation.result(), 'async-value');
+      t.is(await client.activity.getHandle(activityId).result(), 'async-value');
+    });
+  }
+);
 
 for (const value of ['result', 'failure', 'rejection'] as const) {
   test(`Update sent by a Nexus handler uses the Nexus context - ${value}`, async (t) => {
@@ -464,7 +484,7 @@ for (const value of ['result', 'failure', 'rejection'] as const) {
   });
 }
 
-test('concurrent Updates on one Client each decode with their own context', async (t) => {
+test.history(maximalHistoryRecipe, 'concurrent Updates on one Client each decode with their own context', async (t) => {
   const { client, worker, nexusClient, taskQueue } = await setup(t, 'updateWorkflow');
   const nexusUpdateId = randomUUID();
   const directUpdateId = randomUUID();

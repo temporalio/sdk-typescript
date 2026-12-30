@@ -41,6 +41,12 @@ import { makeTestFn, configMacro } from './helpers-integration-multi-codec';
 //  - review the files where these workflows are shared
 export * from './workflows';
 
+const maximalHistoryRecipe = {
+  profiles: {
+    plain: { module: 'packages/test/src/history-corpus/factories.ts', export: 'makeSplitTwoPlainReplay' },
+    byteSkewer: { module: 'packages/test/src/history-corpus/factories.ts', export: 'makeSplitTwoByteSkewerReplay' },
+  },
+};
 const test = makeTestFn(() => createTestWorkflowBundle({ workflowsPath: __filename }));
 test.macro(configMacro);
 
@@ -48,40 +54,45 @@ test.macro(configMacro);
 //        is ok in most environments, but has been causing flakyness in CI, especially on Windows.
 //        We can probably avoid this by using larger runners, and there is some opportunity for
 //        optimization here, but for now, let's just run these tests serially.
-test.serial('WorkflowOptions are passed correctly with defaults', configMacro, async (t, config) => {
-  const { env, createWorkerWithDefaults } = config;
-  const { startWorkflow, taskQueue } = configurableHelpers(t, t.context.workflowBundle, env);
-  const worker = await createWorkerWithDefaults(t);
-  const handle = await startWorkflow(workflows.argsAndReturn, {
-    args: ['hey', undefined, Buffer.from('def')],
-  });
-  await worker.runUntil(handle.result());
-  const execution = await handle.describe();
-  t.deepEqual(execution.type, 'argsAndReturn');
-  const indexedFields = execution.raw.workflowExecutionInfo!.searchAttributes!.indexedFields!;
-  const indexedFieldKeys = Object.keys(indexedFields);
+test.serial.history(
+  maximalHistoryRecipe,
+  'WorkflowOptions are passed correctly with defaults',
+  configMacro,
+  async (t, config) => {
+    const { env, createWorkerWithDefaults } = config;
+    const { startWorkflow, taskQueue } = configurableHelpers(t, t.context.workflowBundle, env);
+    const worker = await createWorkerWithDefaults(t);
+    const handle = await startWorkflow(workflows.argsAndReturn, {
+      args: ['hey', undefined, Buffer.from('def')],
+    });
+    await worker.runUntil(handle.result());
+    const execution = await handle.describe();
+    t.deepEqual(execution.type, 'argsAndReturn');
+    const indexedFields = execution.raw.workflowExecutionInfo!.searchAttributes!.indexedFields!;
+    const indexedFieldKeys = Object.keys(indexedFields);
 
-  let encodedId: any;
-  if (indexedFieldKeys.includes('BinaryChecksums')) {
-    encodedId = indexedFields.BinaryChecksums!;
-  } else {
-    encodedId = indexedFields.BuildIds!;
+    let encodedId: any;
+    if (indexedFieldKeys.includes('BinaryChecksums')) {
+      encodedId = indexedFields.BinaryChecksums!;
+    } else {
+      encodedId = indexedFields.BuildIds!;
+    }
+    t.true(encodedId != null);
+
+    const checksums = searchAttributePayloadConverter.fromPayload(encodedId);
+    t.true(Array.isArray(checksums));
+    t.regex((checksums as string[]).pop()!, /@temporalio\/worker@\d+\.\d+\.\d+/);
+    t.is(execution.raw.executionConfig?.taskQueue?.name, taskQueue);
+    t.is(
+      execution.raw.executionConfig?.taskQueue?.kind,
+      iface.temporal.api.enums.v1.TaskQueueKind.TASK_QUEUE_KIND_NORMAL
+    );
+    t.is(execution.raw.executionConfig?.workflowRunTimeout, null);
+    t.is(execution.raw.executionConfig?.workflowExecutionTimeout, null);
   }
-  t.true(encodedId != null);
+);
 
-  const checksums = searchAttributePayloadConverter.fromPayload(encodedId);
-  t.true(Array.isArray(checksums));
-  t.regex((checksums as string[]).pop()!, /@temporalio\/worker@\d+\.\d+\.\d+/);
-  t.is(execution.raw.executionConfig?.taskQueue?.name, taskQueue);
-  t.is(
-    execution.raw.executionConfig?.taskQueue?.kind,
-    iface.temporal.api.enums.v1.TaskQueueKind.TASK_QUEUE_KIND_NORMAL
-  );
-  t.is(execution.raw.executionConfig?.workflowRunTimeout, null);
-  t.is(execution.raw.executionConfig?.workflowExecutionTimeout, null);
-});
-
-test.serial('WorkflowOptions are passed correctly', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'WorkflowOptions are passed correctly', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   // Throws because we use a different task queue
@@ -128,72 +139,87 @@ test.serial('WorkflowOptions are passed correctly', configMacro, async (t, confi
   t.is(tsToMs(execution.raw.executionConfig!.defaultWorkflowTaskTimeout!), msToNumber(options.workflowTaskTimeout));
 });
 
-test.serial('WorkflowHandle.result() throws if terminated', configMacro, async (t, config) => {
-  const { env, createWorkerWithDefaults } = config;
-  const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
-  const worker = await createWorkerWithDefaults(t);
-  const handle = await startWorkflow(workflows.sleeper, {
-    args: [1000000],
-  });
-  await t.throwsAsync(
-    worker.runUntil(async () => {
-      await handle.terminate('hasta la vista baby');
-      await handle.result();
-    }),
-    {
-      instanceOf: WorkflowFailedError,
-      message: 'hasta la vista baby',
-    }
-  );
-});
-
-test.serial('WorkflowHandle.result() throws if continued as new', configMacro, async (t, config) => {
-  const { env, createWorkerWithDefaults } = config;
-  const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
-  const worker = await createWorkerWithDefaults(t);
-  await worker.runUntil(async () => {
-    const originalWorkflowHandle = await startWorkflow(workflows.continueAsNewSameWorkflow, {
-      followRuns: false,
+test.serial.history(
+  maximalHistoryRecipe,
+  'WorkflowHandle.result() throws if terminated',
+  configMacro,
+  async (t, config) => {
+    const { env, createWorkerWithDefaults } = config;
+    const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
+    const worker = await createWorkerWithDefaults(t);
+    const handle = await startWorkflow(workflows.sleeper, {
+      args: [1000000],
     });
-    let err = await t.throwsAsync(originalWorkflowHandle.result(), { instanceOf: WorkflowContinuedAsNewError });
-
-    if (!(err instanceof WorkflowContinuedAsNewError)) return; // Type assertion
-    const client = env.client;
-    let continueWorkflowHandle = client.workflow.getHandle<typeof workflows.continueAsNewSameWorkflow>(
-      originalWorkflowHandle.workflowId,
-      err.newExecutionRunId,
+    await t.throwsAsync(
+      worker.runUntil(async () => {
+        await handle.terminate('hasta la vista baby');
+        await handle.result();
+      }),
       {
-        followRuns: false,
+        instanceOf: WorkflowFailedError,
+        message: 'hasta la vista baby',
       }
     );
+  }
+);
 
-    await continueWorkflowHandle.signal(workflows.continueAsNewSignal);
-    err = await t.throwsAsync(continueWorkflowHandle.result(), {
-      instanceOf: WorkflowContinuedAsNewError,
+test.serial.history(
+  maximalHistoryRecipe,
+  'WorkflowHandle.result() throws if continued as new',
+  configMacro,
+  async (t, config) => {
+    const { env, createWorkerWithDefaults } = config;
+    const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
+    const worker = await createWorkerWithDefaults(t);
+    await worker.runUntil(async () => {
+      const originalWorkflowHandle = await startWorkflow(workflows.continueAsNewSameWorkflow, {
+        followRuns: false,
+      });
+      let err = await t.throwsAsync(originalWorkflowHandle.result(), { instanceOf: WorkflowContinuedAsNewError });
+
+      if (!(err instanceof WorkflowContinuedAsNewError)) return; // Type assertion
+      const client = env.client;
+      let continueWorkflowHandle = client.workflow.getHandle<typeof workflows.continueAsNewSameWorkflow>(
+        originalWorkflowHandle.workflowId,
+        err.newExecutionRunId,
+        {
+          followRuns: false,
+        }
+      );
+
+      await continueWorkflowHandle.signal(workflows.continueAsNewSignal);
+      err = await t.throwsAsync(continueWorkflowHandle.result(), {
+        instanceOf: WorkflowContinuedAsNewError,
+      });
+      if (!(err instanceof WorkflowContinuedAsNewError)) return; // Type assertion
+
+      continueWorkflowHandle = client.workflow.getHandle<typeof workflows.continueAsNewSameWorkflow>(
+        continueWorkflowHandle.workflowId,
+        err.newExecutionRunId
+      );
+      await continueWorkflowHandle.result();
     });
-    if (!(err instanceof WorkflowContinuedAsNewError)) return; // Type assertion
+  }
+);
 
-    continueWorkflowHandle = client.workflow.getHandle<typeof workflows.continueAsNewSameWorkflow>(
-      continueWorkflowHandle.workflowId,
-      err.newExecutionRunId
+test.serial.history(
+  maximalHistoryRecipe,
+  'WorkflowHandle.result() follows chain of execution',
+  configMacro,
+  async (t, config) => {
+    const { env, createWorkerWithDefaults } = config;
+    const { executeWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
+    const worker = await createWorkerWithDefaults(t);
+    await worker.runUntil(
+      executeWorkflow(workflows.continueAsNewSameWorkflow, {
+        args: ['execute', 'none'],
+      })
     );
-    await continueWorkflowHandle.result();
-  });
-});
+    t.pass();
+  }
+);
 
-test.serial('WorkflowHandle.result() follows chain of execution', configMacro, async (t, config) => {
-  const { env, createWorkerWithDefaults } = config;
-  const { executeWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
-  const worker = await createWorkerWithDefaults(t);
-  await worker.runUntil(
-    executeWorkflow(workflows.continueAsNewSameWorkflow, {
-      args: ['execute', 'none'],
-    })
-  );
-  t.pass();
-});
-
-test.serial('continue-as-new-to-different-workflow', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'continue-as-new-to-different-workflow', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults, loadedDataConverter } = config;
   const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t);
@@ -224,32 +250,38 @@ test.serial('continue-as-new-to-different-workflow', configMacro, async (t, conf
   });
 });
 
-test.serial('continue-as-new-to-same-workflow keeps memo and search attributes', configMacro, async (t, config) => {
-  const { env, createWorkerWithDefaults } = config;
-  const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
-  const worker = await createWorkerWithDefaults(t);
-  const handle = await startWorkflow(workflows.continueAsNewSameWorkflow, {
-    memo: {
-      note: 'foo',
-    },
-    searchAttributes: {
-      CustomKeywordField: ['test-value'],
-      CustomIntField: [1],
-    },
-    followRuns: true,
-  });
-  await worker.runUntil(async () => {
-    await handle.signal(workflows.continueAsNewSignal);
-    await handle.result();
-    const execution = await handle.describe();
-    t.not(execution.runId, handle.firstExecutionRunId);
-    t.deepEqual(execution.memo, { note: 'foo' });
-    t.deepEqual(execution.searchAttributes!.CustomKeywordField, ['test-value']);
-    t.deepEqual(execution.searchAttributes!.CustomIntField, [1]);
-  });
-});
+test.serial.history(
+  maximalHistoryRecipe,
+  'continue-as-new-to-same-workflow keeps memo and search attributes',
+  configMacro,
+  async (t, config) => {
+    const { env, createWorkerWithDefaults } = config;
+    const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
+    const worker = await createWorkerWithDefaults(t);
+    const handle = await startWorkflow(workflows.continueAsNewSameWorkflow, {
+      memo: {
+        note: 'foo',
+      },
+      searchAttributes: {
+        CustomKeywordField: ['test-value'],
+        CustomIntField: [1],
+      },
+      followRuns: true,
+    });
+    await worker.runUntil(async () => {
+      await handle.signal(workflows.continueAsNewSignal);
+      await handle.result();
+      const execution = await handle.describe();
+      t.not(execution.runId, handle.firstExecutionRunId);
+      t.deepEqual(execution.memo, { note: 'foo' });
+      t.deepEqual(execution.searchAttributes!.CustomKeywordField, ['test-value']);
+      t.deepEqual(execution.searchAttributes!.CustomIntField, [1]);
+    });
+  }
+);
 
-test.serial(
+test.serial.history(
+  maximalHistoryRecipe,
   'continue-as-new-to-different-workflow keeps memo and search attributes by default',
   configMacro,
   async (t, config) => {
@@ -279,7 +311,8 @@ test.serial(
   }
 );
 
-test.serial(
+test.serial.history(
+  maximalHistoryRecipe,
   'continue-as-new-to-different-workflow can set memo and search attributes',
   configMacro,
   async (t, config) => {
@@ -320,42 +353,47 @@ test.serial(
   }
 );
 
-test.serial('signalWithStart works as intended and returns correct runId', configMacro, async (t, config) => {
-  const { env, createWorkerWithDefaults } = config;
-  const { taskQueue } = configurableHelpers(t, t.context.workflowBundle, env);
-  const worker = await createWorkerWithDefaults(t);
-  const client = env.client;
-  const originalWorkflowHandle = await client.workflow.signalWithStart(workflows.interruptableWorkflow, {
-    taskQueue,
-    workflowId: randomUUID(),
-    signal: workflows.interruptSignal,
-    signalArgs: ['interrupted from signalWithStart'],
-  });
-  await worker.runUntil(async () => {
-    let err: WorkflowFailedError | undefined = await t.throwsAsync(originalWorkflowHandle.result(), {
-      instanceOf: WorkflowFailedError,
+test.serial.history(
+  maximalHistoryRecipe,
+  'signalWithStart works as intended and returns correct runId',
+  configMacro,
+  async (t, config) => {
+    const { env, createWorkerWithDefaults } = config;
+    const { taskQueue } = configurableHelpers(t, t.context.workflowBundle, env);
+    const worker = await createWorkerWithDefaults(t);
+    const client = env.client;
+    const originalWorkflowHandle = await client.workflow.signalWithStart(workflows.interruptableWorkflow, {
+      taskQueue,
+      workflowId: randomUUID(),
+      signal: workflows.interruptSignal,
+      signalArgs: ['interrupted from signalWithStart'],
     });
-    if (!(err?.cause instanceof ApplicationFailure)) {
-      return t.fail('Expected err.cause to be an instance of ApplicationFailure');
-    }
-    t.is(err.cause.message, 'interrupted from signalWithStart');
+    await worker.runUntil(async () => {
+      let err: WorkflowFailedError | undefined = await t.throwsAsync(originalWorkflowHandle.result(), {
+        instanceOf: WorkflowFailedError,
+      });
+      if (!(err?.cause instanceof ApplicationFailure)) {
+        return t.fail('Expected err.cause to be an instance of ApplicationFailure');
+      }
+      t.is(err.cause.message, 'interrupted from signalWithStart');
 
-    // Test returned runId
-    const handle = client.workflow.getHandle<typeof workflows.interruptableWorkflow>(
-      originalWorkflowHandle.workflowId,
-      originalWorkflowHandle.signaledRunId
-    );
-    err = await t.throwsAsync(handle.result(), {
-      instanceOf: WorkflowFailedError,
+      // Test returned runId
+      const handle = client.workflow.getHandle<typeof workflows.interruptableWorkflow>(
+        originalWorkflowHandle.workflowId,
+        originalWorkflowHandle.signaledRunId
+      );
+      err = await t.throwsAsync(handle.result(), {
+        instanceOf: WorkflowFailedError,
+      });
+      if (!(err?.cause instanceof ApplicationFailure)) {
+        return t.fail('Expected err.cause to be an instance of ApplicationFailure');
+      }
+      t.is(err.cause.message, 'interrupted from signalWithStart');
     });
-    if (!(err?.cause instanceof ApplicationFailure)) {
-      return t.fail('Expected err.cause to be an instance of ApplicationFailure');
-    }
-    t.is(err.cause.message, 'interrupted from signalWithStart');
-  });
-});
+  }
+);
 
-test.serial('activity-failures', configMacro, async (t, config) => {
+test.serial.history(maximalHistoryRecipe, 'activity-failures', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
   const { executeWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
   const worker = await createWorkerWithDefaults(t, { activities });
@@ -368,14 +406,19 @@ export async function sleepInvalidDuration(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, -1));
 }
 
-test.serial('sleepInvalidDuration is caught in Workflow runtime', configMacro, async (t, config) => {
-  const { env, createWorkerWithDefaults } = config;
+test.serial.history(
+  maximalHistoryRecipe,
+  'sleepInvalidDuration is caught in Workflow runtime',
+  configMacro,
+  async (t, config) => {
+    const { env, createWorkerWithDefaults } = config;
 
-  const { executeWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
-  const worker = await createWorkerWithDefaults(t);
-  await worker.runUntil(executeWorkflow(sleepInvalidDuration));
-  t.pass();
-});
+    const { executeWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
+    const worker = await createWorkerWithDefaults(t);
+    await worker.runUntil(executeWorkflow(sleepInvalidDuration));
+    t.pass();
+  }
+);
 
 test.serial('unhandledRejection causes WFT to fail', configMacro, async (t, config) => {
   const { env, createWorkerWithDefaults } = config;
@@ -412,140 +455,166 @@ export async function throwObject(): Promise<void> {
   throw { plainObject: true };
 }
 
-test.serial('throwObject includes message with our recommendation', configMacro, async (t, config) => {
-  const { env, createWorkerWithDefaults } = config;
-  const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
-  const worker = await createWorkerWithDefaults(t);
-  const handle = await startWorkflow(throwObject);
-  await worker.runUntil(
-    asyncRetry(
-      async () => {
-        const history = await handle.fetchHistory();
-        const wftFailedEvent = history.events?.find((ev) => ev.workflowTaskFailedEventAttributes);
-        if (wftFailedEvent === undefined) {
-          throw new Error('No WFT failed event');
-        }
-        const failure = wftFailedEvent.workflowTaskFailedEventAttributes?.failure;
-        if (!failure) {
-          t.fail();
-          return;
-        }
-        t.is(
-          failure.message,
-          '{"plainObject":true} [A non-Error value was thrown from your code. We recommend throwing Error objects so that we can provide a stack trace]'
-        );
-      },
-      { minTimeout: 300, factor: 1, retries: 100 }
-    )
-  );
-  await handle.terminate();
-});
+test.serial.history(
+  maximalHistoryRecipe,
+  'throwObject includes message with our recommendation',
+  configMacro,
+  async (t, config) => {
+    const { env, createWorkerWithDefaults } = config;
+    const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
+    const worker = await createWorkerWithDefaults(t);
+    const handle = await startWorkflow(throwObject);
+    await worker.runUntil(
+      asyncRetry(
+        async () => {
+          const history = await handle.fetchHistory();
+          const wftFailedEvent = history.events?.find((ev) => ev.workflowTaskFailedEventAttributes);
+          if (wftFailedEvent === undefined) {
+            throw new Error('No WFT failed event');
+          }
+          const failure = wftFailedEvent.workflowTaskFailedEventAttributes?.failure;
+          if (!failure) {
+            t.fail();
+            return;
+          }
+          t.is(
+            failure.message,
+            '{"plainObject":true} [A non-Error value was thrown from your code. We recommend throwing Error objects so that we can provide a stack trace]'
+          );
+        },
+        { minTimeout: 300, factor: 1, retries: 100 }
+      )
+    );
+    await handle.terminate();
+  }
+);
 
 export async function throwBigInt(): Promise<void> {
   throw 42n;
 }
 
-test.serial('throwBigInt includes message with our recommendation', configMacro, async (t, config) => {
-  const { env, createWorkerWithDefaults } = config;
-  const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
-  const worker = await createWorkerWithDefaults(t);
-  const handle = await startWorkflow(throwBigInt);
-  await worker.runUntil(
-    asyncRetry(
-      async () => {
-        const history = await handle.fetchHistory();
-        const wftFailedEvent = history.events?.find((ev) => ev.workflowTaskFailedEventAttributes);
-        if (wftFailedEvent === undefined) {
-          throw new Error('No WFT failed event');
-        }
-        const failure = wftFailedEvent.workflowTaskFailedEventAttributes?.failure;
-        if (!failure) {
-          t.fail();
-          return;
-        }
-        t.is(
-          failure.message,
-          '42 [A non-Error value was thrown from your code. We recommend throwing Error objects so that we can provide a stack trace]'
-        );
-      },
-      { minTimeout: 300, factor: 1, retries: 100 }
-    )
-  );
-  await handle.terminate();
-});
-
-test.serial('Workflow RetryPolicy kicks in with retryable failure', configMacro, async (t, config) => {
-  const { env, createWorkerWithDefaults } = config;
-  const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
-  const worker = await createWorkerWithDefaults(t);
-  const handle = await startWorkflow(workflows.throwAsync, {
-    args: ['retryable'],
-    retry: {
-      initialInterval: 1,
-      maximumInterval: 1,
-      maximumAttempts: 2,
-    },
-  });
-  await worker.runUntil(async () => {
-    await t.throwsAsync(handle.result());
-    // Verify retry happened
-    const { runId } = await handle.describe();
-    t.not(runId, handle.firstExecutionRunId);
-  });
-});
-
-test.serial('Workflow RetryPolicy ignored with nonRetryable failure', configMacro, async (t, config) => {
-  const { env, createWorkerWithDefaults } = config;
-  const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
-  const worker = await createWorkerWithDefaults(t);
-  const handle = await startWorkflow(workflows.throwAsync, {
-    args: ['nonRetryable'],
-    retry: {
-      initialInterval: 1,
-      maximumInterval: 1,
-      maximumAttempts: 2,
-    },
-  });
-  await worker.runUntil(async () => {
-    await t.throwsAsync(handle.result());
-    const res = await handle.describe();
-    t.is(
-      res.raw.workflowExecutionInfo?.status,
-      iface.temporal.api.enums.v1.WorkflowExecutionStatus.WORKFLOW_EXECUTION_STATUS_FAILED
-    );
-    // Verify retry did not happen
-    const { runId } = await handle.describe();
-    t.is(runId, handle.firstExecutionRunId);
-  });
-});
-
-test.serial('WorkflowClient.start fails with WorkflowExecutionAlreadyStartedError', configMacro, async (t, config) => {
-  const { env, createWorkerWithDefaults } = config;
-  const { startWorkflow, taskQueue } = configurableHelpers(t, t.context.workflowBundle, env);
-  const worker = await createWorkerWithDefaults(t);
-  const client = env.client;
-  const handle = await startWorkflow(workflows.sleeper, {
-    args: [10000000],
-  });
-  try {
+test.serial.history(
+  maximalHistoryRecipe,
+  'throwBigInt includes message with our recommendation',
+  configMacro,
+  async (t, config) => {
+    const { env, createWorkerWithDefaults } = config;
+    const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
+    const worker = await createWorkerWithDefaults(t);
+    const handle = await startWorkflow(throwBigInt);
     await worker.runUntil(
-      t.throwsAsync(
-        client.workflow.start(workflows.sleeper, {
-          taskQueue,
-          workflowId: handle.workflowId,
-        }),
-        {
-          instanceOf: WorkflowExecutionAlreadyStartedError,
-          message: 'Workflow execution already started',
-        }
+      asyncRetry(
+        async () => {
+          const history = await handle.fetchHistory();
+          const wftFailedEvent = history.events?.find((ev) => ev.workflowTaskFailedEventAttributes);
+          if (wftFailedEvent === undefined) {
+            throw new Error('No WFT failed event');
+          }
+          const failure = wftFailedEvent.workflowTaskFailedEventAttributes?.failure;
+          if (!failure) {
+            t.fail();
+            return;
+          }
+          t.is(
+            failure.message,
+            '42 [A non-Error value was thrown from your code. We recommend throwing Error objects so that we can provide a stack trace]'
+          );
+        },
+        { minTimeout: 300, factor: 1, retries: 100 }
       )
     );
-  } finally {
     await handle.terminate();
   }
-});
+);
 
-test.serial(
+test.serial.history(
+  maximalHistoryRecipe,
+  'Workflow RetryPolicy kicks in with retryable failure',
+  configMacro,
+  async (t, config) => {
+    const { env, createWorkerWithDefaults } = config;
+    const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
+    const worker = await createWorkerWithDefaults(t);
+    const handle = await startWorkflow(workflows.throwAsync, {
+      args: ['retryable'],
+      retry: {
+        initialInterval: 1,
+        maximumInterval: 1,
+        maximumAttempts: 2,
+      },
+    });
+    await worker.runUntil(async () => {
+      await t.throwsAsync(handle.result());
+      // Verify retry happened
+      const { runId } = await handle.describe();
+      t.not(runId, handle.firstExecutionRunId);
+    });
+  }
+);
+
+test.serial.history(
+  maximalHistoryRecipe,
+  'Workflow RetryPolicy ignored with nonRetryable failure',
+  configMacro,
+  async (t, config) => {
+    const { env, createWorkerWithDefaults } = config;
+    const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
+    const worker = await createWorkerWithDefaults(t);
+    const handle = await startWorkflow(workflows.throwAsync, {
+      args: ['nonRetryable'],
+      retry: {
+        initialInterval: 1,
+        maximumInterval: 1,
+        maximumAttempts: 2,
+      },
+    });
+    await worker.runUntil(async () => {
+      await t.throwsAsync(handle.result());
+      const res = await handle.describe();
+      t.is(
+        res.raw.workflowExecutionInfo?.status,
+        iface.temporal.api.enums.v1.WorkflowExecutionStatus.WORKFLOW_EXECUTION_STATUS_FAILED
+      );
+      // Verify retry did not happen
+      const { runId } = await handle.describe();
+      t.is(runId, handle.firstExecutionRunId);
+    });
+  }
+);
+
+test.serial.history(
+  maximalHistoryRecipe,
+  'WorkflowClient.start fails with WorkflowExecutionAlreadyStartedError',
+  configMacro,
+  async (t, config) => {
+    const { env, createWorkerWithDefaults } = config;
+    const { startWorkflow, taskQueue } = configurableHelpers(t, t.context.workflowBundle, env);
+    const worker = await createWorkerWithDefaults(t);
+    const client = env.client;
+    const handle = await startWorkflow(workflows.sleeper, {
+      args: [10000000],
+    });
+    try {
+      await worker.runUntil(
+        t.throwsAsync(
+          client.workflow.start(workflows.sleeper, {
+            taskQueue,
+            workflowId: handle.workflowId,
+          }),
+          {
+            instanceOf: WorkflowExecutionAlreadyStartedError,
+            message: 'Workflow execution already started',
+          }
+        )
+      );
+    } finally {
+      await handle.terminate();
+    }
+  }
+);
+
+test.serial.history(
+  maximalHistoryRecipe,
   'WorkflowClient.signalWithStart fails with WorkflowExecutionAlreadyStartedError',
   configMacro,
   async (t, config) => {
@@ -573,29 +642,35 @@ test.serial(
   }
 );
 
-test.serial('Handle from WorkflowClient.start follows only own execution chain', configMacro, async (t, config) => {
-  const { env, createWorkerWithDefaults } = config;
-  const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
-  const worker = await createWorkerWithDefaults(t);
-  const client = env.client;
-  const handleFromThrowerStart = await startWorkflow(workflows.throwAsync);
-  const handleFromGet = client.workflow.getHandle(handleFromThrowerStart.workflowId);
-  await worker.runUntil(async () => {
-    await t.throwsAsync(handleFromGet.result(), { message: /.*/ });
-    const handleFromSleeperStart = await client.workflow.start(workflows.sleeper, {
-      taskQueue: 'test',
-      workflowId: handleFromThrowerStart.workflowId,
-      args: [1_000_000],
+test.serial.history(
+  maximalHistoryRecipe,
+  'Handle from WorkflowClient.start follows only own execution chain',
+  configMacro,
+  async (t, config) => {
+    const { env, createWorkerWithDefaults } = config;
+    const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
+    const worker = await createWorkerWithDefaults(t);
+    const client = env.client;
+    const handleFromThrowerStart = await startWorkflow(workflows.throwAsync);
+    const handleFromGet = client.workflow.getHandle(handleFromThrowerStart.workflowId);
+    await worker.runUntil(async () => {
+      await t.throwsAsync(handleFromGet.result(), { message: /.*/ });
+      const handleFromSleeperStart = await client.workflow.start(workflows.sleeper, {
+        taskQueue: 'test',
+        workflowId: handleFromThrowerStart.workflowId,
+        args: [1_000_000],
+      });
+      try {
+        await t.throwsAsync(handleFromThrowerStart.result(), { message: 'Workflow execution failed' });
+      } finally {
+        await handleFromSleeperStart.terminate();
+      }
     });
-    try {
-      await t.throwsAsync(handleFromThrowerStart.result(), { message: 'Workflow execution failed' });
-    } finally {
-      await handleFromSleeperStart.terminate();
-    }
-  });
-});
+  }
+);
 
-test.serial(
+test.serial.history(
+  maximalHistoryRecipe,
   'Handle from WorkflowClient.signalWithStart follows only own execution chain',
   configMacro,
   async (t, config) => {
@@ -625,49 +700,60 @@ test.serial(
   }
 );
 
-test.serial('Handle from WorkflowClient.getHandle follows only own execution chain', configMacro, async (t, config) => {
-  const { env, createWorkerWithDefaults } = config;
-  const { startWorkflow, taskQueue } = configurableHelpers(t, t.context.workflowBundle, env);
-  const worker = await createWorkerWithDefaults(t);
-  const client = env.client;
-  const handleFromThrowerStart = await startWorkflow(workflows.throwAsync);
-  const handleFromGet = client.workflow.getHandle(handleFromThrowerStart.workflowId, undefined, {
-    firstExecutionRunId: handleFromThrowerStart.firstExecutionRunId,
-  });
-  await worker.runUntil(async () => {
-    await t.throwsAsync(handleFromThrowerStart.result(), { message: /.*/ });
-    const handleFromSleeperStart = await client.workflow.start(workflows.sleeper, {
-      taskQueue,
-      workflowId: handleFromThrowerStart.workflowId,
+test.serial.history(
+  maximalHistoryRecipe,
+  'Handle from WorkflowClient.getHandle follows only own execution chain',
+  configMacro,
+  async (t, config) => {
+    const { env, createWorkerWithDefaults } = config;
+    const { startWorkflow, taskQueue } = configurableHelpers(t, t.context.workflowBundle, env);
+    const worker = await createWorkerWithDefaults(t);
+    const client = env.client;
+    const handleFromThrowerStart = await startWorkflow(workflows.throwAsync);
+    const handleFromGet = client.workflow.getHandle(handleFromThrowerStart.workflowId, undefined, {
+      firstExecutionRunId: handleFromThrowerStart.firstExecutionRunId,
+    });
+    await worker.runUntil(async () => {
+      await t.throwsAsync(handleFromThrowerStart.result(), { message: /.*/ });
+      const handleFromSleeperStart = await client.workflow.start(workflows.sleeper, {
+        taskQueue,
+        workflowId: handleFromThrowerStart.workflowId,
+        args: [1_000_000],
+      });
+      try {
+        await t.throwsAsync(handleFromGet.result(), { message: 'Workflow execution failed' });
+      } finally {
+        await handleFromSleeperStart.terminate();
+      }
+    });
+  }
+);
+
+test.serial.history(
+  maximalHistoryRecipe,
+  'Handle from WorkflowClient.start terminates run after continue as new',
+  configMacro,
+  async (t, config) => {
+    const { env, createWorkerWithDefaults } = config;
+    const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
+    const worker = await createWorkerWithDefaults(t);
+    const client = env.client;
+    const handleFromStart = await startWorkflow(workflows.continueAsNewToDifferentWorkflow, {
       args: [1_000_000],
     });
-    try {
-      await t.throwsAsync(handleFromGet.result(), { message: 'Workflow execution failed' });
-    } finally {
-      await handleFromSleeperStart.terminate();
-    }
-  });
-});
+    const handleFromGet = client.workflow.getHandle(handleFromStart.workflowId, handleFromStart.firstExecutionRunId, {
+      followRuns: false,
+    });
+    await worker.runUntil(async () => {
+      await t.throwsAsync(handleFromGet.result(), { instanceOf: WorkflowContinuedAsNewError });
+      await handleFromStart.terminate('Expect workflow to terminate due to CAN');
+      await t.throwsAsync(handleFromStart.result(), { message: 'Expect workflow to terminate due to CAN' });
+    });
+  }
+);
 
-test.serial('Handle from WorkflowClient.start terminates run after continue as new', configMacro, async (t, config) => {
-  const { env, createWorkerWithDefaults } = config;
-  const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
-  const worker = await createWorkerWithDefaults(t);
-  const client = env.client;
-  const handleFromStart = await startWorkflow(workflows.continueAsNewToDifferentWorkflow, {
-    args: [1_000_000],
-  });
-  const handleFromGet = client.workflow.getHandle(handleFromStart.workflowId, handleFromStart.firstExecutionRunId, {
-    followRuns: false,
-  });
-  await worker.runUntil(async () => {
-    await t.throwsAsync(handleFromGet.result(), { instanceOf: WorkflowContinuedAsNewError });
-    await handleFromStart.terminate('Expect workflow to terminate due to CAN');
-    await t.throwsAsync(handleFromStart.result(), { message: 'Expect workflow to terminate due to CAN' });
-  });
-});
-
-test.serial(
+test.serial.history(
+  maximalHistoryRecipe,
   'Handle from WorkflowClient.getHandle does not terminate run after continue as new if given runId',
   configMacro,
   async (t, config) => {
@@ -694,7 +780,8 @@ test.serial(
   }
 );
 
-test.serial(
+test.serial.history(
+  maximalHistoryRecipe,
   'Runtime does not issue cancellations for activities and timers that throw during validation',
   configMacro,
   async (t, config) => {
@@ -714,17 +801,22 @@ export async function queryAndCondition(): Promise<void> {
   await condition(() => mutated);
 }
 
-test.serial('Query does not cause condition to be triggered', configMacro, async (t, config) => {
-  const { env, createWorkerWithDefaults } = config;
+test.serial.history(
+  maximalHistoryRecipe,
+  'Query does not cause condition to be triggered',
+  configMacro,
+  async (t, config) => {
+    const { env, createWorkerWithDefaults } = config;
 
-  const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
-  const worker = await createWorkerWithDefaults(t);
-  const handle = await startWorkflow(queryAndCondition);
-  await worker.runUntil(handle.query(mutateWorkflowStateQuery));
-  await handle.terminate();
-  // Worker did not crash
-  t.pass();
-});
+    const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
+    const worker = await createWorkerWithDefaults(t);
+    const handle = await startWorkflow(queryAndCondition);
+    await worker.runUntil(handle.query(mutateWorkflowStateQuery));
+    await handle.terminate();
+    // Worker did not crash
+    t.pass();
+  }
+);
 
 const completeSignal = defineSignal('complete');
 const definedQuery = defineQuery<QueryNameAndArgs>('query-handler-type');
@@ -752,33 +844,43 @@ export async function workflowWithMaybeDefinedQuery(useDefinedQuery: boolean): P
   await condition(() => complete);
 }
 
-test.serial('default query handler is used if requested query does not exist', configMacro, async (t, config) => {
-  const { env, createWorkerWithDefaults } = config;
-  const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
-  const worker = await createWorkerWithDefaults(t, { activities });
-  const handle = await startWorkflow(workflowWithMaybeDefinedQuery, {
-    args: [false],
-  });
-  await worker.runUntil(async () => {
-    const args = ['test', 'args'];
-    const result = await handle.query(definedQuery, ...args);
-    t.deepEqual(result, { name: 'default', queryName: definedQuery.name, args });
-  });
-});
+test.serial.history(
+  maximalHistoryRecipe,
+  'default query handler is used if requested query does not exist',
+  configMacro,
+  async (t, config) => {
+    const { env, createWorkerWithDefaults } = config;
+    const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
+    const worker = await createWorkerWithDefaults(t, { activities });
+    const handle = await startWorkflow(workflowWithMaybeDefinedQuery, {
+      args: [false],
+    });
+    await worker.runUntil(async () => {
+      const args = ['test', 'args'];
+      const result = await handle.query(definedQuery, ...args);
+      t.deepEqual(result, { name: 'default', queryName: definedQuery.name, args });
+    });
+  }
+);
 
-test.serial('default query handler is not used if requested query exists', configMacro, async (t, config) => {
-  const { env, createWorkerWithDefaults } = config;
-  const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
-  const worker = await createWorkerWithDefaults(t, { activities });
-  const handle = await startWorkflow(workflowWithMaybeDefinedQuery, {
-    args: [true],
-  });
-  await worker.runUntil(async () => {
-    const args = ['test', 'args'];
-    const result = await handle.query('query-handler-type', ...args);
-    t.deepEqual(result, { name: definedQuery.name, args });
-  });
-});
+test.serial.history(
+  maximalHistoryRecipe,
+  'default query handler is not used if requested query exists',
+  configMacro,
+  async (t, config) => {
+    const { env, createWorkerWithDefaults } = config;
+    const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
+    const worker = await createWorkerWithDefaults(t, { activities });
+    const handle = await startWorkflow(workflowWithMaybeDefinedQuery, {
+      args: [true],
+    });
+    await worker.runUntil(async () => {
+      const args = ['test', 'args'];
+      const result = await handle.query('query-handler-type', ...args);
+      t.deepEqual(result, { name: definedQuery.name, args });
+    });
+  }
+);
 
 export async function completableWorkflow(completes: boolean): Promise<void> {
   await condition(() => completes);
@@ -847,106 +949,111 @@ export async function userMetadataWorkflow(): Promise<{
   };
 }
 
-test.serial('User metadata on workflow, timer, activity, child', configMacro, async (t, config) => {
-  const { env, createWorkerWithDefaults } = config;
-  const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
+test.serial.history(
+  maximalHistoryRecipe,
+  'User metadata on workflow, timer, activity, child',
+  configMacro,
+  async (t, config) => {
+    const { env, createWorkerWithDefaults } = config;
+    const { startWorkflow } = configurableHelpers(t, t.context.workflowBundle, env);
 
-  const worker = await createWorkerWithDefaults(t, {
-    activities: {
-      async activityWithSummary() {},
-      async localActivityWithSummary() {},
-    },
-  });
-
-  await worker.runUntil(async () => {
-    // Start a workflow with static details
-    const handle = await startWorkflow(userMetadataWorkflow, {
-      staticSummary: 'wf static summary',
-      staticDetails: 'wf static details',
-    });
-    // Describe workflow -> static summary, static details
-    const desc = await handle.describe();
-    t.is(await desc.staticSummary(), 'wf static summary');
-    t.is(await desc.staticDetails(), 'wf static details');
-
-    await handle.signal('done');
-    const res = await handle.result();
-    t.is(res.currentDetails, 'current wf details');
-
-    // Get child workflow handle and verify metadata
-    const childHandle = env.client.workflow.getHandle(res.childWorkflowId, res.childRunId);
-    const childDesc = await childHandle.describe();
-    t.is(await childDesc.staticSummary(), 'child summary');
-    t.is(await childDesc.staticDetails(), 'child details');
-
-    // Get history events for main workflow.
-    const resp = await env.client.workflowService.getWorkflowExecutionHistory({
-      namespace: env.client.options.namespace,
-      execution: {
-        workflowId: handle.workflowId,
-        runId: handle.firstExecutionRunId,
-      },
-    });
-    for (const event of resp.history?.events ?? []) {
-      if (event.eventType === temporal.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED) {
-        t.deepEqual(
-          await decodeOptionalSinglePayload(env.client.options.loadedDataConverter, event.userMetadata?.summary),
-          'wf static summary'
-        );
-        t.deepEqual(
-          await decodeOptionalSinglePayload(env.client.options.loadedDataConverter, event.userMetadata?.details),
-          'wf static details'
-        );
-      } else if (event.eventType === temporal.api.enums.v1.EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED) {
-        t.deepEqual(
-          await decodeOptionalSinglePayload(env.client.options.loadedDataConverter, event.userMetadata?.summary),
-          'activity summary'
-        );
-        // Assert that the overriden activity options are what we expect.
-        const attrs = event.activityTaskScheduledEventAttributes;
-        t.is(tsToMs(attrs?.scheduleToCloseTimeout), 10000);
-        t.is(tsToMs(attrs?.scheduleToStartTimeout), 5000);
-        const retryPolicy = attrs?.retryPolicy;
-        t.is(retryPolicy?.maximumAttempts, 5);
-        t.is(tsToMs(retryPolicy?.initialInterval), 1000);
-        t.is(tsToMs(retryPolicy?.maximumInterval), 10000);
-      } else if (event.eventType === temporal.api.enums.v1.EventType.EVENT_TYPE_TIMER_STARTED) {
-        t.deepEqual(
-          await decodeOptionalSinglePayload(env.client.options.loadedDataConverter, event.userMetadata?.summary),
-          'timer summary'
-        );
-      }
-    }
-    // Get history events for child workflow.
-    const childResp = await env.client.workflowService.getWorkflowExecutionHistory({
-      namespace: env.client.options.namespace,
-      execution: {
-        workflowId: res.childWorkflowId,
-        runId: res.childRunId,
+    const worker = await createWorkerWithDefaults(t, {
+      activities: {
+        async activityWithSummary() {},
+        async localActivityWithSummary() {},
       },
     });
 
-    for (const event of childResp.history?.events ?? []) {
-      if (event.eventType === temporal.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED) {
-        t.is(
-          await decodeOptionalSinglePayload(env.client.options.loadedDataConverter, event.userMetadata?.summary),
-          'child summary'
-        );
-        t.is(
-          await decodeOptionalSinglePayload(env.client.options.loadedDataConverter, event.userMetadata?.details),
-          'child details'
-        );
+    await worker.runUntil(async () => {
+      // Start a workflow with static details
+      const handle = await startWorkflow(userMetadataWorkflow, {
+        staticSummary: 'wf static summary',
+        staticDetails: 'wf static details',
+      });
+      // Describe workflow -> static summary, static details
+      const desc = await handle.describe();
+      t.is(await desc.staticSummary(), 'wf static summary');
+      t.is(await desc.staticDetails(), 'wf static details');
+
+      await handle.signal('done');
+      const res = await handle.result();
+      t.is(res.currentDetails, 'current wf details');
+
+      // Get child workflow handle and verify metadata
+      const childHandle = env.client.workflow.getHandle(res.childWorkflowId, res.childRunId);
+      const childDesc = await childHandle.describe();
+      t.is(await childDesc.staticSummary(), 'child summary');
+      t.is(await childDesc.staticDetails(), 'child details');
+
+      // Get history events for main workflow.
+      const resp = await env.client.workflowService.getWorkflowExecutionHistory({
+        namespace: env.client.options.namespace,
+        execution: {
+          workflowId: handle.workflowId,
+          runId: handle.firstExecutionRunId,
+        },
+      });
+      for (const event of resp.history?.events ?? []) {
+        if (event.eventType === temporal.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED) {
+          t.deepEqual(
+            await decodeOptionalSinglePayload(env.client.options.loadedDataConverter, event.userMetadata?.summary),
+            'wf static summary'
+          );
+          t.deepEqual(
+            await decodeOptionalSinglePayload(env.client.options.loadedDataConverter, event.userMetadata?.details),
+            'wf static details'
+          );
+        } else if (event.eventType === temporal.api.enums.v1.EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED) {
+          t.deepEqual(
+            await decodeOptionalSinglePayload(env.client.options.loadedDataConverter, event.userMetadata?.summary),
+            'activity summary'
+          );
+          // Assert that the overriden activity options are what we expect.
+          const attrs = event.activityTaskScheduledEventAttributes;
+          t.is(tsToMs(attrs?.scheduleToCloseTimeout), 10000);
+          t.is(tsToMs(attrs?.scheduleToStartTimeout), 5000);
+          const retryPolicy = attrs?.retryPolicy;
+          t.is(retryPolicy?.maximumAttempts, 5);
+          t.is(tsToMs(retryPolicy?.initialInterval), 1000);
+          t.is(tsToMs(retryPolicy?.maximumInterval), 10000);
+        } else if (event.eventType === temporal.api.enums.v1.EventType.EVENT_TYPE_TIMER_STARTED) {
+          t.deepEqual(
+            await decodeOptionalSinglePayload(env.client.options.loadedDataConverter, event.userMetadata?.summary),
+            'timer summary'
+          );
+        }
       }
-    }
-    // Run metadata query -> get current details
-    const wfMetadata = (await handle.query('__temporal_workflow_metadata')) as temporal.api.sdk.v1.IWorkflowMetadata;
-    t.is(wfMetadata.definition?.signalDefinitions?.length, 1);
-    t.is(wfMetadata.definition?.signalDefinitions?.[0].name, 'done');
-    t.is(wfMetadata.definition?.signalDefinitions?.[0].description, 'signal-desc');
-    t.is(wfMetadata.definition?.queryDefinitions?.length, 3); // default queries
-    t.is(wfMetadata.currentDetails, 'current wf details');
-  });
-});
+      // Get history events for child workflow.
+      const childResp = await env.client.workflowService.getWorkflowExecutionHistory({
+        namespace: env.client.options.namespace,
+        execution: {
+          workflowId: res.childWorkflowId,
+          runId: res.childRunId,
+        },
+      });
+
+      for (const event of childResp.history?.events ?? []) {
+        if (event.eventType === temporal.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED) {
+          t.is(
+            await decodeOptionalSinglePayload(env.client.options.loadedDataConverter, event.userMetadata?.summary),
+            'child summary'
+          );
+          t.is(
+            await decodeOptionalSinglePayload(env.client.options.loadedDataConverter, event.userMetadata?.details),
+            'child details'
+          );
+        }
+      }
+      // Run metadata query -> get current details
+      const wfMetadata = (await handle.query('__temporal_workflow_metadata')) as temporal.api.sdk.v1.IWorkflowMetadata;
+      t.is(wfMetadata.definition?.signalDefinitions?.length, 1);
+      t.is(wfMetadata.definition?.signalDefinitions?.[0].name, 'done');
+      t.is(wfMetadata.definition?.signalDefinitions?.[0].description, 'signal-desc');
+      t.is(wfMetadata.definition?.queryDefinitions?.length, 3); // default queries
+      t.is(wfMetadata.currentDetails, 'current wf details');
+    });
+  }
+);
 
 export async function activityContextExposesClientConnectionParentWorkflow(): Promise<string> {
   return await proxyActivities({
