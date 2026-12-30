@@ -20,6 +20,8 @@ function fixture(): string {
     'package.json': '{"name":"release-fixture","private":true}\n',
     'pnpm-workspace.yaml': "packages:\n  - 'packages/*'\n  - 'contrib/*'\n  - scripts\n",
     'packages/common/package.json': '{"name":"@temporalio/common","version":"1.24.0"}\n',
+    'packages/core-bridge/releases/aarch64-apple-darwin/package.json':
+      '{"name":"@temporalio/core-bridge-darwin-arm64","version":"1.24.0"}\n',
     'packages/docs/package.json': '{"name":"@temporalio/docs","private":true}\n',
     'contrib/example/package.json': '{"name":"@temporalio/example","version":"1.24.0"}\n',
     'scripts/package.json': '{"name":"scripts","version":"1.24.0","private":true}\n',
@@ -43,7 +45,7 @@ test('release preparation updates versions and lockfile, then consumes fragments
     updateLockfile(root);
     const notes = rollChangelog('1.25.0', '2026-10-08', root);
     t.is(notes, '## Notable Changes\n\n### Stabilized\n\n- Feature is stable.\n- Another feature is stable.');
-    for (const path of ['packages/common', 'contrib/example']) {
+    for (const path of ['packages/common', 'contrib/example', 'packages/core-bridge/releases/aarch64-apple-darwin']) {
       t.is(JSON.parse(readFileSync(resolve(root, path, 'package.json'), 'utf8')).version, '1.25.0');
     }
     t.is(JSON.parse(readFileSync(resolve(root, 'scripts/package.json'), 'utf8')).version, '1.24.0');
@@ -176,6 +178,7 @@ test('changed paths guard accepts only release files', (t) => {
     ' M CHANGELOG.md',
     ' M pnpm-lock.yaml',
     ' M packages/common/package.json',
+    ' M packages/core-bridge/releases/aarch64-apple-darwin/package.json',
     ' M contrib/example/package.json',
     ' D changelog/added/tap-dancing-teapot.md',
     '',

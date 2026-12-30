@@ -41,12 +41,22 @@ function getPrebuiltTargetName() {
   return `${arch}-${platform}`;
 }
 
+function localBinaryPath() {
+  return path.resolve(__dirname, 'releases', getPrebuiltTargetName(), 'index.node');
+}
+
 function getPrebuiltPath() {
-  const binary = path.resolve(__dirname, 'releases', getPrebuiltTargetName(), 'index.node');
-  if (fs.existsSync(binary)) {
-    return binary;
-  } else {
-    throw new PrebuildError(`No prebuilt module found at ${binary}`);
+  const binary = localBinaryPath();
+  if (fs.existsSync(binary)) return binary;
+
+  const target = getPrebuiltTargetName();
+  if (!targets.includes(target)) throw new PrebuildError(`No prebuilt module for ${target}`);
+  const name = `@temporalio/core-bridge-${process.platform}-${process.arch}`;
+  try {
+    return require.resolve(name);
+  } catch (err) {
+    if (err?.code !== 'MODULE_NOT_FOUND') throw err;
+    throw new PrebuildError(`Missing ${name}. Reinstall with optional dependencies enabled.`);
   }
 }
 
@@ -61,21 +71,25 @@ function getPrebuiltPath() {
  * {@link PrebuildError} as before.
  */
 function requirePrebuilt() {
+  // An explicit source build (including FIPS) takes precedence over the npm binary.
+  const local = localBinaryPath();
+  if (fs.existsSync(local)) return require(local);
+
   try {
     if (process.platform === 'darwin' && process.arch === 'arm64') {
-      return require('./releases/aarch64-apple-darwin/index.node');
+      return require('@temporalio/core-bridge-darwin-arm64');
     }
     if (process.platform === 'darwin' && process.arch === 'x64') {
-      return require('./releases/x86_64-apple-darwin/index.node');
+      return require('@temporalio/core-bridge-darwin-x64');
     }
     if (process.platform === 'linux' && process.arch === 'arm64') {
-      return require('./releases/aarch64-unknown-linux-gnu/index.node');
+      return require('@temporalio/core-bridge-linux-arm64');
     }
     if (process.platform === 'linux' && process.arch === 'x64') {
-      return require('./releases/x86_64-unknown-linux-gnu/index.node');
+      return require('@temporalio/core-bridge-linux-x64');
     }
     if (process.platform === 'win32' && process.arch === 'x64') {
-      return require('./releases/x86_64-pc-windows-msvc/index.node');
+      return require('@temporalio/core-bridge-win32-x64');
     }
   } catch (err) {
     if (err?.code !== 'MODULE_NOT_FOUND') throw err;

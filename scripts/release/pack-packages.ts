@@ -1,9 +1,9 @@
-import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { globSync } from 'glob';
-import { parseVersion } from './prepare-release.ts';
+import { packageManifestPaths, parseVersion } from './prepare-release.ts';
 import { pnpm } from '../utils.ts';
 
 const repoRoot = resolve(import.meta.dirname, '../..');
@@ -12,7 +12,7 @@ function main(): void {
   const { tarballDir, version } = parseArguments();
   const packages = publishablePackages(repoRoot);
   checkVersions(packages, version);
-  packPackages(packages, tarballDir);
+  packPackages(packages.filter(hasBuildOutput), tarballDir);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -67,11 +67,16 @@ interface PublishablePackage {
  */
 export function publishablePackages(root: string): PublishablePackage[] {
   const packages: PublishablePackage[] = [];
-  for (const path of globSync('{packages,contrib}/*/package.json', { cwd: root, absolute: true })) {
+  for (const path of packageManifestPaths(root)) {
     const { name, version, private: isPrivate } = JSON.parse(readFileSync(path, 'utf8'));
     if (name && !isPrivate) packages.push({ dir: dirname(path), name, version });
   }
   return packages;
+}
+
+// Local builds may only have one target. Release builds run bridge:collect --require-all first.
+export function hasBuildOutput({ name, dir }: PublishablePackage): boolean {
+  return !name.startsWith('@temporalio/core-bridge-') || existsSync(resolve(dir, 'index.node'));
 }
 
 /**

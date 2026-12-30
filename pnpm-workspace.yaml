@@ -4,6 +4,7 @@ packages:
   - packages/cloud
   - packages/common
   - packages/core-bridge
+  - packages/core-bridge/releases/*
   - packages/create-project
   - packages/envconfig
   - packages/lambda-worker

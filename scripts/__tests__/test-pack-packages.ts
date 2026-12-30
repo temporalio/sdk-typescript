@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import test from 'ava';
 import { repoRoot } from '../release/changelog.ts';
-import { checkVersions, publishablePackages } from '../release/pack-packages.ts';
+import { checkVersions, hasBuildOutput, publishablePackages } from '../release/pack-packages.ts';
 
 function fixture(): string {
   const root = mkdtempSync(resolve(tmpdir(), 'sdk-typescript-pack-'));
@@ -35,6 +35,20 @@ test('publishable packages are the named, non-private ones, all at the same vers
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('a local build packs only the native packages with a binary', (t) => {
+  const root = fixture();
+  t.teardown(() => rmSync(root, { recursive: true, force: true }));
+  const dir = resolve(root, 'packages/core-bridge/releases/aarch64-apple-darwin');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(resolve(dir, 'package.json'), '{"name":"@temporalio/core-bridge-darwin-arm64","version":"1.25.0"}');
+
+  const packages = publishablePackages(root);
+  t.is(packages.length, 3);
+  t.is(packages.filter(hasBuildOutput).length, 2);
+  writeFileSync(resolve(dir, 'index.node'), 'macos');
+  t.deepEqual(packages.filter(hasBuildOutput), packages);
 });
 
 // A new scoped package that omits this publishes as restricted, and nobody can install it.

@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import arg from 'arg';
+import { globSync } from 'glob';
 import JSON5 from 'json5';
 
 const packagesPath = resolve(import.meta.dirname, '../packages');
@@ -53,7 +54,9 @@ function cleanProtoGeneratedFiles() {
 function cleanCompiledRustFiles() {
   const bridgeDir = resolve(packagesPath, 'core-bridge');
   console.log('Cleaning compiled rust files');
-  rmSync(resolve(bridgeDir, 'releases'), { recursive: true, force: true });
+  for (const binary of globSync('releases/*/index.node', { cwd: bridgeDir, absolute: true })) {
+    rmSync(binary);
+  }
   spawnSync('cargo', ['clean'], { cwd: bridgeDir, stdio: 'inherit' });
 }
 
