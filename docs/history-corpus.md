@@ -175,26 +175,22 @@ not infer which conditional registrations should run or introduce per-test
 non-producer declarations.
 
 The pull-request `history-replay` job builds the SDK under test, checks out
-`temporalio/sdk-history-corpus` at the full reviewed commit in
-`.github/history-corpus-revision`, fetches the SDK refs documented by
-`typescript/sources.json`, and strictly replays only `history-corpus/typescript`.
+`temporalio/sdk-history-corpus` at `main`, and records the commit in the job
+summary. It fetches the SDK refs documented by `typescript/sources.json` and
+strictly replays only `history-corpus/typescript`.
 It starts no Temporal server, exports no histories, and supplies no skip policy.
 Publication path hygiene is checked read-only before replay. CI never sanitizes
-or repairs the pinned corpus in place.
+or repairs the checked-out corpus in place.
 The source index names the fixed SDK repository, full source commit IDs, and
 durable branch/tag refs. A fetched ref resolving to another commit fails.
 
-Update the pin in an SDK PR after the required SDK source refs are fetchable and
-the reviewed corpus changes are merged. Never use a moving branch or an
-artifact-local candidate SHA as the pin.
-Local validation can substitute a temporary local commit and local source remote
-without putting either stand-in into the downstream patch.
+To reproduce a run, check out the corpus commit recorded in the job summary.
 
 ### Release artifacts and reviewed corpus updates
 
 The existing `release-publish.yml` runs history validation alongside npm staging,
-after the release-tag check. It does not publish packages or update the SDK corpus
-pin. It requires the reviewed corpus SHA and an SDK Core submodule revision that
+after the release-tag check. It does not publish packages. It uses the checked-out
+corpus snapshot and requires an SDK Core submodule revision that
 includes `core-history`. It builds the comparator from that checkout using
 Cargo's lockfile; no binary release or extra source pin is required.
 
@@ -216,7 +212,7 @@ The flag has no effect in ordinary runs without a capture collector.
 
 Validation order is:
 
-1. Fetch the pinned corpus's documented sources and strictly replay its baseline
+1. Fetch the corpus snapshot's documented sources and strictly replay its baseline
    with the release artifact.
 2. Preserve fresh captures, then strictly replay them with both explicit evidence
    roles. The release artifact is the SDK under test for this release job.

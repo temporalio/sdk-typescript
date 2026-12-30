@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFile, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { files } from './protocol.mjs';
@@ -78,23 +78,13 @@ async function main() {
   if (command === 'test') {
     assert(!argument && !options.length);
     console.log(JSON.stringify(await testWithHistories(), null, 2));
-  } else if (command === 'ref') {
-    const pin = argument && argument !== '--github-output' ? argument : '.github/history-corpus-revision';
-    const args = argument === '--github-output' ? [argument, ...options] : options;
-    const revision = approvedRevision(await readFile(pin, 'utf8'));
-    if (args.length) {
-      assert.equal(args[0], '--github-output');
-      assert.equal(args.length, 2);
-      await appendFile(args[1], `sha=${revision}\n`);
-    }
-    console.log(revision);
   } else if (command === 'fetch-sources') {
     assert(argument, 'Usage: node scripts/history-corpus/ci.mjs fetch-sources CORPUS [--remote NAME]');
     assert(!options.length || (options.length === 2 && options[0] === '--remote'));
     console.log(JSON.stringify(await fetchSources(argument, { remote: options[1] ?? 'origin' }), null, 2));
   } else {
     throw new Error(
-      'Usage: node scripts/history-corpus/ci.mjs test | ref [PIN] [--github-output FILE] | fetch-sources CORPUS [--remote NAME]'
+      'Usage: node scripts/history-corpus/ci.mjs test | fetch-sources CORPUS [--remote NAME]'
     );
   }
 }

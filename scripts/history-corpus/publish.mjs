@@ -282,7 +282,7 @@ async function main() {
       '--title',
       `Add TypeScript ${metadata.version} release histories`,
       '--body',
-      `Append ${metadata.cases.length} release-artifact histories with pinned original sources and verified payload sidecars. Publication path hygiene and strict replay validate the exact staged bytes; existing cases are not changed. SDK corpus pin updates remain separate.`
+      `Append ${metadata.cases.length} release-artifact histories with pinned original sources and verified payload sidecars. Publication path hygiene and strict replay validate the exact staged bytes; existing cases are not changed. SDK replay picks up new cases on its next run after merge.`
     )
   );
 }

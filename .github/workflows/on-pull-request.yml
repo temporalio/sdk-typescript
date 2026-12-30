@@ -299,17 +299,16 @@ jobs:
       - name: Compile current SDK and replay runner
         run: pnpm --recursive --stream --filter '!@temporalio/core-bridge' --filter '!typescript-sdk' run build
 
-      - name: Read reviewed corpus pin
-        id: history-ref
-        run: node scripts/history-corpus/ci.mjs ref --github-output "$GITHUB_OUTPUT"
-
-      - name: Checkout trusted pinned corpus
+      - name: Check out the merged corpus
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: temporalio/sdk-history-corpus
-          ref: ${{ steps.history-ref.outputs.sha }}
+          ref: main
           path: history-corpus
           persist-credentials: false
+
+      - name: Record corpus revision
+        run: git -C history-corpus log -1 --format='Corpus revision %H' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Fetch recorded TypeScript source refs
         run: node scripts/history-corpus/ci.mjs fetch-sources history-corpus/typescript

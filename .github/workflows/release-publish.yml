@@ -57,11 +57,6 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
-      - name: Require a reviewed immutable corpus pin
-        id: pins
-        working-directory: ${{ github.workspace }}
-        run: node scripts/history-corpus/ci.mjs ref --github-output "$GITHUB_OUTPUT"
-
       - name: Create a deterministic public capture checkout
         working-directory: ${{ github.workspace }}
         run: |
@@ -106,13 +101,16 @@ jobs:
       - name: Restore and attest exact distributed runtime outputs
         run: node scripts/history-corpus/release.mjs install-runtime release-tarballs build/history-corpus/release-runtime.json
 
-      - name: Checkout the reviewed immutable baseline
+      - name: Check out the merged corpus baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: temporalio/sdk-history-corpus
-          ref: ${{ steps.pins.outputs.sha }}
+          ref: main
           path: history-corpus
           persist-credentials: false
+
+      - name: Record corpus revision
+        run: git -C "$GITHUB_WORKSPACE/history-corpus" log -1 --format='Corpus revision %H' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build the comparator from this SDK's Core submodule
         working-directory: /sdk-typescript/packages/core-bridge/sdk-core
@@ -125,13 +123,11 @@ jobs:
 
       - name: Capture every eligible opt-in, validate, sanitize, deduplicate and stage
         id: export
-        env:
-          BASELINE_SHA: ${{ steps.pins.outputs.sha }}
         run: |
           comparator_source="$PWD/packages/core-bridge/sdk-core"
           node scripts/history-corpus/release.mjs run \
             --baseline "$GITHUB_WORKSPACE/history-corpus/typescript" \
-            --baseline-ref "$BASELINE_SHA" \
+            --baseline-ref "$(git -C "$GITHUB_WORKSPACE/history-corpus" rev-parse HEAD)" \
             --attestation build/history-corpus/release-runtime.json \
             --comparator "$comparator_source/target/release/core-history" \
             --comparator-revision "$(git -C "$comparator_source" rev-parse HEAD)" \
