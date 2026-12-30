@@ -24,6 +24,13 @@
     "@grpc/grpc-js": "^1.13.6",
     "@temporalio/common": "workspace:*"
   },
+  "optionalDependencies": {
+    "@temporalio/core-bridge-darwin-arm64": "workspace:*",
+    "@temporalio/core-bridge-darwin-x64": "workspace:*",
+    "@temporalio/core-bridge-linux-arm64": "workspace:*",
+    "@temporalio/core-bridge-linux-x64": "workspace:*",
+    "@temporalio/core-bridge-win32-x64": "workspace:*"
+  },
   "peerDependencies": {
     "long": "^5.3.2",
     "protobufjs": "^8.7.1"
@@ -50,7 +57,6 @@
     "bridge-macros",
     "scripts",
     "src",
-    "releases",
     "sdk-core",
     "Cargo.toml",
     "Cargo.lock",

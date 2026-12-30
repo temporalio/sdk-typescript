@@ -1,0 +1,25 @@
+{
+  "name": "@temporalio/core-bridge-darwin-arm64",
+  "version": "1.28.0",
+  "description": "Native Temporal Core bridge for aarch64-apple-darwin",
+  "main": "index.node",
+  "files": [
+    "index.node"
+  ],
+  "author": "Temporal Technologies Inc. <sdk@temporal.io>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/temporalio/sdk-typescript.git",
+    "directory": "packages/core-bridge/releases/aarch64-apple-darwin"
+  },
+  "publishConfig": {
+    "access": "public",
+    "os": [
+      "darwin"
+    ],
+    "cpu": [
+      "arm64"
+    ]
+  }
+}

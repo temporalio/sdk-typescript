@@ -277,12 +277,14 @@ interface PackageJson {
   readonly json: { version: string; [key: string]: unknown };
 }
 
-/**
- * List all "package.json" files under "packages/" and "contrib/" that declare a version.
- */
+export function packageManifestPaths(root: string): string[] {
+  return globSync('{packages,contrib,packages/core-bridge/releases}/*/package.json', { cwd: root, absolute: true });
+}
+
+/** List the package manifests that declare a version. */
 export function packageJsonsWithVersion(root: string): PackageJson[] {
   const packageJsons: PackageJson[] = [];
-  for (const path of globSync('{packages,contrib}/*/package.json', { cwd: root, absolute: true })) {
+  for (const path of packageManifestPaths(root)) {
     const json = JSON.parse(readFileSync(path, 'utf8'));
     if (typeof json.version === 'string') packageJsons.push({ path, json });
   }
@@ -438,7 +440,9 @@ function isReleaseChange(code: string, path: string): boolean {
   if (/^changelog\/[^/]+\/[^/]+\.md$/.test(path)) return code === 'D';
   return (
     code === 'M' &&
-    (path === 'CHANGELOG.md' || path === 'pnpm-lock.yaml' || /^(packages|contrib)\/[^/]+\/package\.json$/.test(path))
+    (path === 'CHANGELOG.md' ||
+      path === 'pnpm-lock.yaml' ||
+      /^(packages|contrib|packages\/core-bridge\/releases)\/[^/]+\/package\.json$/.test(path))
   );
 }
 

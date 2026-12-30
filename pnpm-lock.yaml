@@ -436,6 +436,32 @@ importers:
       protobufjs:
         specifier: ^8.7.1
         version: 8.8.1
+    optionalDependencies:
+      '@temporalio/core-bridge-darwin-arm64':
+        specifier: workspace:*
+        version: link:releases/aarch64-apple-darwin
+      '@temporalio/core-bridge-darwin-x64':
+        specifier: workspace:*
+        version: link:releases/x86_64-apple-darwin
+      '@temporalio/core-bridge-linux-arm64':
+        specifier: workspace:*
+        version: link:releases/aarch64-unknown-linux-gnu
+      '@temporalio/core-bridge-linux-x64':
+        specifier: workspace:*
+        version: link:releases/x86_64-unknown-linux-gnu
+      '@temporalio/core-bridge-win32-x64':
+        specifier: workspace:*
+        version: link:releases/x86_64-pc-windows-msvc
+
+  packages/core-bridge/releases/aarch64-apple-darwin: {}
+
+  packages/core-bridge/releases/aarch64-unknown-linux-gnu: {}
+
+  packages/core-bridge/releases/x86_64-apple-darwin: {}
+
+  packages/core-bridge/releases/x86_64-pc-windows-msvc: {}
+
+  packages/core-bridge/releases/x86_64-unknown-linux-gnu: {}
 
   packages/create-project:
     dependencies:

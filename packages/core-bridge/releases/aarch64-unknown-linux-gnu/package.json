@@ -1,0 +1,25 @@
+{
+  "name": "@temporalio/core-bridge-linux-arm64",
+  "version": "1.28.0",
+  "description": "Native Temporal Core bridge for aarch64-unknown-linux-gnu",
+  "main": "index.node",
+  "files": [
+    "index.node"
+  ],
+  "author": "Temporal Technologies Inc. <sdk@temporal.io>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/temporalio/sdk-typescript.git",
+    "directory": "packages/core-bridge/releases/aarch64-unknown-linux-gnu"
+  },
+  "publishConfig": {
+    "access": "public",
+    "os": [
+      "linux"
+    ],
+    "cpu": [
+      "arm64"
+    ]
+  }
+}
