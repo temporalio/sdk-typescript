@@ -77,7 +77,7 @@ jobs:
           pnpm --recursive --stream --filter '!@temporalio/core-bridge' --filter '!typescript-sdk' run build
           node "$release" install-runtime build/history-corpus/tarballs build/history-corpus/release-runtime.json
 
-      - uses: temporalio/setup-temporal@1059a504f87e7fa2f385e3fa40d1aa7e62f1c6ca # v0
+      - uses: temporalio/setup-temporal@8bde337644eaaa6644b8b527d9a8406c2207de5b # v0
         with:
           version: ${{ env.TESTS_CLI_VERSION }}
 
@@ -91,7 +91,10 @@ jobs:
           TEST_RESULTS_DIR: /sdk-typescript/build/history-corpus/test-results
         run: |
           pnpm history:capture 1.28.0
-          pnpm history:replay "$TEMPORAL_HISTORY_CORPUS_OUTPUT" --role producing > build/history-corpus/replay.log
+          if ! pnpm history:replay "$TEMPORAL_HISTORY_CORPUS_OUTPUT" --role producing > build/history-corpus/replay.log; then
+            grep -E '^(not ok [[:digit:]]+ - |  "(attempted|ava_exit_code)"|      "case")' build/history-corpus/replay.log || true
+            exit 1
+          fi
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import { readFile } from 'node:fs/promises';
