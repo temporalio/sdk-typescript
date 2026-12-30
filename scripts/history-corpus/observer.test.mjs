@@ -343,12 +343,20 @@ test('profiles reject zero, conflicting, changed and unknown bindings and replay
   }
 });
 
-test('native request observer installs before connection binding and retains exact run IDs without scope leakage', async () => {
+test('native observer binds early and exports only starts from enrolled tests', async () => {
   const { observer, stage, environment } = await harness({ nativeRoot: completed('native') });
   await environment.sendNative({
     rpc: 'StartWorkflowExecution',
     req: Buffer.from(JSON.stringify({ namespace: 'default', workflowId: 'outsideScope' })),
   });
+  const unmarked = {};
+  observer.beginScope(unmarked);
+  await observer.runInScope(unmarked, () =>
+    environment.sendNative({
+      rpc: 'StartWorkflowExecution',
+      req: Buffer.from(JSON.stringify({ namespace: 'default', workflowId: 'unmarkedHook' })),
+    })
+  );
   const scoped = {};
   observer.beginScope(scoped);
   await observer.observeTest(scoped, factory, 'native test', async () => {

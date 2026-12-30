@@ -117,7 +117,7 @@ test('ordinary and workflow-context registrations never load the observer', asyn
   }
 });
 
-test('real AVA adapter supports serial macros, parameters, scoped hooks and teardown', async () => {
+test('real AVA runs ordinary tests and observes only marked macros, with scoped hooks and teardown', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ts-history-ava-adapter-'));
   const ts = require('typescript-compat');
   const source = await readFile(path.join(root, 'packages/test/src/helpers-history-corpus.ts'), 'utf8');
@@ -132,12 +132,16 @@ test('real AVA adapter supports serial macros, parameters, scoped hooks and tear
     const vm = require('node:vm');
     const storage = new AsyncLocalStorage();
     const key = Symbol();
+    const enrolled = [];
     let nextId = 0;
     const collector = {
       installObserver() {},
       beginScope(context) { context[key] = ++nextId },
       runInScope(context, fn) { return storage.run(context[key], fn) },
-      observeTest(context, factory, title, fn) { return storage.run(context[key], fn) },
+      observeTest(context, factory, title, fn) {
+        enrolled.push(title);
+        return storage.run(context[key], fn);
+      },
     };
     const moduleObject = { exports: {} };
     vm.runInNewContext(${JSON.stringify(js)}, {
@@ -152,6 +156,7 @@ test('real AVA adapter supports serial macros, parameters, scoped hooks and tear
     const test = moduleObject.exports.withHistoryCapture(ava);
     test.beforeEach(t => { t.context.id = storage.getStore() });
     test.afterEach.always(t => t.is(storage.getStore(), t.context.id));
+    test.after(t => t.deepEqual(enrolled.sort(), ['concurrent:42', 'serial:42']));
     const factory = { module: 'unused.ts', export: 'unused' };
     const macro = test.macro({
       title: (title, parameter) => title + ':' + parameter,
@@ -166,12 +171,16 @@ test('real AVA adapter supports serial macros, parameters, scoped hooks and tear
         });
       },
     });
+    test('ordinary', t => t.is(storage.getStore(), undefined));
+    test.serial('ordinary serial', t => t.is(storage.getStore(), undefined));
     test.serial.history(factory, 'serial', macro, 42);
     test.history(factory, 'concurrent', macro, 42);
   `
   );
   const result = spawnSync('pnpm', ['ava', fixture, '--tap'], { cwd: root, encoding: 'utf8' });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /^ok \d+ - ordinary$/m);
+  assert.match(result.stdout, /^ok \d+ - ordinary serial$/m);
   assert.match(result.stdout, /serial:42/);
   assert.match(result.stdout, /concurrent:42/);
 });
