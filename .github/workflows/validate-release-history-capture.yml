@@ -16,7 +16,7 @@ jobs:
         shell: bash
         working-directory: /sdk-typescript
     env:
-      TESTS_CLI_VERSION: v1.11.0
+      TESTS_CLI_VERSION: 'v1.9.3-nexus-serialization-context'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,6 +51,7 @@ jobs:
       - name: Backport only the capture and replay plumbing under review
         run: |
           for file in \
+            packages/test/src/helpers.ts \
             packages/test/src/helpers-history-corpus.ts \
             packages/test/src/history-corpus/observer.ts \
             scripts/history-corpus/{capture,protocol,release-runtime,replay,replay-groups}.mjs

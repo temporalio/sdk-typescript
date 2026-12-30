@@ -48,7 +48,8 @@ jobs:
         shell: bash
         working-directory: /sdk-typescript
     env:
-      TESTS_CLI_VERSION: v1.11.0
+      # Match the ordinary integration suite, including its Nexus test server features.
+      TESTS_CLI_VERSION: 'v1.9.3-nexus-serialization-context'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

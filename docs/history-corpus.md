@@ -215,7 +215,7 @@ directory, using the release job's Temporal CLI version. In the committed SDK
 checkout with compiled drivers and restored, attested release tarballs, run:
 
 ```sh
-TESTS_CLI_VERSION=v1.11.0 \
+TESTS_CLI_VERSION=v1.9.3-nexus-serialization-context \
   TEMPORAL_HISTORY_RUNTIME_ATTESTATION=build/history-corpus/release-runtime.json \
   pnpm history:capture VERSION
 ```
