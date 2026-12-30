@@ -36,6 +36,7 @@ jobs:
   history-corpus:
     name: Validate release-artifact history corpus update
     needs: check
+    continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -43,6 +44,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       cases: ${{ steps.export.outputs.cases }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     defaults:
       run:
         shell: bash
@@ -144,6 +146,7 @@ jobs:
           node -e 'const u=require("./build/history-corpus/release-export/update/update.json"); console.log("cases="+u.cases.length)' >> "$GITHUB_OUTPUT"
 
       - name: Archive only the validated publication update
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: typescript-history-corpus-update
@@ -157,7 +160,8 @@ jobs:
   history-corpus-pr:
     name: Open append-only corpus review
     needs: history-corpus
-    if: vars.HISTORY_CORPUS_APP_ID != '' && needs.history-corpus.outputs.cases != '0'
+    if: vars.HISTORY_CORPUS_APP_ID != '' && needs.history-corpus.outputs.artifact-id != '' && needs.history-corpus.outputs.cases != '0'
+    continue-on-error: true
     runs-on: ubuntu-latest
     permissions:
       contents: read

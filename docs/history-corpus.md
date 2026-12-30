@@ -157,24 +157,23 @@ AVA log; `ava.log` combines diagnostics and `report.json` records outcomes and
 the original per-case checksums. A single batch retains the top-level plan/log
 paths. Runtime selection and replay role apply unchanged to every batch.
 
-### Pinned downstream CI
+### Advisory downstream CI
 
-One existing integration lane (Linux x64 / Node 22) also captures opted-in SDK
-tests during its normal suite run. It does not run the suite a second time or
-enable capture-only selection: ordinary tests still execute. After the complete
+An advisory Linux x64 / Node 22 job runs the ordinary SDK suite with export
+enabled. Required integration tests run separately without export. After the complete
 SDK test invocation passes, including teardown, the same `captureTests` path used
 by release capture finalizes candidates and checks source/SDK/environment
 identities and storage checksums. Then `ci.mjs test`
 strictly replays every fresh case with the PR's SDK. Failed test invocations
 finalize no cases; explicit no-completed-task omissions are reported. Fresh
 artifacts remain under ignored `build/history-corpus/pr`. Raw histories are not
-uploaded or published, and this gate never changes the pinned corpus or runs
+uploaded or published, and this check never changes the approved corpus or runs
 deduplication. The complete PR lane must produce at least one replayable history.
 Capture skips no enrolled tests beyond AVA's existing runtime conditions; it does
 not infer which conditional registrations should run or introduce per-test
 non-producer declarations.
 
-The pull-request `history-replay` job builds the SDK under test, checks out
+The advisory approved-replay job builds the SDK under test, checks out
 `temporalio/sdk-history-corpus` at `main`, and records the commit in the job
 summary. It fetches the SDK refs documented by `typescript/sources.json` and
 strictly replays only `history-corpus/typescript`.
@@ -189,7 +188,8 @@ To reproduce a run, check out the corpus commit recorded in the job summary.
 ### Release artifacts and reviewed corpus updates
 
 The existing `release-publish.yml` runs history validation alongside npm staging,
-after the release-tag check. It does not publish packages. It uses the checked-out
+after the release-tag check. History failure prevents a corpus update, not an
+SDK release. The history job uses the checked-out
 corpus snapshot and requires an SDK Core submodule revision that
 includes `core-history`. It builds the comparator from that checkout using
 Cargo's lockfile; no binary release or extra source pin is required.
