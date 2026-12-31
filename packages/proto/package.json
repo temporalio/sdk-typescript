@@ -28,7 +28,7 @@
     "protobufjs": "^8.7.1"
   },
   "devDependencies": {
-    "glob": "^14.0.2",
+    "glob": "^15.0.14",
     "protobufjs-cli": "^2.6.1"
   },
   "bugs": {

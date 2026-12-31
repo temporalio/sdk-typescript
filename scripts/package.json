@@ -29,7 +29,7 @@
   "dependencies": {
     "@temporalio/cloud": "workspace:*",
     "@temporalio/proto": "workspace:*",
-    "glob": "^14.0.2"
+    "glob": "^15.0.14"
   },
   "devDependencies": {
     "ava": "^5.3.1"
