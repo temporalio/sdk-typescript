@@ -566,6 +566,20 @@ export class Connection {
         }
       }
 
+      const cancelledError = (): grpc.ServiceError =>
+        Object.assign(new Error('1 CANCELLED: Cancelled on client'), {
+          code: grpc.status.CANCELLED,
+          details: 'Cancelled on client',
+          metadata: new grpc.Metadata(),
+        });
+      if (abortSignal?.aborted) {
+        queueMicrotask(() => callback(cancelledError(), null));
+        return;
+      }
+
+      let completed = false;
+      let creating = true;
+      const cancel = () => call.cancel();
       const call = client.makeUnaryRequest(
         `/${serviceName}/${method.name}`,
         (arg: any) => arg,
@@ -573,11 +587,18 @@ export class Connection {
         requestData,
         metadataContainer,
         { interceptors, deadline },
-        callback
+        (error, response) => {
+          completed = true;
+          abortSignal?.removeEventListener('abort', cancel);
+          if (creating && abortSignal?.aborted) callback(cancelledError(), null);
+          else callback(error, response);
+        }
       );
+      creating = false;
 
-      if (abortSignal != null) {
-        abortSignal.addEventListener('abort', () => call.cancel());
+      if (abortSignal != null && !completed) {
+        abortSignal.addEventListener('abort', cancel);
+        if (abortSignal.aborted) call.cancel();
       }
 
       return call;
