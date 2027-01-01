@@ -1994,18 +1994,22 @@ export class WorkflowClient extends BaseClient {
         options: opts,
       };
       const output = await fn(input);
-      const handle: WorkflowUpdateHandle<Ret> = this.createWorkflowUpdateHandle(
+      let outcome = output.outcome;
+      let outcomeContext = output.outcomeSerializationContext;
+      if (!outcome && waitForStage === WorkflowUpdateStage.COMPLETED) {
+        ({ outcome, context: outcomeContext } = await this.pollForUpdateOutcomeWithContext(output.updateId, {
+          workflowId,
+          runId: output.workflowRunId,
+        }));
+      }
+      return this.createWorkflowUpdateHandle(
         output.updateId,
         input.workflowExecution.workflowId,
         output.workflowRunId,
-        output.outcome,
+        outcome,
         output.outputTypeInfo,
-        output.outcomeSerializationContext
+        outcomeContext
       );
-      if (!output.outcome && waitForStage === WorkflowUpdateStage.COMPLETED) {
-        await this._pollForUpdateOutcome(handle.updateId, input.workflowExecution);
-      }
-      return handle;
     };
 
     const _signal = async (
