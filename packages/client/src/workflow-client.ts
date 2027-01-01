@@ -936,6 +936,7 @@ export class WorkflowClient extends BaseClient {
 
   /**
    * Start a new Workflow execution, then await for its completion and return that Workflow's result.
+   * The result is read starting from the run returned by the start request.
    *
    * @returns the result of the Workflow execution
    */
@@ -946,8 +947,8 @@ export class WorkflowClient extends BaseClient {
     const { workflowId } = options;
     const interceptors = this.getOrMakeInterceptors(workflowId);
     const workflowTypeOptions = extractWorkflowTypeAndConfig(workflowTypeOrFunc, options.typeInfo);
-    await this._start(workflowTypeOptions, options, interceptors);
-    return await this.result(workflowId, undefined, {
+    const { runId } = await this._start(workflowTypeOptions, options, interceptors);
+    return await this.result(workflowId, runId, {
       ...options,
       followRuns: options.followRuns ?? true,
       typeInfo: workflowTypeOptions.typeInfo,
