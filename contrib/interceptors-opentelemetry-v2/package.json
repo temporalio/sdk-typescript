@@ -75,6 +75,7 @@
   },
   "devDependencies": {
     "@opentelemetry/exporter-trace-otlp-grpc": "^0.217.0",
+    "@opentelemetry/otlp-transformer": "^0.217.0",
     "@opentelemetry/sdk-node": "^0.217.0",
     "@opentelemetry/semantic-conventions": "^1.38.0",
     "@temporalio/activity": "workspace:*",

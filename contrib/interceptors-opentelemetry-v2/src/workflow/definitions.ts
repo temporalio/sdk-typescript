@@ -20,7 +20,7 @@ export interface SerializableSpan {
   readonly endTime: otel.HrTime;
   readonly status: otel.SpanStatus;
   readonly attributes: otel.Attributes;
-  readonly links: otel.Link[];
+  readonly links: (Omit<otel.Link, 'context'> & { context: SerializableSpanContext })[];
   readonly events: tracing.TimedEvent[];
   readonly duration: otel.HrTime;
   readonly ended: boolean;

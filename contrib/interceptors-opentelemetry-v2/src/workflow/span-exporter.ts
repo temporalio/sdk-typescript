@@ -47,7 +47,10 @@ export class SpanExporter implements tracing.SpanExporter {
       endTime: span.endTime,
       status: span.status,
       attributes: span.attributes,
-      links: span.links,
+      links: span.links.map(({ context: { traceState, ...restContext }, ...link }) => ({
+        ...link,
+        context: { ...restContext, traceState: traceState?.serialize() },
+      })),
       events: span.events,
       duration: span.duration,
       ended: span.ended,
