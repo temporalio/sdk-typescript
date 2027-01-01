@@ -1,4 +1,4 @@
-import { EventEmitter, on, once } from 'node:events';
+import { EventEmitter, on } from 'node:events';
 import { isAbortError } from '@temporalio/common/internal/internal-workflow';
 
 export interface MapAsyncOptions {
@@ -56,7 +56,33 @@ export async function* mapAsyncIterable<A, B>(
   const emitter = new EventEmitter();
   const controller = new AbortController();
   const emitterEventsIterable = on(emitter, 'result', { signal: controller.signal }) as AsyncIterable<[B]>;
-  const emitterError: Promise<unknown[]> = once(emitter, 'error');
+  // Keep an error listener even after the result iterator is closed: a mapper may
+  // still fail while early termination is waiting for other mappers to settle.
+  const errorWaiters = new Set<(err: unknown) => void>();
+  let emittedError: unknown[] | undefined;
+  emitter.on('error', (err: unknown) => {
+    emittedError = [err];
+    for (const waiter of errorWaiters) waiter(err);
+  });
+  const waitForResultOrError = <T>(promise: Promise<T>): Promise<T | unknown[]> =>
+    new Promise((resolve, reject) => {
+      const onError = (err: unknown) => {
+        errorWaiters.delete(onError);
+        resolve([err]);
+      };
+      errorWaiters.add(onError);
+      if (emittedError) onError(emittedError[0]);
+      promise.then(
+        (result) => {
+          errorWaiters.delete(onError);
+          resolve(result);
+        },
+        (err: unknown) => {
+          errorWaiters.delete(onError);
+          reject(err);
+        }
+      );
+    });
   let sourceExhausted = false;
   let stopped = false;
 
@@ -71,7 +97,7 @@ export async function* mapAsyncIterable<A, B>(
           return {
             acquire: async (): Promise<boolean> => {
               while (value <= 0) {
-                const result = await Promise.race([releaseEvents.next(), emitterError]);
+                const result = await waitForResultOrError(releaseEvents.next());
                 if (Array.isArray(result) || result.done) return false;
               }
               value--;
@@ -89,7 +115,7 @@ export async function* mapAsyncIterable<A, B>(
     for (;;) {
       if (stopped) return;
       if (bufferLimitSemaphore && !(await bufferLimitSemaphore.acquire())) return;
-      const val = await Promise.race([sourceIterator.next(), emitterError]);
+      const val = await waitForResultOrError(sourceIterator.next());
 
       if (Array.isArray(val)) return;
       if (stopped) return;

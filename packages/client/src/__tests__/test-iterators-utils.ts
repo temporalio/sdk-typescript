@@ -1,4 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
+import { compileFunction } from 'node:vm';
 import test from 'ava';
 import { mapAsyncIterable } from '../iterators-utils';
 
@@ -150,6 +154,100 @@ test(`mapAsyncIterable (with concurrency) doesn't consume more input than requir
 
   // Two already read + 8 buffered results + 5 concurrent results
   t.is(counter, 15);
+});
+
+test(`mapAsyncIterable releases error waiters as operations settle`, async (t) => {
+  const sets: Set<unknown>[] = [];
+  let maxWaiters = 0;
+  class TrackingSet<T> extends Set<T> {
+    constructor() {
+      super();
+      sets.push(this);
+    }
+    override add(value: T): this {
+      super.add(value);
+      maxWaiters = Math.max(maxWaiters, this.size);
+      return this;
+    }
+  }
+  const raceCounts = new WeakMap<object, number>();
+  let maxRaces = 0;
+  class TrackingPromise<T> extends Promise<T> {
+    static override race<T>(values: Iterable<T | PromiseLike<T>>): Promise<Awaited<T>> {
+      const entries = Array.from(values);
+      for (const entry of entries) {
+        if (typeof entry === 'object' && entry !== null) {
+          const count = (raceCounts.get(entry) ?? 0) + 1;
+          raceCounts.set(entry, count);
+          maxRaces = Math.max(maxRaces, count);
+        }
+      }
+      return super.race(entries);
+    }
+  }
+
+  // Instrument only the iterator module, leaving the process-wide constructors untouched.
+  const filename = require.resolve('../iterators-utils');
+  const module = { exports: {} as { mapAsyncIterable: typeof mapAsyncIterable } };
+  const load = compileFunction(
+    readFileSync(filename, 'utf8'),
+    ['exports', 'require', 'module', '__filename', '__dirname'],
+    {
+      filename,
+      contextExtensions: [{ Set: TrackingSet, Promise: TrackingPromise }],
+    }
+  );
+  load(module.exports, createRequire(filename), module, filename, dirname(filename));
+  const instrumentedMap = module.exports.mapAsyncIterable;
+
+  async function* source(): AsyncIterable<number> {
+    for (let i = 0; i < 200; i++) yield i;
+  }
+  let count = 0;
+  for await (const _ of instrumentedMap(source(), multBy10, { concurrency: 4, bufferLimit: 4 })) count++;
+  t.is(count, 200);
+  t.true(maxRaces <= 4, `A promise was reused in ${maxRaces} races`);
+  t.is(sets.length, 1);
+  t.true(maxWaiters <= 4, `There were ${maxWaiters} active error waiters`);
+  t.is(sets[0]?.size, 0);
+
+  let reads = 0;
+  let unblockFailure!: () => void;
+  const readyToFail = new Promise<void>((resolve) => (unblockFailure = resolve));
+  const mapError = new Error('mapper failed');
+  const pending = new Promise<IteratorResult<number>>(() => undefined);
+  const blockedSource: AsyncIterable<number> = {
+    [Symbol.asyncIterator]() {
+      return {
+        next() {
+          if (++reads === 4) unblockFailure();
+          return reads === 1 ? Promise.resolve({ value: 1, done: false }) : pending;
+        },
+        async return() {
+          return { value: undefined, done: true };
+        },
+      };
+    },
+  };
+  await t.throwsAsync(
+    async () => {
+      for await (const _ of instrumentedMap(
+        blockedSource,
+        async () => {
+          await readyToFail;
+          throw mapError;
+        },
+        { concurrency: 4 }
+      )) {
+        t.fail('Unexpected result');
+      }
+    },
+    { is: mapError }
+  );
+  t.true(
+    sets.every((set) => set.size === 0),
+    'Error waiters are released after failure'
+  );
 });
 
 test(`mapAsyncIterable (with concurrency) closes the source iterable on early termination`, async (t) => {
