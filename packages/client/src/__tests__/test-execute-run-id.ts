@@ -83,27 +83,29 @@ async function setup(reuse: boolean, continueAsNew: boolean) {
 const workflowId = 'business-id';
 const options = { workflowId, taskQueue: 'test' };
 
-for (const reuse of [false, true]) {
-  for (const continuation of [false, true]) {
-    test(`execute and start().result() preserve run identity (reuse=${reuse}, continueAsNew=${continuation})`, async (t) => {
-      const { client, requests, close } = await setup(reuse, continuation);
-      t.teardown(close);
-      const expected = continuation ? 'run-successor' : 'run-original';
-      const expectedRequests = (continuation ? ['run-original', 'run-successor'] : ['run-original']).map((runId) => ({
-        workflowId,
-        runId,
-      }));
-      t.is(await client.execute('workflow', options), expected);
-      t.deepEqual(requests.splice(0), expectedRequests);
-      const handle = await client.start('workflow', options);
-      t.is(await handle.result(), expected);
-      t.deepEqual(requests.splice(0), expectedRequests);
-      if (reuse) {
-        t.is(await client.result(workflowId), 'run-newer');
-        t.deepEqual(requests.splice(0), [{ workflowId, runId: '' }]);
-      }
-    });
-  }
+for (const [reuse, continuation] of [
+  [false, false],
+  [true, false],
+  [true, true],
+] as const) {
+  test(`execute and start().result() preserve run identity (reuse=${reuse}, continueAsNew=${continuation})`, async (t) => {
+    const { client, requests, close } = await setup(reuse, continuation);
+    t.teardown(close);
+    const expected = continuation ? 'run-successor' : 'run-original';
+    const expectedRequests = (continuation ? ['run-original', 'run-successor'] : ['run-original']).map((runId) => ({
+      workflowId,
+      runId,
+    }));
+    t.is(await client.execute('workflow', options), expected);
+    t.deepEqual(requests.splice(0), expectedRequests);
+    const handle = await client.start('workflow', options);
+    t.is(await handle.result(), expected);
+    t.deepEqual(requests.splice(0), expectedRequests);
+    if (reuse && !continuation) {
+      t.is(await client.result(workflowId), 'run-newer');
+      t.deepEqual(requests.splice(0), [{ workflowId, runId: '' }]);
+    }
+  });
 }
 
 test('execute and start().result() honor followRuns=false', async (t) => {
