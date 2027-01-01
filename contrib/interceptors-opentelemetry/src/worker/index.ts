@@ -251,6 +251,7 @@ function isSpanProcessor(obj: SpanProcessor | SpanExporter): obj is SpanProcesso
 function extractReadableSpan(serializable: SerializableSpan, resource: Resource): ReadableSpan {
   const {
     spanContext: { traceState, ...restSpanContext },
+    links,
     ...rest
   } = serializable;
   const spanContext: otel.SpanContext = {
@@ -263,6 +264,10 @@ function extractReadableSpan(serializable: SerializableSpan, resource: Resource)
       return spanContext;
     },
     resource,
+    links: links.map(({ context: { traceState, ...restContext }, ...link }) => ({
+      ...link,
+      context: { ...restContext, traceState: traceState ? new TraceState(traceState) : undefined },
+    })),
     ...rest,
   };
 }

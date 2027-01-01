@@ -235,6 +235,7 @@ function extractReadableSpan(serializable: SerializableSpan, resource: Resource)
     spanContext: { traceState, ...restSpanContext },
     parentSpanContext: serializedParentSpanContext,
     instrumentationScope,
+    links,
     ...rest
   } = serializable;
   const spanContext: otel.SpanContext = {
@@ -259,6 +260,10 @@ function extractReadableSpan(serializable: SerializableSpan, resource: Resource)
     parentSpanContext,
     instrumentationScope,
     resource,
+    links: links.map(({ context: { traceState, ...restContext }, ...link }) => ({
+      ...link,
+      context: { ...restContext, traceState: traceState ? new TraceState(traceState) : undefined },
+    })),
     ...rest,
   };
 }
