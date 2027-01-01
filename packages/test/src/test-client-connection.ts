@@ -5,7 +5,7 @@ import * as util from 'node:util';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import assert from 'node:assert';
-import type { TestFn } from 'ava';
+import type { ExecutionContext, TestFn } from 'ava';
 import test from 'ava';
 import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
@@ -203,13 +203,34 @@ test('withMetadata / withDeadline / withAbortSignal set the CallContext for RPC 
   t.true(isGrpcCancelledError(err));
 });
 
-function callSystemInfoWithCallback(conn: Connection, signal: AbortSignal) {
+async function makeAbortTestConnection(
+  t: ExecutionContext,
+  implementation: grpc.UntypedServiceImplementation,
+  interceptors: grpc.Interceptor[] = []
+): Promise<Connection> {
+  const server = new grpc.Server();
+  server.addService(
+    workflowServiceProtoDescriptor.temporal.api.workflowservice.v1.WorkflowService.service,
+    implementation
+  );
+  t.teardown(() => server.forceShutdown());
+  const port = await bindLocalhost(server);
+  const conn = Connection.lazy({ address: `127.0.0.1:${port}`, interceptors });
+  t.teardown(() => conn.close());
+  return conn;
+}
+
+function callWithCallback(
+  conn: Connection,
+  signal: AbortSignal,
+  method: 'getSystemInfo' | 'updateNamespace' = 'getSystemInfo'
+) {
   let callbacks = 0;
   const result = conn.withAbortSignal(
     signal,
     () =>
       new Promise<void>((resolve, reject) => {
-        conn.workflowService.getSystemInfo({}, (error) => {
+        void conn.workflowService[method]({}, (error) => {
           callbacks++;
           if (error) reject(error);
           else resolve();
@@ -221,8 +242,7 @@ function callSystemInfoWithCallback(conn: Connection, signal: AbortSignal) {
 
 test('unary RPCs release abort listeners after success and failure', async (t) => {
   let requests = 0;
-  const server = new grpc.Server();
-  server.addService(workflowServiceProtoDescriptor.temporal.api.workflowservice.v1.WorkflowService.service, {
+  const conn = await makeAbortTestConnection(t, {
     getSystemInfo(_call: grpc.ServerUnaryCall<any, any>, callback: grpc.sendUnaryData<any>) {
       requests++;
       callback(null, {});
@@ -231,129 +251,88 @@ test('unary RPCs release abort listeners after success and failure', async (t) =
       callback({ code: grpc.status.INVALID_ARGUMENT, message: 'expected failure' });
     },
   });
-  const port = await bindLocalhost(server);
-  const conn = Connection.lazy({ address: `127.0.0.1:${port}`, interceptors: [] });
   const ctrl = new AbortController();
   const baseline = getEventListeners(ctrl.signal, 'abort').length;
-  try {
-    for (let i = 0; i < 12; i++) {
-      const call = callSystemInfoWithCallback(conn, ctrl.signal);
-      await call.result;
-      t.is(call.callbacks(), 1);
-    }
-    t.is(requests, 12);
-    t.is(getEventListeners(ctrl.signal, 'abort').length, baseline);
-    let failureCallbacks = 0;
-    const failure = conn.withAbortSignal(
-      ctrl.signal,
-      () =>
-        new Promise<void>((resolve, reject) => {
-          conn.workflowService.updateNamespace({}, (error) => {
-            failureCallbacks++;
-            if (error) reject(error);
-            else resolve();
-          });
-        })
-    );
-    await t.throwsAsync(failure);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    t.is(failureCallbacks, 1);
-    t.is(getEventListeners(ctrl.signal, 'abort').length, baseline);
-  } finally {
-    await conn.close();
-    server.forceShutdown();
+  for (let i = 0; i < 12; i++) {
+    const call = callWithCallback(conn, ctrl.signal);
+    await call.result;
+    t.is(call.callbacks(), 1);
   }
+  t.is(requests, 12);
+  t.is(getEventListeners(ctrl.signal, 'abort').length, baseline);
+  const failure = callWithCallback(conn, ctrl.signal, 'updateNamespace');
+  await t.throwsAsync(failure.result);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  t.is(failure.callbacks(), 1);
+  t.is(getEventListeners(ctrl.signal, 'abort').length, baseline);
 });
 
 test('unary RPCs respect pre-aborted signals', async (t) => {
   let requests = 0;
-  const server = new grpc.Server();
-  server.addService(workflowServiceProtoDescriptor.temporal.api.workflowservice.v1.WorkflowService.service, {
+  const conn = await makeAbortTestConnection(t, {
     getSystemInfo(_call: grpc.ServerUnaryCall<any, any>, callback: grpc.sendUnaryData<any>) {
       requests++;
       callback(null, {});
     },
   });
-  const port = await bindLocalhost(server);
-  const conn = Connection.lazy({ address: `127.0.0.1:${port}`, interceptors: [] });
   const ctrl = new AbortController();
   ctrl.abort();
   const baseline = getEventListeners(ctrl.signal, 'abort').length;
-  try {
-    const call = callSystemInfoWithCallback(conn, ctrl.signal);
-    const error = await t.throwsAsync(call.result);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    t.is(call.callbacks(), 1);
-    t.true(isGrpcCancelledError(error));
-    t.is(requests, 0);
-    t.is(getEventListeners(ctrl.signal, 'abort').length, baseline);
-  } finally {
-    await conn.close();
-    server.forceShutdown();
-  }
+  const call = callWithCallback(conn, ctrl.signal);
+  const error = await t.throwsAsync(call.result);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  t.is(call.callbacks(), 1);
+  t.true(isGrpcCancelledError(error));
+  t.is(requests, 0);
+  t.is(getEventListeners(ctrl.signal, 'abort').length, baseline);
 });
 
 test('unary RPCs release abort listeners on cancellation', async (t) => {
   let received!: () => void;
   const requestReceived = new Promise<void>((resolve) => (received = resolve));
-  const server = new grpc.Server();
-  server.addService(workflowServiceProtoDescriptor.temporal.api.workflowservice.v1.WorkflowService.service, {
+  const conn = await makeAbortTestConnection(t, {
     getSystemInfo() {
       received();
     },
   });
-  const port = await bindLocalhost(server);
-  const conn = Connection.lazy({ address: `127.0.0.1:${port}`, interceptors: [] });
   const ctrl = new AbortController();
   const baseline = getEventListeners(ctrl.signal, 'abort').length;
-  try {
-    const call = callSystemInfoWithCallback(conn, ctrl.signal);
-    await requestReceived;
-    ctrl.abort();
-    const error = await t.throwsAsync(call.result);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    t.is(call.callbacks(), 1);
-    t.true(isGrpcCancelledError(error));
-    t.is(getEventListeners(ctrl.signal, 'abort').length, baseline);
-  } finally {
-    await conn.close();
-    server.forceShutdown();
-  }
+  const call = callWithCallback(conn, ctrl.signal);
+  await requestReceived;
+  ctrl.abort();
+  const error = await t.throwsAsync(call.result);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  t.is(call.callbacks(), 1);
+  t.true(isGrpcCancelledError(error));
+  t.is(getEventListeners(ctrl.signal, 'abort').length, baseline);
 });
 
 test('unary RPCs handle abort during request creation', async (t) => {
   let requests = 0;
-  const server = new grpc.Server();
-  server.addService(workflowServiceProtoDescriptor.temporal.api.workflowservice.v1.WorkflowService.service, {
-    getSystemInfo(_call: grpc.ServerUnaryCall<any, any>, callback: grpc.sendUnaryData<any>) {
-      requests++;
-      callback(null, {});
-    },
-  });
-  const port = await bindLocalhost(server);
   const ctrl = new AbortController();
-  const conn = Connection.lazy({
-    address: `127.0.0.1:${port}`,
-    interceptors: [
+  const conn = await makeAbortTestConnection(
+    t,
+    {
+      getSystemInfo(_call: grpc.ServerUnaryCall<any, any>, callback: grpc.sendUnaryData<any>) {
+        requests++;
+        callback(null, {});
+      },
+    },
+    [
       (options, nextCall) => {
         ctrl.abort();
         return new grpc.InterceptingCall(nextCall(options));
       },
-    ],
-  });
+    ]
+  );
   const baseline = getEventListeners(ctrl.signal, 'abort').length;
-  try {
-    const call = callSystemInfoWithCallback(conn, ctrl.signal);
-    const error = await t.throwsAsync(call.result);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    t.is(call.callbacks(), 1);
-    t.true(isGrpcCancelledError(error));
-    t.is(requests, 0);
-    t.is(getEventListeners(ctrl.signal, 'abort').length, baseline);
-  } finally {
-    await conn.close();
-    server.forceShutdown();
-  }
+  const call = callWithCallback(conn, ctrl.signal);
+  const error = await t.throwsAsync(call.result);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  t.is(call.callbacks(), 1);
+  t.true(isGrpcCancelledError(error));
+  t.is(requests, 0);
+  t.is(getEventListeners(ctrl.signal, 'abort').length, baseline);
 });
 
 test('unary RPC cancellation wins over synchronous interceptor completion', async (t) => {
@@ -371,16 +350,13 @@ test('unary RPC cancellation wins over synchronous interceptor completion', asyn
         }),
     ],
   });
-  try {
-    const call = callSystemInfoWithCallback(conn, ctrl.signal);
-    const error = await t.throwsAsync(call.result);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    t.true(isGrpcCancelledError(error));
-    t.is(call.callbacks(), 1);
-    t.is(getEventListeners(ctrl.signal, 'abort').length, 0);
-  } finally {
-    await conn.close();
-  }
+  t.teardown(() => conn.close());
+  const call = callWithCallback(conn, ctrl.signal);
+  const error = await t.throwsAsync(call.result);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  t.true(isGrpcCancelledError(error));
+  t.is(call.callbacks(), 1);
+  t.is(getEventListeners(ctrl.signal, 'abort').length, 0);
 });
 
 test('apiKey sets temporal-namespace header appropriately', async (t) => {
