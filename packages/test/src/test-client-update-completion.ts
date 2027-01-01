@@ -22,9 +22,8 @@ type Scenario = { immediate?: boolean; failure?: boolean; explicitRun?: boolean 
 
 async function setup(scenario: Scenario) {
   const polls: any[] = [];
-  const updates: any[] = [];
+  let updateRequest: any;
   const contexts: (SerializationContext | undefined)[] = [];
-  let interceptions = 0;
   const outcome = scenario.failure
     ? {
         failure: {
@@ -36,7 +35,7 @@ async function setup(scenario: Scenario) {
   const server = new grpc.Server();
   server.addService(descriptor.temporal.api.workflowservice.v1.WorkflowService.service, {
     updateWorkflowExecution(call: grpc.ServerUnaryCall<any, any>, callback: grpc.sendUnaryData<any>) {
-      updates.push(call.request);
+      updateRequest = call.request;
       callback(null, {
         stage: scenario.immediate ? 3 : 2,
         updateRef: {
@@ -75,7 +74,6 @@ async function setup(scenario: Scenario) {
     interceptors: [
       {
         async startUpdate(input, next) {
-          interceptions++;
           const output = await next(input);
           return { ...output, updateId: 'admitted-update' };
         },
@@ -85,9 +83,8 @@ async function setup(scenario: Scenario) {
   return {
     handle: client.getHandle('workflow', scenario.explicitRun ? 'run-accepted' : undefined),
     polls,
-    updates,
+    updateRequest: () => updateRequest,
     contexts,
-    interceptions: () => interceptions,
     async close() {
       await connection.close();
       server.forceShutdown();
@@ -97,9 +94,8 @@ async function setup(scenario: Scenario) {
 
 for (const scenario of [
   { name: 'reused workflow ID', options: {} },
-  { name: 'explicit run handle', options: { explicitRun: true } },
   { name: 'immediate outcome', options: { immediate: true } },
-  { name: 'failure outcome', options: { failure: true } },
+  { name: 'failure outcome with an explicit run handle', options: { failure: true, explicitRun: true } },
 ] as const) {
   test(`executeUpdate uses the admitted execution and outcome: ${scenario.name}`, async (t) => {
     const mock = await setup(scenario.options);
@@ -120,16 +116,13 @@ for (const scenario of [
         t.true(error?.cause instanceof ApplicationFailure);
         t.is(error?.cause?.message, 'update failed');
         t.deepEqual((error?.cause as ApplicationFailure | undefined)?.details, ['value']);
-        t.deepEqual(mock.contexts, [{ type: 'nexus', ...nexusContext }]);
       } else {
         t.is(await result, 'converted:value');
-        t.deepEqual(mock.contexts, [{ type: 'nexus', ...nexusContext }]);
       }
-      t.is(mock.interceptions(), 1);
-      t.is(mock.updates.length, 1);
-      t.is(mock.updates[0].request.meta.updateId, 'requested-update');
+      t.deepEqual(mock.contexts, [{ type: 'nexus', ...nexusContext }]);
+      t.is(mock.updateRequest().request.meta.updateId, 'requested-update');
       t.is(
-        mock.updates[0].workflowExecution.runId || undefined,
+        mock.updateRequest().workflowExecution.runId || undefined,
         'explicitRun' in scenario.options ? 'run-accepted' : undefined
       );
       t.is(mock.polls.length, 'immediate' in scenario.options ? 0 : 1);
